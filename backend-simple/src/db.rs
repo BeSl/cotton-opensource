@@ -1,0 +1,62 @@
+use sqlx::{postgres::PgPoolOptions, PgPool};
+
+pub async fn init_pool(database_url: &str) -> anyhow::Result<PgPool> {
+    let pool = PgPoolOptions::new()
+        .max_connections(50)
+        .connect(database_url)
+        .await?;
+
+    Ok(pool)
+}
+
+pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS users (
+            id UUID PRIMARY KEY,
+            username VARCHAR(255) UNIQUE NOT NULL,
+            email VARCHAR(255) UNIQUE NOT NULL,
+            password_hash VARCHAR(255) NOT NULL,
+            display_name VARCHAR(255),
+            avatar_url TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS rooms (
+            id UUID PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            topic TEXT,
+            creator_id UUID NOT NULL REFERENCES users(id),
+            is_direct BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS room_members (
+            room_id UUID NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (room_id, user_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS messages (
+            id UUID PRIMARY KEY,
+            room_id UUID NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+            sender_id UUID NOT NULL REFERENCES users(id),
+            content TEXT NOT NULL,
+            message_type VARCHAR(50) NOT NULL DEFAULT 'text',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room_id);
+        CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
+        CREATE INDEX IF NOT EXISTS idx_room_members_user_id ON room_members(user_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    tracing::info!("Database migrations completed");
+    Ok(())
+}
