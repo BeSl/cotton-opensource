@@ -1,0 +1,108 @@
+version: '3.8'
+
+services:
+  # Cotton Backend Server
+  cotton-server:
+    image: cotton/cotton:latest
+    container_name: cotton-server
+    restart: unless-stopped
+    ports:
+      - "8008:8008"
+      - "8448:8448"
+    volumes:
+      - cotton-data:/data
+      - ./cotton-config.toml:/etc/cotton/config.toml:ro
+    environment:
+      - COTTON_SERVER_NAME=cotton.localhost
+      - COTTON_DATABASE_PATH=/data/cotton.db
+      - COTTON_LOG_LEVEL=info
+    networks:
+      - cotton-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8008/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: cotton-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=cotton
+      - POSTGRES_USER=cotton
+      - POSTGRES_PASSWORD=cotton_secure_password_change_me
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - cotton-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cotton"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: cotton-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    networks:
+      - cotton-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Cotton Web Client
+  cotton-web:
+    image: cotton/cotton-web:latest
+    container_name: cotton-web
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    environment:
+      - COTTON_API_URL=http://cotton-server:8008
+    networks:
+      - cotton-network
+    depends_on:
+      - cotton-server
+
+  # Caddy Reverse Proxy (optional)
+  caddy:
+    image: caddy:2-alpine
+    container_name: cotton-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - cotton-network
+    depends_on:
+      - cotton-server
+      - cotton-web
+
+volumes:
+  cotton-data:
+    driver: local
+  postgres-data:
+    driver: local
+  redis-data:
+    driver: local
+  caddy-data:
+    driver: local
+  caddy-config:
+    driver: local
+
+networks:
+  cotton-network:
+    driver: bridge

@@ -1,0 +1,108 @@
+# Cotton Messenger Caddy Configuration
+# Replace cotton.chat with your domain
+
+# Main API and Federation
+cotton.chat, cotton.chat:8448 {
+    # Enable automatic HTTPS
+    tls {
+        protocols tls1.2 tls1.3
+    }
+
+    # Reverse proxy to Cotton server
+    reverse_proxy cotton-server:8008 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+
+    # Security headers
+    header {
+        # Enable HSTS
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        # Prevent clickjacking
+        X-Frame-Options "SAMEORIGIN"
+        # Prevent MIME sniffing
+        X-Content-Type-Options "nosniff"
+        # XSS Protection
+        X-XSS-Protection "1; mode=block"
+        # Referrer Policy
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    # Logging
+    log {
+        output file /var/log/caddy/cotton-api.log
+        format json
+    }
+}
+
+# Web Client
+app.cotton.chat {
+    # Enable automatic HTTPS
+    tls {
+        protocols tls1.2 tls1.3
+    }
+
+    # Reverse proxy to Cotton web
+    reverse_proxy cotton-web:80 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+
+    # Security headers
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        # CSP for web app
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' wss://cotton.chat https://cotton.chat;"
+    }
+
+    # Enable compression
+    encode gzip zstd
+
+    # Logging
+    log {
+        output file /var/log/caddy/cotton-web.log
+        format json
+    }
+}
+
+# Call/Video service
+call.cotton.chat {
+    tls {
+        protocols tls1.2 tls1.3
+    }
+
+    reverse_proxy cotton-call:3001 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+    }
+
+    encode gzip zstd
+
+    log {
+        output file /var/log/caddy/cotton-call.log
+        format json
+    }
+}
+
+# Redirect www to non-www
+www.cotton.chat {
+    redir https://cotton.chat{uri} permanent
+}
+
+# Health check endpoint (no HTTPS required)
+:8080 {
+    respond /health 200
+}
