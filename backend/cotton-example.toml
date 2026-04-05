@@ -1,0 +1,223 @@
+# Cotton Messenger Configuration Example
+# Copy this file to cotton.toml and customize for your deployment
+
+[global]
+# Server name - this is your Cotton server's domain name
+# IMPORTANT: Cannot be changed after initial setup!
+server_name = "cotton.chat"
+
+# Database configuration
+database_path = "/var/lib/cotton/cotton.db"
+database_backend = "rocksdb"  # or "sqlite"
+
+# Maximum database cache size (in MB)
+database_cache_capacity_mb = 512
+
+# Logging
+log_level = "info"  # trace, debug, info, warn, error
+
+[network]
+# Port for client-server API
+port = 8008
+
+# Port for server-server federation (optional)
+federation_port = 8448
+
+# Bind address
+address = "0.0.0.0"
+
+# Enable TLS
+enable_tls = false  # Set to true if not using reverse proxy
+
+# TLS certificate paths (if enable_tls = true)
+# tls_cert = "/path/to/cert.pem"
+# tls_key = "/path/to/key.pem"
+
+[federation]
+# Enable federation with other Cotton servers
+enabled = false
+
+# Trusted servers (whitelist)
+# trusted_servers = ["other-cotton.chat", "friend-server.com"]
+
+# Allow all servers (if trusted_servers is empty)
+allow_all = false
+
+[registration]
+# Allow new user registration
+enabled = true
+
+# Require email verification
+require_email = false
+
+# Require invitation token
+require_token = false
+
+# Registration token (if require_token = true)
+# token = "your-secret-registration-token"
+
+# Guest access
+allow_guest_access = false
+
+[authentication]
+# Session duration (in seconds)
+session_duration = 2592000  # 30 days
+
+# Refresh token duration (in seconds)
+refresh_token_duration = 7776000  # 90 days
+
+# Maximum active sessions per user
+max_sessions_per_user = 10
+
+# Password requirements
+password_min_length = 8
+password_require_uppercase = true
+password_require_lowercase = true
+password_require_numbers = true
+password_require_special = false
+
+[media]
+# Maximum upload size (in MB)
+max_upload_size_mb = 50
+
+# Allowed media types
+allowed_types = ["image/*", "video/*", "audio/*", "application/pdf"]
+
+# Media storage path
+storage_path = "/var/lib/cotton/media"
+
+# Enable media thumbnails
+enable_thumbnails = true
+
+# Thumbnail sizes (width x height)
+thumbnail_sizes = ["32x32", "96x96", "320x240", "640x480", "800x600"]
+
+[encryption]
+# Enable end-to-end encryption
+enabled = true
+
+# Key backup
+enable_key_backup = true
+
+# Cross-signing
+enable_cross_signing = true
+
+[calls]
+# Enable voice/video calls
+enabled = true
+
+# TURN server configuration (for NAT traversal)
+# turn_uris = ["turn:turn.cotton.chat:3478"]
+# turn_username = "cotton"
+# turn_password = "your-turn-password"
+
+# STUN server
+stun_uri = "stun:stun.l.google.com:19302"
+
+[push]
+# Enable push notifications
+enabled = true
+
+# Push gateway URL (for mobile apps)
+# gateway_url = "https://push.cotton.chat"
+
+[rate_limiting]
+# Enable rate limiting
+enabled = true
+
+# Requests per second per IP
+requests_per_second = 10
+
+# Burst size
+burst_size = 20
+
+[security]
+# Enable CORS
+enable_cors = true
+
+# Allowed origins
+# cors_origins = ["https://app.cotton.chat"]
+
+# Enable CSP
+enable_csp = true
+
+# Trusted proxies (for X-Forwarded-For)
+# trusted_proxies = ["127.0.0.1", "::1"]
+
+[performance]
+# Worker threads (0 = auto-detect)
+worker_threads = 0
+
+# Enable compression
+enable_compression = true
+
+# Compression level (1-9)
+compression_level = 6
+
+[monitoring]
+# Enable metrics endpoint
+enable_metrics = true
+
+# Metrics endpoint path
+metrics_path = "/_cotton/metrics"
+
+# Enable health check endpoint
+enable_health_check = true
+
+# Health check path
+health_check_path = "/health"
+
+[email]
+# Enable email notifications
+enabled = false
+
+# SMTP configuration
+# smtp_host = "smtp.gmail.com"
+# smtp_port = 587
+# smtp_username = "noreply@cotton.chat"
+# smtp_password = "your-smtp-password"
+# smtp_from = "Cotton <noreply@cotton.chat>"
+
+# Email templates path
+# templates_path = "/etc/cotton/email-templates"
+
+[branding]
+# Server display name
+display_name = "Cotton Messenger"
+
+# Server description
+description = "Modern, secure messaging for everyone"
+
+# Support email
+support_email = "support@cotton.chat"
+
+# Privacy policy URL
+privacy_policy_url = "https://cotton.chat/privacy"
+
+# Terms of service URL
+terms_of_service_url = "https://cotton.chat/terms"
+
+[experimental]
+# Enable experimental features
+# These features are not stable and may change or be removed
+
+# Enable message reactions
+enable_reactions = true
+
+# Enable message threads
+enable_threads = true
+
+# Enable message editing
+enable_message_editing = true
+
+# Enable message deletion
+enable_message_deletion = true
+
+# Enable read receipts
+enable_read_receipts = true
+
+# Enable typing indicators
+enable_typing_indicators = true
+
+# Enable presence (online/offline status)
+enable_presence = true
