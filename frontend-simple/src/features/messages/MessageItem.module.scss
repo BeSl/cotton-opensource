@@ -1,0 +1,10 @@
+.row { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 10px; }
+.mine { justify-content: flex-end; }
+.other { justify-content: flex-start; }
+.bubble { max-width: min(620px, 72%); padding: 10px 12px 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.bubbleMine { background: rgba(139, 92, 246, 0.14); border-color: rgba(139, 92, 246, 0.28); }
+.avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #2a3240; color: var(--text-primary); font-size: 11px; font-weight: 700; overflow: hidden; flex-shrink: 0; }
+.avatarImage { width: 100%; height: 100%; object-fit: cover; }
+.sender { margin-bottom: 6px; color: var(--text-secondary); font-size: 11px; font-weight: 600; }
+.text { margin: 0; color: var(--text-primary); white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.45; }
+.meta { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; color: var(--text-secondary); font-size: 11px; }

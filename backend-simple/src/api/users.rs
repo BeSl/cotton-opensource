@@ -1,0 +1,212 @@
+use std::path::Path;
+
+use axum::{
+    extract::{Multipart, Path as AxumPath, Query, State},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use tokio::io::AsyncWriteExt;
+use uuid::Uuid;
+
+use crate::{
+    auth::AuthUser,
+    error::{AppError, Result},
+    models::{UpdateProfileRequest, User},
+    AppState,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/", get(list_users))
+        .route("/me", get(get_current_user).patch(update_current_user))
+        .route("/me/avatar", post(upload_avatar))
+        .route("/{user_id}", get(get_user))
+}
+
+#[derive(Deserialize)]
+struct UsersQuery {
+    #[serde(default)]
+    q: Option<String>,
+}
+
+async fn list_users(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Query(query): Query<UsersQuery>,
+) -> Result<Json<Vec<User>>> {
+    let search = query.q.unwrap_or_default().trim().to_lowercase();
+
+    let users = if search.is_empty() {
+        Vec::new()
+    } else {
+        let pattern = format!("%{search}%");
+        sqlx::query_as::<_, User>(
+            r#"
+            SELECT * FROM users
+            WHERE id <> $1
+              AND (
+                LOWER(username) LIKE $2
+                OR LOWER(email) LIKE $2
+                OR LOWER(COALESCE(display_name, '')) LIKE $2
+              )
+            ORDER BY COALESCE(display_name, username), username
+            LIMIT 20
+            "#,
+        )
+        .bind(user_id)
+        .bind(pattern)
+        .fetch_all(&state.db)
+        .await?
+    };
+
+    Ok(Json(users))
+}
+
+async fn get_current_user(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+) -> Result<Json<User>> {
+    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+
+    Ok(Json(user))
+}
+
+async fn update_current_user(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Json(req): Json<UpdateProfileRequest>,
+) -> Result<Json<User>> {
+    let display_name = req
+        .display_name
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
+    let avatar_url = req
+        .avatar_url
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
+
+    let user = sqlx::query_as::<_, User>(
+        r#"
+        UPDATE users
+        SET display_name = $2,
+            avatar_url = $3,
+            updated_at = NOW()
+        WHERE id = $1
+        RETURNING *
+        "#,
+    )
+    .bind(user_id)
+    .bind(display_name)
+    .bind(avatar_url)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+
+    Ok(Json(user))
+}
+
+fn validate_extension(filename: &str) -> Option<&'static str> {
+    let extension = Path::new(filename)
+        .extension()?
+        .to_string_lossy()
+        .to_lowercase();
+
+    match extension.as_str() {
+        "png" => Some("png"),
+        "jpg" | "jpeg" => Some("jpg"),
+        "webp" => Some("webp"),
+        _ => None,
+    }
+}
+
+async fn upload_avatar(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    mut multipart: Multipart,
+) -> Result<Json<User>> {
+    let mut saved_avatar_url = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| AppError::BadRequest("Invalid multipart payload".to_string()))?
+    {
+        if field.name() != Some("avatar") {
+            continue;
+        }
+
+        let filename = field
+            .file_name()
+            .ok_or_else(|| AppError::BadRequest("Avatar file name is required".to_string()))?;
+        let extension = validate_extension(filename)
+            .ok_or_else(|| AppError::BadRequest("Only png, jpg and webp are allowed".to_string()))?;
+        let data = field
+            .bytes()
+            .await
+            .map_err(|_| AppError::BadRequest("Failed to read uploaded file".to_string()))?;
+
+        if data.is_empty() {
+            return Err(AppError::BadRequest("Avatar file is empty".to_string()));
+        }
+
+        if data.len() > state.config.max_upload_size {
+            return Err(AppError::BadRequest("Avatar file is too large".to_string()));
+        }
+
+        let uploads_dir = Path::new(&state.config.upload_dir).join("avatars");
+        tokio::fs::create_dir_all(&uploads_dir)
+            .await
+            .map_err(|_| AppError::Internal)?;
+
+        let file_name = format!("{}-{}.{}", user_id, Uuid::new_v4(), extension);
+        let path = uploads_dir.join(&file_name);
+        let mut file = tokio::fs::File::create(&path)
+            .await
+            .map_err(|_| AppError::Internal)?;
+        file.write_all(&data).await.map_err(|_| AppError::Internal)?;
+        saved_avatar_url = Some(format!("/uploads/avatars/{file_name}"));
+        break;
+    }
+
+    let avatar_url = saved_avatar_url
+        .ok_or_else(|| AppError::BadRequest("Avatar file is required".to_string()))?;
+
+    let user = sqlx::query_as::<_, User>(
+        r#"
+        UPDATE users
+        SET avatar_url = $2,
+            updated_at = NOW()
+        WHERE id = $1
+        RETURNING *
+        "#,
+    )
+    .bind(user_id)
+    .bind(avatar_url)
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(user))
+}
+
+async fn get_user(
+    State(state): State<AppState>,
+    AuthUser(_): AuthUser,
+    AxumPath(user_id): AxumPath<Uuid>,
+) -> Result<Json<User>> {
+    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+
+    Ok(Json(user))
+}

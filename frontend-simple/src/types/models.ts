@@ -1,0 +1,103 @@
+export interface User {
+  id: string;
+  username: string;
+  email: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RoomMemberProfile {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+}
+
+export type PresenceState = "online" | "offline";
+
+export interface Room {
+  id: string;
+  name: string;
+  topic: string | null;
+  creator_id: string;
+  is_direct: boolean;
+  created_at: string;
+  updated_at: string;
+  direct_user?: RoomMemberProfile | null;
+  participants: RoomMemberProfile[];
+  unread_count: number;
+  last_message?: MessageSummary | null;
+}
+
+export interface MessageSummary {
+  id: string;
+  content: string;
+  created_at: string;
+  sender_id: string;
+}
+
+export interface MessageSender {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+}
+
+export interface Message {
+  id: string;
+  room_id: string;
+  sender_id: string;
+  content: string;
+  message_type: string;
+  created_at: string;
+  sender: MessageSender;
+  receipts: MessageReceiptSummary;
+}
+
+export interface MessageReceiptSummary {
+  message_id: string;
+  total_recipients: number;
+  delivered_count: number;
+  read_count: number;
+}
+
+export interface TypingEvent {
+  user_id: string;
+  room_id: string;
+  is_typing: boolean;
+}
+
+export interface PresenceEvent {
+  user_id: string;
+  state: PresenceState;
+  last_seen_at: string;
+}
+
+export interface WsEvent {
+  kind: string;
+  room_id?: string | null;
+  user_ids?: string[];
+  room?: Room | null;
+  message?: Message | null;
+  receipt?: MessageReceiptSummary | null;
+  typing?: TypingEvent | null;
+  presence?: PresenceEvent | null;
+}
+
+export interface PaginatedMessagesQuery {
+  limit?: number;
+  before_created_at?: string;
+  before_id?: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: User;
+}
+
+export interface ApiErrorPayload {
+  error?: string;
+  message?: string;
+}

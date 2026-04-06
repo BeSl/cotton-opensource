@@ -1,0 +1,212 @@
+use std::time::{Duration, Instant};
+
+use axum::{
+    extract::{
+        ws::{Message, WebSocket},
+        Query, State, WebSocketUpgrade,
+    },
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use futures_util::{sink::SinkExt, stream::StreamExt};
+use serde::Deserialize;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::{
+    auth::verify_token,
+    models::{TypingEvent, WsClientCommand, WsEvent},
+    AppState,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/", get(ws_handler))
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    token: String,
+}
+
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    Query(query): Query<WsQuery>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if !origin_allowed(&state, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+
+    let claims = match verify_token(&query.token, &state.config.jwt_secret) {
+        Ok(claims) => claims,
+        Err(_) => return StatusCode::UNAUTHORIZED.into_response(),
+    };
+
+    let user_id = match Uuid::parse_str(&claims.sub) {
+        Ok(user_id) => user_id,
+        Err(_) => return StatusCode::UNAUTHORIZED.into_response(),
+    };
+
+    ws.on_upgrade(move |socket| handle_socket(socket, state, user_id))
+}
+
+fn origin_allowed(state: &AppState, headers: &HeaderMap) -> bool {
+    if state.config.ws_allowed_origins.is_empty() {
+        return true;
+    }
+
+    headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(|origin| state.config.ws_allowed_origins.iter().any(|allowed| allowed == origin))
+        .unwrap_or(false)
+}
+
+async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
+    let (mut sender, mut receiver) = socket.split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<WsEvent>();
+    state.session_registry.register(user_id, tx).await;
+
+    if let Ok(presence) = state.realtime_bus.set_presence(user_id, "online").await {
+        let _ = state
+            .realtime_bus
+            .publish_ephemeral(&WsEvent {
+                kind: "presence.updated".to_string(),
+                room_id: None,
+                user_ids: vec![user_id],
+                room: None,
+                message: None,
+                receipt: None,
+                typing: None,
+                presence: Some(presence),
+            })
+            .await;
+    }
+
+    let heartbeat_interval = Duration::from_secs(state.config.ws_heartbeat_interval_secs);
+    let idle_timeout = Duration::from_secs(state.config.ws_idle_timeout_secs);
+    let max_message_size = state.config.ws_max_message_size;
+
+    let mut heartbeat = tokio::time::interval(heartbeat_interval);
+    let mut last_seen = Instant::now();
+
+    loop {
+        tokio::select! {
+            maybe_event = rx.recv() => {
+                match maybe_event {
+                    Some(event) => {
+                        let payload = match serde_json::to_string(&event) {
+                            Ok(payload) => payload,
+                            Err(_) => continue,
+                        };
+
+                        if sender.send(Message::Text(payload.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+            _ = heartbeat.tick() => {
+                if last_seen.elapsed() > idle_timeout {
+                    break;
+                }
+
+                if sender.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+
+                if let Ok(presence) = state.realtime_bus.set_presence(user_id, "online").await {
+                    let _ = state.realtime_bus.publish_ephemeral(&WsEvent {
+                        kind: "presence.updated".to_string(),
+                        room_id: None,
+                        user_ids: vec![user_id],
+                        room: None,
+                        message: None,
+                        receipt: None,
+                        typing: None,
+                        presence: Some(presence),
+                    }).await;
+                }
+            }
+            incoming = receiver.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        last_seen = Instant::now();
+                        if text.len() > max_message_size {
+                            break;
+                        }
+                        if handle_client_message(&state, user_id, &text).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Binary(bytes))) => {
+                        last_seen = Instant::now();
+                        if bytes.len() > max_message_size {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {
+                        last_seen = Instant::now();
+                    }
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                }
+            }
+        }
+    }
+
+    if let Ok(presence) = state.realtime_bus.clear_presence(user_id).await {
+        let _ = state
+            .realtime_bus
+            .publish_ephemeral(&WsEvent {
+                kind: "presence.updated".to_string(),
+                room_id: None,
+                user_ids: vec![user_id],
+                room: None,
+                message: None,
+                receipt: None,
+                typing: None,
+                presence: Some(presence),
+            })
+            .await;
+    }
+}
+
+async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> anyhow::Result<()> {
+    let command: WsClientCommand = serde_json::from_str(text)?;
+
+    if command.kind == "typing" {
+        if let Some(typing) = command.typing {
+            let member_ids = sqlx::query_scalar::<_, Uuid>(
+                "SELECT user_id FROM room_members WHERE room_id = $1 AND user_id <> $2",
+            )
+            .bind(typing.room_id)
+            .bind(user_id)
+            .fetch_all(&state.db)
+            .await?;
+
+            state
+                .realtime_bus
+                .publish_ephemeral(&WsEvent {
+                    kind: "typing.updated".to_string(),
+                    room_id: Some(typing.room_id),
+                    user_ids: member_ids,
+                    room: None,
+                    message: None,
+                    receipt: None,
+                    typing: Some(TypingEvent {
+                        user_id,
+                        room_id: typing.room_id,
+                        is_typing: typing.is_typing,
+                    }),
+                    presence: None,
+                })
+                .await?;
+        }
+    }
+
+    Ok(())
+}

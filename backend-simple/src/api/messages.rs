@@ -1,0 +1,453 @@
+use std::collections::HashMap;
+
+use axum::{
+    extract::{Path, Query, State},
+    routing::post,
+    Json, Router,
+};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{
+    auth::AuthUser,
+    error::{AppError, Result},
+    models::{
+        Message, MessageReceiptSummary, MessageSender, MessageWithSender, SendMessageRequest,
+        UpdateReceiptsRequest, WsEvent,
+    },
+    AppState,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/{room_id}", post(send_message).get(get_messages))
+        .route("/{room_id}/receipts/delivered", post(mark_messages_delivered))
+        .route("/{room_id}/receipts/read", post(mark_messages_read))
+}
+
+#[derive(Deserialize)]
+struct MessageQuery {
+    #[serde(default = "default_limit")]
+    limit: i64,
+    #[serde(default)]
+    before_created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    before_id: Option<Uuid>,
+}
+
+fn default_limit() -> i64 {
+    100
+}
+
+#[derive(sqlx::FromRow)]
+struct MessageRow {
+    id: Uuid,
+    room_id: Uuid,
+    sender_id: Uuid,
+    content: String,
+    message_type: String,
+    created_at: DateTime<Utc>,
+    sender_username: String,
+    sender_display_name: Option<String>,
+    sender_avatar_url: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ReceiptRow {
+    message_id: Uuid,
+    total_recipients: i64,
+    delivered_count: i64,
+    read_count: i64,
+}
+
+fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSender {
+    MessageWithSender {
+        id: row.id,
+        room_id: row.room_id,
+        sender_id: row.sender_id,
+        content: row.content,
+        message_type: row.message_type,
+        created_at: row.created_at,
+        sender: MessageSender {
+            id: row.sender_id,
+            username: row.sender_username,
+            display_name: row.sender_display_name,
+            avatar_url: row.sender_avatar_url,
+        },
+        receipts: receipt,
+    }
+}
+
+fn receipt_map(rows: Vec<ReceiptRow>) -> HashMap<Uuid, MessageReceiptSummary> {
+    rows.into_iter()
+        .map(|row| {
+            (
+                row.message_id,
+                MessageReceiptSummary {
+                    message_id: row.message_id,
+                    total_recipients: row.total_recipients,
+                    delivered_count: row.delivered_count,
+                    read_count: row.read_count,
+                },
+            )
+        })
+        .collect()
+}
+
+async fn room_member_ids(state: &AppState, room_id: Uuid) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar::<_, Uuid>(
+        "SELECT user_id FROM room_members WHERE room_id = $1",
+    )
+    .bind(room_id)
+    .fetch_all(&state.db)
+    .await?)
+}
+
+async fn ensure_room_member(state: &AppState, room_id: Uuid, user_id: Uuid) -> Result<()> {
+    let is_member = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    if !is_member {
+        return Err(AppError::Auth("Not a member of this chat".to_string()));
+    }
+
+    Ok(())
+}
+
+async fn fetch_receipt_summaries(
+    state: &AppState,
+    message_ids: &[Uuid],
+) -> Result<HashMap<Uuid, MessageReceiptSummary>> {
+    if message_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let rows = sqlx::query_as::<_, ReceiptRow>(
+        r#"
+        SELECT
+            mr.message_id,
+            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id) AS total_recipients,
+            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL) AS delivered_count,
+            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL) AS read_count
+        FROM message_receipts mr
+        INNER JOIN messages m ON m.id = mr.message_id
+        WHERE mr.message_id = ANY($1)
+        GROUP BY mr.message_id
+        "#,
+    )
+    .bind(message_ids)
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(receipt_map(rows))
+}
+
+async fn fetch_messages_by_ids(state: &AppState, message_ids: &[Uuid]) -> Result<Vec<MessageWithSender>> {
+    if message_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let rows = sqlx::query_as::<_, MessageRow>(
+        r#"
+        SELECT
+            m.id,
+            m.room_id,
+            m.sender_id,
+            m.content,
+            m.message_type,
+            m.created_at,
+            u.username AS sender_username,
+            u.display_name AS sender_display_name,
+            u.avatar_url AS sender_avatar_url
+        FROM messages m
+        INNER JOIN users u ON u.id = m.sender_id
+        WHERE m.id = ANY($1)
+        ORDER BY m.created_at ASC, m.id ASC
+        "#,
+    )
+    .bind(message_ids)
+    .fetch_all(&state.db)
+    .await?;
+
+    let receipts = fetch_receipt_summaries(state, message_ids).await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let receipt = receipts.get(&row.id).cloned().unwrap_or(MessageReceiptSummary {
+                message_id: row.id,
+                total_recipients: 0,
+                delivered_count: 0,
+                read_count: 0,
+            });
+            map_message(row, receipt)
+        })
+        .collect())
+}
+
+async fn fetch_room_messages(
+    state: &AppState,
+    room_id: Uuid,
+    limit: i64,
+    before_created_at: Option<DateTime<Utc>>,
+    before_id: Option<Uuid>,
+) -> Result<Vec<MessageWithSender>> {
+    let rows = sqlx::query_as::<_, MessageRow>(
+        r#"
+        SELECT
+            m.id,
+            m.room_id,
+            m.sender_id,
+            m.content,
+            m.message_type,
+            m.created_at,
+            u.username AS sender_username,
+            u.display_name AS sender_display_name,
+            u.avatar_url AS sender_avatar_url
+        FROM messages m
+        INNER JOIN users u ON u.id = m.sender_id
+        WHERE m.room_id = $1
+          AND (
+            $2::timestamptz IS NULL
+            OR (m.created_at, m.id) < ($2, COALESCE($3, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
+          )
+        ORDER BY m.created_at DESC, m.id DESC
+        LIMIT $4
+        "#,
+    )
+    .bind(room_id)
+    .bind(before_created_at)
+    .bind(before_id)
+    .bind(limit.clamp(1, 200))
+    .fetch_all(&state.db)
+    .await?;
+
+    let message_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let receipts = fetch_receipt_summaries(state, &message_ids).await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let receipt = receipts.get(&row.id).cloned().unwrap_or(MessageReceiptSummary {
+                message_id: row.id,
+                total_recipients: 0,
+                delivered_count: 0,
+                read_count: 0,
+            });
+            map_message(row, receipt)
+        })
+        .collect())
+}
+
+async fn broadcast_receipt_updates(state: &AppState, room_id: Uuid, message_ids: &[Uuid]) -> Result<()> {
+    let summaries = fetch_receipt_summaries(state, message_ids).await?;
+    let member_ids = room_member_ids(state, room_id).await?;
+
+    for summary in summaries.into_values() {
+        state
+            .realtime_bus
+            .publish_durable(&WsEvent {
+                kind: "message.receipt".to_string(),
+                room_id: Some(room_id),
+                user_ids: member_ids.clone(),
+                room: None,
+                message: None,
+                receipt: Some(summary),
+                typing: None,
+                presence: None,
+            })
+            .await
+            .map_err(|_| AppError::Internal)?;
+    }
+
+    Ok(())
+}
+
+async fn send_message(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    Json(req): Json<SendMessageRequest>,
+) -> Result<Json<MessageWithSender>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+
+    let content = req.content.trim();
+    if content.is_empty() {
+        return Err(AppError::BadRequest("Message cannot be empty".to_string()));
+    }
+    if content.len() > 4000 {
+        return Err(AppError::BadRequest("Message is too large".to_string()));
+    }
+
+    let message_id = Uuid::new_v4();
+    let mut tx = state.db.begin().await?;
+
+    sqlx::query_as::<_, Message>(
+        r#"
+        INSERT INTO messages (id, room_id, sender_id, content, message_type)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING *
+        "#,
+    )
+    .bind(message_id)
+    .bind(room_id)
+    .bind(user_id)
+    .bind(content)
+    .bind(req.message_type.as_deref().unwrap_or("text"))
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO message_receipts (message_id, user_id, delivered_at, read_at)
+        SELECT
+            $1,
+            rm.user_id,
+            CASE WHEN rm.user_id = $2 THEN NOW() ELSE NULL END,
+            CASE WHEN rm.user_id = $2 THEN NOW() ELSE NULL END
+        FROM room_members rm
+        WHERE rm.room_id = $3
+        "#,
+    )
+    .bind(message_id)
+    .bind(user_id)
+    .bind(room_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE rooms SET updated_at = NOW() WHERE id = $1")
+        .bind(room_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+
+    let mut messages = fetch_messages_by_ids(&state, &[message_id]).await?;
+    let message = messages.pop().ok_or(AppError::Internal)?;
+    let member_ids = room_member_ids(&state, room_id).await?;
+
+    state
+        .realtime_bus
+        .publish_durable(&WsEvent {
+            kind: "message.created".to_string(),
+            room_id: Some(room_id),
+            user_ids: member_ids,
+            room: None,
+            message: Some(message.clone()),
+            receipt: None,
+            typing: None,
+            presence: None,
+        })
+        .await
+        .map_err(|_| AppError::Internal)?;
+
+    Ok(Json(message))
+}
+
+async fn get_messages(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    Query(query): Query<MessageQuery>,
+) -> Result<Json<Vec<MessageWithSender>>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    Ok(Json(
+        fetch_room_messages(
+            &state,
+            room_id,
+            query.limit,
+            query.before_created_at,
+            query.before_id,
+        )
+        .await?,
+    ))
+}
+
+async fn mark_messages_delivered(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    Json(req): Json<UpdateReceiptsRequest>,
+) -> Result<Json<serde_json::Value>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    if req.message_ids.is_empty() {
+        return Ok(Json(serde_json::json!({ "ok": true })));
+    }
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query(
+        r#"
+        UPDATE message_receipts mr
+        SET delivered_at = COALESCE(mr.delivered_at, NOW())
+        FROM messages m
+        WHERE mr.message_id = m.id
+          AND mr.message_id = ANY($1)
+          AND m.room_id = $2
+          AND mr.user_id = $3
+          AND m.sender_id <> $3
+        "#,
+    )
+    .bind(&req.message_ids)
+    .bind(room_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    broadcast_receipt_updates(&state, room_id, &req.message_ids).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn mark_messages_read(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    Json(req): Json<UpdateReceiptsRequest>,
+) -> Result<Json<serde_json::Value>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    if req.message_ids.is_empty() {
+        return Ok(Json(serde_json::json!({ "ok": true })));
+    }
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query(
+        r#"
+        UPDATE message_receipts mr
+        SET delivered_at = COALESCE(mr.delivered_at, NOW()),
+            read_at = COALESCE(mr.read_at, NOW())
+        FROM messages m
+        WHERE mr.message_id = m.id
+          AND mr.message_id = ANY($1)
+          AND m.room_id = $2
+          AND mr.user_id = $3
+          AND m.sender_id <> $3
+        "#,
+    )
+    .bind(&req.message_ids)
+    .bind(room_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        UPDATE room_members
+        SET last_read_at = NOW()
+        WHERE room_id = $1 AND user_id = $2
+        "#,
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    broadcast_receipt_updates(&state, room_id, &req.message_ids).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}

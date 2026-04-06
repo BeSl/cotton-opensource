@@ -1,0 +1,503 @@
+use axum::{
+    extract::{Path, Query, State},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{
+    auth::AuthUser,
+    error::{AppError, Result},
+    models::{
+        AddRoomMembersRequest, CreateDirectRoomRequest, CreateRoomRequest, MessageSummary, Room,
+        RoomMemberProfile, RoomSummary, UpdateRoomRequest, WsEvent,
+    },
+    AppState,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/", post(create_room).get(list_rooms))
+        .route("/direct", post(create_direct_room))
+        .route("/{room_id}", get(get_room).patch(update_room))
+        .route("/{room_id}/members", post(add_room_members))
+        .route("/{room_id}/join", post(join_room))
+}
+
+#[derive(Deserialize)]
+struct RoomQuery {
+    #[serde(default)]
+    q: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct RoomRow {
+    id: Uuid,
+    name: String,
+    topic: Option<String>,
+    creator_id: Uuid,
+    is_direct: bool,
+    created_at: chrono::DateTime<chrono::Utc>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+    unread_count: i64,
+    last_message_id: Option<Uuid>,
+    last_message_content: Option<String>,
+    last_message_created_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_message_sender_id: Option<Uuid>,
+    direct_user_id: Option<Uuid>,
+    direct_username: Option<String>,
+    direct_display_name: Option<String>,
+    direct_avatar_url: Option<String>,
+}
+
+fn map_room_summary(row: RoomRow) -> RoomSummary {
+    RoomSummary {
+        id: row.id,
+        name: row
+            .direct_display_name
+            .clone()
+            .or(row.direct_username.clone())
+            .unwrap_or(row.name),
+        topic: row.topic,
+        creator_id: row.creator_id,
+        is_direct: row.is_direct,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        direct_user: row.direct_user_id.map(|id| RoomMemberProfile {
+            id,
+            username: row.direct_username.unwrap_or_default(),
+            display_name: row.direct_display_name,
+            avatar_url: row.direct_avatar_url,
+        }),
+        participants: Vec::new(),
+        unread_count: row.unread_count,
+        last_message: row.last_message_id.map(|id| MessageSummary {
+            id,
+            content: row.last_message_content.unwrap_or_default(),
+            created_at: row
+                .last_message_created_at
+                .expect("last_message_created_at present"),
+            sender_id: row
+                .last_message_sender_id
+                .expect("last_message_sender_id present"),
+        }),
+    }
+}
+
+async fn fetch_room_participants(state: &AppState, room_id: Uuid) -> Result<Vec<RoomMemberProfile>> {
+    Ok(sqlx::query_as::<_, RoomMemberProfile>(
+        r#"
+        SELECT u.id, u.username, u.display_name, u.avatar_url
+        FROM room_members rm
+        INNER JOIN users u ON u.id = rm.user_id
+        WHERE rm.room_id = $1
+        ORDER BY COALESCE(u.display_name, u.username), u.username
+        "#,
+    )
+    .bind(room_id)
+    .fetch_all(&state.db)
+    .await?)
+}
+
+async fn fetch_room_summary_for_user(state: &AppState, user_id: Uuid, room_id: Uuid) -> Result<RoomSummary> {
+    let mut room = fetch_room_summaries(state, user_id, None)
+        .await?
+        .into_iter()
+        .find(|room| room.id == room_id)
+        .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
+    room.participants = fetch_room_participants(state, room_id).await?;
+    Ok(room)
+}
+
+async fn publish_room_event(
+    state: &AppState,
+    kind: &str,
+    room_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<()> {
+    for user_id in user_ids {
+        let room = fetch_room_summary_for_user(state, *user_id, room_id).await?;
+        state
+            .realtime_bus
+            .publish_durable(&WsEvent {
+                kind: kind.to_string(),
+                room_id: Some(room_id),
+                user_ids: vec![*user_id],
+                room: Some(room),
+                message: None,
+                receipt: None,
+                typing: None,
+                presence: None,
+            })
+            .await
+            .map_err(|_| AppError::Internal)?;
+    }
+
+    Ok(())
+}
+
+async fn fetch_room_summaries(
+    state: &AppState,
+    user_id: Uuid,
+    search: Option<&str>,
+) -> Result<Vec<RoomSummary>> {
+    let pattern = search
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("%{}%", value.to_lowercase()));
+
+    let rows = sqlx::query_as::<_, RoomRow>(
+        r#"
+        WITH latest_messages AS (
+            SELECT DISTINCT ON (m.room_id)
+                m.room_id,
+                m.id,
+                m.content,
+                m.created_at,
+                m.sender_id
+            FROM messages m
+            ORDER BY m.room_id, m.created_at DESC, m.id DESC
+        )
+        SELECT
+            r.id,
+            r.name,
+            r.topic,
+            r.creator_id,
+            r.is_direct,
+            r.created_at,
+            r.updated_at,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr_unread
+                INNER JOIN messages unread ON unread.id = mr_unread.message_id
+                WHERE unread.room_id = r.id
+                  AND mr_unread.user_id = $1
+                  AND unread.sender_id <> $1
+                  AND mr_unread.read_at IS NULL
+            ), 0) AS unread_count,
+            lm.id AS last_message_id,
+            lm.content AS last_message_content,
+            lm.created_at AS last_message_created_at,
+            lm.sender_id AS last_message_sender_id,
+            du.id AS direct_user_id,
+            du.username AS direct_username,
+            du.display_name AS direct_display_name,
+            du.avatar_url AS direct_avatar_url
+        FROM rooms r
+        INNER JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = $1
+        LEFT JOIN latest_messages lm ON lm.room_id = r.id
+        LEFT JOIN room_members rm_other ON rm_other.room_id = r.id AND rm_other.user_id <> $1 AND r.is_direct = TRUE
+        LEFT JOIN users du ON du.id = rm_other.user_id
+        WHERE (
+            $2::TEXT IS NULL
+            OR LOWER(COALESCE(du.display_name, du.username, r.name)) LIKE $2
+            OR LOWER(COALESCE(r.topic, '')) LIKE $2
+        )
+        ORDER BY COALESCE(lm.created_at, r.updated_at) DESC, r.created_at DESC
+        "#,
+    )
+    .bind(user_id)
+    .bind(pattern)
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(rows.into_iter().map(map_room_summary).collect())
+}
+
+async fn create_room(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Json(req): Json<CreateRoomRequest>,
+) -> Result<Json<RoomSummary>> {
+    let name = req.name.trim();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("Room name is required".to_string()));
+    }
+
+    let room_id = Uuid::new_v4();
+    let mut member_ids = req.member_ids.unwrap_or_default();
+    member_ids.retain(|member_id| *member_id != user_id);
+    member_ids.sort_unstable();
+    member_ids.dedup();
+
+    let mut tx = state.db.begin().await?;
+
+    sqlx::query_as::<_, Room>(
+        r#"
+        INSERT INTO rooms (id, name, topic, creator_id, is_direct)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING *
+        "#,
+    )
+    .bind(room_id)
+    .bind(name)
+    .bind(
+        req.topic
+            .as_ref()
+            .map(|topic| topic.trim())
+            .filter(|topic| !topic.is_empty()),
+    )
+    .bind(user_id)
+    .bind(req.is_direct)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let mut broadcast_user_ids = vec![user_id];
+    sqlx::query(
+        "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NOW())",
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    for member_id in member_ids {
+        sqlx::query(
+            "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NULL) ON CONFLICT (room_id, user_id) DO NOTHING",
+        )
+        .bind(room_id)
+        .bind(member_id)
+        .execute(&mut *tx)
+        .await?;
+        broadcast_user_ids.push(member_id);
+    }
+
+    tx.commit().await?;
+    publish_room_event(&state, "chat.created", room_id, &broadcast_user_ids).await?;
+    Ok(Json(fetch_room_summary_for_user(&state, user_id, room_id).await?))
+}
+
+async fn list_rooms(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Query(query): Query<RoomQuery>,
+) -> Result<Json<Vec<RoomSummary>>> {
+    Ok(Json(fetch_room_summaries(&state, user_id, query.q.as_deref()).await?))
+}
+
+async fn get_room(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+) -> Result<Json<RoomSummary>> {
+    Ok(Json(fetch_room_summary_for_user(&state, user_id, room_id).await?))
+}
+
+async fn create_direct_room(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Json(req): Json<CreateDirectRoomRequest>,
+) -> Result<Json<RoomSummary>> {
+    if req.user_id == user_id {
+        return Err(AppError::BadRequest(
+            "Cannot create a direct chat with yourself".to_string(),
+        ));
+    }
+
+    let target_exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)",
+    )
+    .bind(req.user_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    if !target_exists {
+        return Err(AppError::NotFound("User not found".to_string()));
+    }
+
+    let existing_room_id = sqlx::query_scalar::<_, Uuid>(
+        r#"
+        SELECT r.id
+        FROM rooms r
+        INNER JOIN room_members rm1 ON rm1.room_id = r.id AND rm1.user_id = $1
+        INNER JOIN room_members rm2 ON rm2.room_id = r.id AND rm2.user_id = $2
+        WHERE r.is_direct = TRUE
+          AND (SELECT COUNT(*) FROM room_members rm WHERE rm.room_id = r.id) = 2
+        LIMIT 1
+        "#,
+    )
+    .bind(user_id)
+    .bind(req.user_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let room_id = if let Some(room_id) = existing_room_id {
+        room_id
+    } else {
+        let room_id = Uuid::new_v4();
+        let mut tx = state.db.begin().await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO rooms (id, name, topic, creator_id, is_direct)
+            VALUES ($1, 'Direct chat', NULL, $2, TRUE)
+            "#,
+        )
+        .bind(room_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO room_members (room_id, user_id, last_read_at)
+            VALUES ($1, $2, NOW()), ($1, $3, NULL)
+            "#,
+        )
+        .bind(room_id)
+        .bind(user_id)
+        .bind(req.user_id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        room_id
+    };
+
+    publish_room_event(&state, "chat.created", room_id, &[user_id, req.user_id]).await?;
+    let room = fetch_room_summary_for_user(&state, user_id, room_id).await?;
+
+    Ok(Json(room))
+}
+
+async fn join_room(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+) -> Result<Json<Room>> {
+    let room = sqlx::query_as::<_, Room>("SELECT * FROM rooms WHERE id = $1")
+        .bind(room_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
+
+    sqlx::query(
+        "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NOW()) ON CONFLICT (room_id, user_id) DO NOTHING",
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .execute(&state.db)
+    .await?;
+
+    Ok(Json(room))
+}
+
+async fn update_room(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    Json(req): Json<UpdateRoomRequest>,
+) -> Result<Json<RoomSummary>> {
+    let room = sqlx::query_as::<_, Room>("SELECT * FROM rooms WHERE id = $1")
+        .bind(room_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Chat not found".to_string()))?;
+
+    if room.creator_id != user_id {
+        return Err(AppError::Auth(
+            "Only the chat creator can edit it".to_string(),
+        ));
+    }
+
+    let name = req
+        .name
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty());
+    let topic = req
+        .topic
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty());
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query(
+        r#"
+        UPDATE rooms
+        SET name = COALESCE($2, name),
+            topic = $3,
+            updated_at = NOW()
+        WHERE id = $1
+        "#,
+    )
+    .bind(room_id)
+    .bind(name)
+    .bind(topic)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let summary = fetch_room_summary_for_user(&state, user_id, room_id).await?;
+    let member_ids = sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+        .bind(room_id)
+        .fetch_all(&state.db)
+        .await?;
+    publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
+
+    Ok(Json(summary))
+}
+
+async fn add_room_members(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    Json(req): Json<AddRoomMembersRequest>,
+) -> Result<Json<RoomSummary>> {
+    let room = sqlx::query_as::<_, Room>("SELECT * FROM rooms WHERE id = $1")
+        .bind(room_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Chat not found".to_string()))?;
+
+    if room.is_direct {
+        return Err(AppError::BadRequest(
+            "Cannot add members to a direct chat".to_string(),
+        ));
+    }
+
+    if room.creator_id != user_id {
+        return Err(AppError::Auth(
+            "Only the chat creator can add members".to_string(),
+        ));
+    }
+
+    let mut member_ids = req.member_ids;
+    member_ids.retain(|member_id| *member_id != user_id);
+    member_ids.sort_unstable();
+    member_ids.dedup();
+
+    let mut tx = state.db.begin().await?;
+    for member_id in &member_ids {
+        let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+            .bind(member_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !exists {
+            return Err(AppError::NotFound("User not found".to_string()));
+        }
+
+        sqlx::query(
+            "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NULL) ON CONFLICT (room_id, user_id) DO NOTHING",
+        )
+        .bind(room_id)
+        .bind(member_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query("UPDATE rooms SET updated_at = NOW() WHERE id = $1")
+        .bind(room_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let member_ids = sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+        .bind(room_id)
+        .fetch_all(&state.db)
+        .await?;
+    publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
+
+    Ok(Json(fetch_room_summary_for_user(&state, user_id, room_id).await?))
+}

@@ -1,0 +1,9 @@
+.composer { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; padding: 12px 16px 16px; border-top: 1px solid var(--border); background: linear-gradient(180deg, rgba(27, 32, 40, 0.92), rgba(20, 25, 32, 0.96)); }
+.iconButton { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text-secondary); cursor: pointer; }
+.inputWrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 10px 8px 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.textarea { min-height: 24px; max-height: 160px; padding: 0; border: 0; background: transparent; color: var(--text-primary); resize: none; outline: none; line-height: 1.45; overflow: auto; }
+.footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-secondary); font-size: 11px; }
+.hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.counter { flex-shrink: 0; }
+.send { background: var(--accent); color: white; border-color: transparent; }
+.send:disabled { opacity: 0.5; cursor: not-allowed; }

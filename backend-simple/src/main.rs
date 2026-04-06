@@ -1,0 +1,97 @@
+use axum::{
+    http::{header, HeaderValue, Method},
+    routing::get,
+    Router,
+};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tower_http::{cors::{Any, CorsLayer}, services::ServeDir};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+mod api;
+mod auth;
+mod config;
+mod db;
+mod error;
+mod models;
+mod realtime;
+mod ws;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    // Initialize tracing
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::EnvFilter::new(
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
+        ))
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+
+    // Load configuration
+    let config = config::Config::load()?;
+    std::fs::create_dir_all(&config.upload_dir)?;
+
+    // Initialize database
+    let db_pool = db::init_pool(&config.database_url).await?;
+    db::run_migrations(&db_pool).await?;
+    let realtime_bus = Arc::new(realtime::RealtimeBus::new(&config)?);
+    let session_registry = Arc::new(realtime::SessionRegistry::default());
+
+    tokio::spawn(realtime_bus.clone().subscribe(session_registry.clone()));
+
+    let state = AppState {
+        db: db_pool,
+        config: config.clone(),
+        realtime_bus,
+        session_registry,
+    };
+
+    let cors = build_cors_layer(&config)?;
+
+    // Build application router
+    let app = Router::new()
+        .route("/health", get(health_check))
+        .nest("/api/v1", api::routes())
+        .nest("/ws", ws::routes())
+        .nest_service("/uploads", ServeDir::new(&config.upload_dir))
+        .layer(cors)
+        .with_state(state);
+
+    // Start server
+    let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
+    tracing::info!("Cotton Backend listening on {}", addr);
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+
+    Ok(())
+}
+
+async fn health_check() -> &'static str {
+    "OK"
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: sqlx::PgPool,
+    pub config: config::Config,
+    pub realtime_bus: Arc<realtime::RealtimeBus>,
+    pub session_registry: Arc<realtime::SessionRegistry>,
+}
+
+fn build_cors_layer(config: &config::Config) -> anyhow::Result<CorsLayer> {
+    let layer = CorsLayer::new()
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::OPTIONS])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+
+    if config.ws_allowed_origins.is_empty() {
+        Ok(layer.allow_origin(Any))
+    } else {
+        let origins: Result<Vec<HeaderValue>, _> = config
+            .ws_allowed_origins
+            .iter()
+            .map(|origin| HeaderValue::from_str(origin))
+            .collect();
+        Ok(layer.allow_origin(origins?))
+    }
+}
