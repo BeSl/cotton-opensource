@@ -87,11 +87,22 @@ services:
       - "7880:7880"
       - "7881:7881"
       - "50100-50200:50100-50200/udp"
-'''
+''' 
+
+compose_storage_override = '''
+services:
+  backend:
+    environment:
+      UPLOAD_DIR: /data/uploads
+      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://localhost:1420"
+    volumes:
+      - /opt/cotton-backend-simple/uploads:/data/uploads
+'''.strip()
 
 commands = [
     "set -e",
     f"mkdir -p {BACKEND_PATH}/source",
+    f"mkdir -p {BACKEND_PATH}/uploads",
     f"rm -rf {BACKEND_PATH}/source/backend-simple",
     f"cd {BACKEND_PATH}/source",
     "tar -xzf /root/backend-simple-upload.tar.gz",
@@ -111,17 +122,22 @@ if err:
 sftp = client.open_sftp()
 with sftp.file(f"{BACKEND_PATH}/compose.livekit.generated.yml", "w") as remote_file:
     remote_file.write(compose_override)
+with sftp.file(f"{BACKEND_PATH}/compose.storage.generated.yml", "w") as remote_file:
+    remote_file.write(compose_storage_override)
 sftp.close()
 
 deploy_commands = [
     "set -e",
     f"cd {BACKEND_PATH}",
-    "docker compose -f compose.yml -f compose.livekit.generated.yml up -d --build",
+    "docker compose -f compose.yml -f compose.storage.generated.yml -f compose.livekit.generated.yml up -d --build",
     "echo === Services ===",
     "docker ps -a --format 'table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}' | grep cotton || true",
     "echo",
     "echo === Health ===",
     "curl -sS http://127.0.0.1:8008/health",
+    "echo",
+    "echo === Upload Dir ===",
+    f"ls -la {BACKEND_PATH}/uploads || true",
     "echo",
     "echo === LiveKit ===",
     "docker ps --filter name=cotton-simple-livekit --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}' || true",

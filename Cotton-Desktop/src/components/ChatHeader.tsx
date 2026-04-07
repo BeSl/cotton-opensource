@@ -1,0 +1,27 @@
+import { Ellipsis, Maximize2, Search, ShieldCheck } from "lucide-react";
+import type { ChatPreview } from "../types/chat";
+
+export function ChatHeader({ chat }: { chat: ChatPreview }) {
+  return (
+    <header className="flex h-[68px] items-center justify-between border-b border-[var(--panel-border)] px-7">
+      <div className="flex items-center gap-2 text-[18px] font-semibold tracking-[-0.04em] text-[var(--text-strong)]">
+        <span>{chat.title}</span>
+        {chat.contact.verified ? <ShieldCheck size={11} className="text-[var(--text-muted)]" /> : null}
+        {chat.contact.verified ? <ShieldCheck size={11} className="text-[var(--text-muted)]" /> : null}
+      </div>
+
+      <div className="flex items-center gap-3 text-[var(--text-muted)]">
+        <button className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
+          <Search size={18} strokeWidth={2.05} />
+        </button>
+        <button className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
+          <Maximize2 size={17} strokeWidth={2} />
+        </button>
+        <div className="h-6 w-px bg-[var(--panel-border)]" />
+        <button className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
+          <Ellipsis size={18} strokeWidth={2.2} />
+        </button>
+      </div>
+    </header>
+  );
+}

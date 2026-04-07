@@ -1,0 +1,144 @@
+import type {
+  BackendAuthResponse,
+  BackendMessage,
+  BackendRoomSummary,
+  BackendUser,
+  BackendWsEvent,
+} from "../types/chat";
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://45.131.214.96/api/v1";
+const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL ?? "ws://45.131.214.96/ws";
+const ORIGIN_BASE_URL = API_BASE_URL.replace(/\/api\/v1$/, "");
+
+type HttpMethod = "GET" | "POST" | "PATCH";
+
+async function request<T>(
+  path: string,
+  options: {
+    method?: HttpMethod;
+    token?: string | null;
+    body?: unknown;
+  } = {},
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: options.method ?? "GET",
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  }).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : "Network request failed";
+    throw new Error(`Failed to fetch: ${message}`);
+  });
+
+  if (!response.ok) {
+    let message = "Request failed";
+    try {
+      const payload = (await response.json()) as { error?: string; message?: string };
+      message = payload.error ?? payload.message ?? message;
+    } catch {
+      message = `${response.status} ${response.statusText}`;
+    }
+    throw new Error(message);
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export const backend = {
+  login: (username: string, password: string) =>
+    request<BackendAuthResponse>("/auth/login", {
+      method: "POST",
+      body: { username, password },
+    }),
+
+  register: (payload: {
+    username: string;
+    email: string;
+    password: string;
+    displayName?: string;
+  }) =>
+    request<BackendAuthResponse>("/auth/register", {
+      method: "POST",
+      body: {
+        username: payload.username,
+        email: payload.email,
+        password: payload.password,
+        display_name: payload.displayName || null,
+      },
+    }),
+
+  getCurrentUser: (token: string) =>
+    request<BackendUser>("/users/me", {
+      token,
+    }),
+
+  updateCurrentUser: (
+    token: string,
+    payload: {
+      display_name?: string | null;
+      bio?: string | null;
+      accent_color?: string | null;
+    },
+  ) =>
+    request<BackendUser>("/users/me", {
+      method: "PATCH",
+      token,
+      body: payload,
+    }),
+
+  async uploadAvatar(token: string, file: File): Promise<BackendUser> {
+    const formData = new FormData();
+    formData.append("avatar", file);
+
+    const response = await fetch(`${API_BASE_URL}/users/me/avatar`, {
+      method: "POST",
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : "Network request failed";
+      throw new Error(`Failed to fetch: ${message}`);
+    });
+
+    if (!response.ok) {
+      throw new Error(`${response.status} ${response.statusText}`);
+    }
+
+    return response.json() as Promise<BackendUser>;
+  },
+
+  getRooms: (token: string) =>
+    request<BackendRoomSummary[]>("/rooms", {
+      token,
+    }),
+
+  getMessages: (token: string, roomId: string) =>
+    request<BackendMessage[]>(`/messages/${roomId}`, {
+      token,
+    }),
+
+  sendMessage: (token: string, roomId: string, content: string) =>
+    request<BackendMessage>(`/messages/${roomId}`, {
+      method: "POST",
+      token,
+      body: {
+        content,
+        message_type: "text",
+      },
+    }),
+
+  connectWebSocket(token: string) {
+    return new WebSocket(`${WS_BASE_URL}?token=${encodeURIComponent(token)}`);
+  },
+
+  resolveMediaUrl(path: string | null | undefined) {
+    if (!path) return null;
+    if (/^https?:\/\//i.test(path)) return path;
+    return `${ORIGIN_BASE_URL}${path}`;
+  },
+};
+
+export type BackendEventHandler = (event: BackendWsEvent) => void;
