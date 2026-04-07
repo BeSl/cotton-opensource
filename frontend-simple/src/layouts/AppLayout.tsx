@@ -11,6 +11,7 @@ import { NewChatModal } from "../features/rooms/NewChatModal";
 import { MessageItem } from "../features/messages/MessageItem";
 import { MessageComposer } from "../features/messages/MessageComposer";
 import { useWebSocket } from "../hooks/useWebSocket";
+import { useLiveKitVoice } from "../hooks/useLiveKitVoice";
 import { API_BASE_URL } from "../api/client";
 import { createDirectRoom, getRoom, getRooms } from "../api/rooms";
 import { getMessagesPage, markMessagesDelivered, markMessagesRead, sendMessage } from "../api/messages";
@@ -161,6 +162,13 @@ export function AppLayout() {
   const replyLabel = replyTarget ? `${replyTarget.sender.display_name || replyTarget.sender.username}: ${replyTarget.content}` : null;
   const activeThreadMessages = activeThreadRootId ? activeMessages.filter((message) => message.id === activeThreadRootId || message.thread_root_message_id === activeThreadRootId) : [];
   const voiceAudience = activeVoiceRoomId ? Object.values(voicePresenceByRoom[activeVoiceRoomId] ?? {}).filter((entry) => entry.joined) : [];
+  const liveKitVoice = useLiveKitVoice({
+    token: currentToken,
+    roomId: activeVoiceRoomId,
+    enabled: Boolean(activeVoiceRoomId),
+    muted,
+    inputDeviceId: preferences.selectedInputDeviceId,
+  });
 
   useEffect(() => {
     document.documentElement.dataset.theme = preferences.theme;
@@ -511,7 +519,7 @@ export function AppLayout() {
             [voice.user_id]: voice,
           },
         }));
-        if (voice.room_id === activeVoiceRoomId && voice.user_id !== currentUser.id) {
+        if (liveKitVoice.mode !== "livekit" && voice.room_id === activeVoiceRoomId && voice.user_id !== currentUser.id) {
           if (!voice.joined) {
             cleanupPeer(voice.user_id);
           } else if (currentUser.id.localeCompare(voice.user_id) < 0) {
@@ -519,7 +527,9 @@ export function AppLayout() {
           }
         }
       } else if (payload.kind === "call.signal" && payload.call) {
-        void handleIncomingCallSignal(payload.call as CallEvent);
+        if (liveKitVoice.mode !== "livekit") {
+          void handleIncomingCallSignal(payload.call as CallEvent);
+        }
       }
     },
   });
@@ -658,7 +668,8 @@ export function AppLayout() {
   }, []);
 
   const chatMembers: RoomMemberProfile[] = selectedRoom?.participants ?? [];
-  const voiceBanner = activeVoiceRoomId ? `Voice active with ${voiceAudience.length || 1} participant${voiceAudience.length === 1 ? "" : "s"}` : null;
+  const activeVoiceCount = liveKitVoice.mode === "livekit" && liveKitVoice.connected ? liveKitVoice.participantCount : (voiceAudience.length || (activeVoiceRoomId ? 1 : 0));
+  const voiceBanner = activeVoiceRoomId ? `Voice active with ${activeVoiceCount} participant${activeVoiceCount === 1 ? "" : "s"}${liveKitVoice.mode === "livekit" ? " via LiveKit" : ""}` : null;
 
   if (activeSection === "settings") {
     return (
@@ -857,6 +868,7 @@ export function AppLayout() {
       }} />
       <EditChatModal token={currentToken} room={selectedRoom} open={editChatOpen} onClose={() => setEditChatOpen(false)} onUpdated={(room) => setRooms((current) => sortChats(current.map((entry) => (entry.id === room.id ? room : entry))))} />
       <div ref={audioHostRef} className={styles.hiddenAudioHost} />
+      <div ref={liveKitVoice.audioHostRef} className={styles.hiddenAudioHost} />
     </div>
   );
 }

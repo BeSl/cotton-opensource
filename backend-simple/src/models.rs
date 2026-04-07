@@ -181,6 +181,13 @@ pub struct VoiceEvent {
     pub preferred_input_id: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct LiveKitTokenResponse {
+    pub url: String,
+    pub token: String,
+    pub room_name: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct RegisterRequest {
     pub username: String,

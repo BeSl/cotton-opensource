@@ -139,6 +139,12 @@ export interface AuthResponse {
   user: User;
 }
 
+export interface LiveKitTokenResponse {
+  url: string;
+  token: string;
+  room_name: string;
+}
+
 export interface ApiErrorPayload {
   error?: string;
   message?: string;

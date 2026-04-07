@@ -14,6 +14,9 @@ pub struct Config {
     pub ws_allowed_origins: Vec<String>,
     pub event_stream_name: String,
     pub ws_presence_ttl_secs: u64,
+    pub livekit_url: Option<String>,
+    pub livekit_api_key: Option<String>,
+    pub livekit_api_secret: Option<String>,
 }
 
 impl Config {
@@ -63,6 +66,9 @@ impl Config {
             ws_presence_ttl_secs: std::env::var("WS_PRESENCE_TTL_SECS")
                 .unwrap_or_else(|_| "90".to_string())
                 .parse()?,
+            livekit_url: std::env::var("LIVEKIT_URL").ok().filter(|value| !value.trim().is_empty()),
+            livekit_api_key: std::env::var("LIVEKIT_API_KEY").ok().filter(|value| !value.trim().is_empty()),
+            livekit_api_secret: std::env::var("LIVEKIT_API_SECRET").ok().filter(|value| !value.trim().is_empty()),
         })
     }
 }
