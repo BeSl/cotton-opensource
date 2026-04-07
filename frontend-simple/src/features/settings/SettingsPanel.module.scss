@@ -9,13 +9,20 @@
 .avatar { width: 68px; height: 68px; border-radius: 50%; display: grid; place-items: center; background: #2a3240; color: var(--text-primary); font-size: 18px; font-weight: 700; overflow: hidden; flex-shrink: 0; }
 .avatarImage { width: 100%; height: 100%; object-fit: cover; }
 .label { color: var(--text-secondary); font-size: 13px; }
+.helper { color: var(--text-secondary); font-size: 12px; }
 .value { color: var(--text-primary); font-size: 13px; }
 .input { width: 100%; border: 1px solid var(--glass-border); border-radius: 12px; background: rgba(255, 255, 255, 0.04); color: var(--text-primary); padding: 10px 12px; font: inherit; }
 .actions { display: flex; align-items: center; gap: 12px; }
 .saveButton { border: 0; border-radius: 12px; background: var(--accent); color: white; padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer; }
 .saveButton:disabled { opacity: 0.6; cursor: default; }
 .status { color: var(--text-secondary); font-size: 13px; }
-.switchRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.toggleRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.toggleMeta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.optionGroup { display: flex; flex-direction: column; gap: 10px; }
+.optionHeader { color: var(--text-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+.optionRow { display: flex; gap: 10px; flex-wrap: wrap; }
+.option { border: 1px solid var(--glass-border); border-radius: 12px; background: rgba(255, 255, 255, 0.04); color: var(--text-secondary); padding: 10px 12px; font: inherit; cursor: pointer; }
+.optionActive { background: rgba(139, 92, 246, 0.16); border-color: rgba(139, 92, 246, 0.35); color: var(--text-primary); }
 .switch { position: relative; width: 42px; height: 24px; border-radius: 999px; background: var(--glass-surface); border: 1px solid var(--glass-border); backdrop-filter: blur(12px) saturate(125%); }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-secondary); }
 .switchOn { background: rgba(139, 92, 246, 0.2); border-color: rgba(139, 92, 246, 0.35); }

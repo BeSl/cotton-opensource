@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { User, Room, Message } from "../types/models";
+import type { User, Room, Message, PreferencesState, AppTheme, AppDensity } from "../types/models";
 
 interface AuthState {
   token: string | null;
@@ -29,7 +29,16 @@ interface ConnectionState {
   setConnected: (connected: boolean) => void;
 }
 
-type AppStore = AuthState & RoomsState & MessagesState & ConnectionState;
+interface PreferencesActions {
+  preferences: PreferencesState;
+  setTheme: (theme: AppTheme) => void;
+  setDensity: (density: AppDensity) => void;
+  setDesktopNotifications: (enabled: boolean) => void;
+  setMessagePreviews: (enabled: boolean) => void;
+  setPresenceVisibility: (enabled: boolean) => void;
+}
+
+type AppStore = AuthState & RoomsState & MessagesState & ConnectionState & PreferencesActions;
 
 export const useAppStore = create<AppStore>()(
   persist(
@@ -68,12 +77,29 @@ export const useAppStore = create<AppStore>()(
       // Connection
       isConnected: false,
       setConnected: (connected) => set({ isConnected: connected }),
+
+      preferences: {
+        theme: "night",
+        density: "compact",
+        desktopNotifications: true,
+        messagePreviews: true,
+        presenceVisibility: true,
+      },
+      setTheme: (theme) => set((state) => ({ preferences: { ...state.preferences, theme } })),
+      setDensity: (density) => set((state) => ({ preferences: { ...state.preferences, density } })),
+      setDesktopNotifications: (enabled) =>
+        set((state) => ({ preferences: { ...state.preferences, desktopNotifications: enabled } })),
+      setMessagePreviews: (enabled) =>
+        set((state) => ({ preferences: { ...state.preferences, messagePreviews: enabled } })),
+      setPresenceVisibility: (enabled) =>
+        set((state) => ({ preferences: { ...state.preferences, presenceVisibility: enabled } })),
     }),
     {
       name: "cotton-storage",
       partialize: (state) => ({
         token: state.token,
         user: state.user,
+        preferences: state.preferences,
       }),
     }
   )

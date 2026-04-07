@@ -13,6 +13,7 @@ interface RoomsListProps {
   searchLoading: boolean;
   roomPresence: Record<string, PresenceState>;
   roomTyping: Record<string, string | null>;
+  showMessagePreview?: boolean;
   onCreateGroup: () => void;
   onSearchChange: (value: string) => void;
   onOpenUser: (user: User) => void;
@@ -38,6 +39,7 @@ export function RoomsList({
   searchLoading,
   roomPresence,
   roomTyping,
+  showMessagePreview = true,
   onCreateGroup,
   onSearchChange,
   onOpenUser,
@@ -118,7 +120,7 @@ export function RoomsList({
               key={room.id}
               room={room}
               active={selectedRoomId === room.id}
-              preview={room.last_message?.content || room.topic || "No messages yet"}
+              preview={showMessagePreview ? room.last_message?.content || room.topic || "No messages yet" : room.topic || "Chat updated"}
               timeLabel={formatTime(room.last_message?.created_at || room.updated_at)}
               unreadCount={selectedRoomId === room.id ? 0 : room.unread_count}
               hasUnread={selectedRoomId !== room.id && room.unread_count > 0}

@@ -51,6 +51,12 @@ struct MessageRow {
     sender_username: String,
     sender_display_name: Option<String>,
     sender_avatar_url: Option<String>,
+    reply_to_message_id: Option<Uuid>,
+    reply_to_content: Option<String>,
+    reply_to_created_at: Option<DateTime<Utc>>,
+    reply_to_sender_id: Option<Uuid>,
+    reply_to_sender_display_name: Option<String>,
+    thread_root_message_id: Option<Uuid>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -76,6 +82,14 @@ fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSe
             avatar_url: row.sender_avatar_url,
         },
         receipts: receipt,
+        reply_to: row.reply_to_message_id.map(|id| crate::models::MessageSummary {
+            id,
+            content: row.reply_to_content.unwrap_or_default(),
+            created_at: row.reply_to_created_at.expect("reply_to_created_at present"),
+            sender_id: row.reply_to_sender_id.expect("reply_to_sender_id present"),
+            sender_display_name: row.reply_to_sender_display_name,
+        }),
+        thread_root_message_id: row.thread_root_message_id,
     }
 }
 
@@ -164,9 +178,17 @@ async fn fetch_messages_by_ids(state: &AppState, message_ids: &[Uuid]) -> Result
             m.created_at,
             u.username AS sender_username,
             u.display_name AS sender_display_name,
-            u.avatar_url AS sender_avatar_url
+            u.avatar_url AS sender_avatar_url,
+            parent.id AS reply_to_message_id,
+            parent.content AS reply_to_content,
+            parent.created_at AS reply_to_created_at,
+            parent.sender_id AS reply_to_sender_id,
+            parent_sender.display_name AS reply_to_sender_display_name,
+            m.thread_root_message_id
         FROM messages m
         INNER JOIN users u ON u.id = m.sender_id
+        LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
+        LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
         WHERE m.id = ANY($1)
         ORDER BY m.created_at ASC, m.id ASC
         "#,
@@ -209,9 +231,17 @@ async fn fetch_room_messages(
             m.created_at,
             u.username AS sender_username,
             u.display_name AS sender_display_name,
-            u.avatar_url AS sender_avatar_url
+            u.avatar_url AS sender_avatar_url,
+            parent.id AS reply_to_message_id,
+            parent.content AS reply_to_content,
+            parent.created_at AS reply_to_created_at,
+            parent.sender_id AS reply_to_sender_id,
+            parent_sender.display_name AS reply_to_sender_display_name,
+            m.thread_root_message_id
         FROM messages m
         INNER JOIN users u ON u.id = m.sender_id
+        LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
+        LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
         WHERE m.room_id = $1
           AND (
             $2::timestamptz IS NULL
@@ -288,10 +318,41 @@ async fn send_message(
     let message_id = Uuid::new_v4();
     let mut tx = state.db.begin().await?;
 
+    let mut thread_root_message_id = None;
+    if let Some(reply_to_message_id) = req.reply_to_message_id {
+        let reply_room_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT room_id FROM messages WHERE id = $1",
+        )
+        .bind(reply_to_message_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        match reply_room_id {
+            Some(existing_room_id) if existing_room_id == room_id => {
+                thread_root_message_id = sqlx::query_scalar::<_, Option<Uuid>>(
+                    "SELECT COALESCE(thread_root_message_id, id) FROM messages WHERE id = $1",
+                )
+                .bind(reply_to_message_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .flatten()
+                .or(Some(reply_to_message_id));
+            }
+            Some(_) => {
+                return Err(AppError::BadRequest(
+                    "Reply target belongs to another room".to_string(),
+                ))
+            }
+            None => {
+                return Err(AppError::NotFound("Reply target not found".to_string()))
+            }
+        }
+    }
+
     sqlx::query_as::<_, Message>(
         r#"
-        INSERT INTO messages (id, room_id, sender_id, content, message_type)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO messages (id, room_id, sender_id, content, message_type, reply_to_message_id, thread_root_message_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING *
         "#,
     )
@@ -300,6 +361,8 @@ async fn send_message(
     .bind(user_id)
     .bind(content)
     .bind(req.message_type.as_deref().unwrap_or("text"))
+    .bind(req.reply_to_message_id)
+    .bind(thread_root_message_id)
     .fetch_one(&mut *tx)
     .await?;
 

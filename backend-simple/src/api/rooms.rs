@@ -41,6 +41,7 @@ struct RoomRow {
     created_at: chrono::DateTime<chrono::Utc>,
     updated_at: chrono::DateTime<chrono::Utc>,
     unread_count: i64,
+    last_read_at: Option<chrono::DateTime<chrono::Utc>>,
     last_message_id: Option<Uuid>,
     last_message_content: Option<String>,
     last_message_created_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -72,6 +73,7 @@ fn map_room_summary(row: RoomRow) -> RoomSummary {
         }),
         participants: Vec::new(),
         unread_count: row.unread_count,
+        last_read_at: row.last_read_at,
         last_message: row.last_message_id.map(|id| MessageSummary {
             id,
             content: row.last_message_content.unwrap_or_default(),
@@ -81,6 +83,7 @@ fn map_room_summary(row: RoomRow) -> RoomSummary {
             sender_id: row
                 .last_message_sender_id
                 .expect("last_message_sender_id present"),
+            sender_display_name: None,
         }),
     }
 }
@@ -176,6 +179,7 @@ async fn fetch_room_summaries(
                   AND unread.sender_id <> $1
                   AND mr_unread.read_at IS NULL
             ), 0) AS unread_count,
+            rm.last_read_at,
             lm.id AS last_message_id,
             lm.content AS last_message_content,
             lm.created_at AS last_message_created_at,

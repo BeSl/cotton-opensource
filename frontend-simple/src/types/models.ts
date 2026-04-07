@@ -28,6 +28,7 @@ export interface Room {
   direct_user?: RoomMemberProfile | null;
   participants: RoomMemberProfile[];
   unread_count: number;
+  last_read_at?: string | null;
   last_message?: MessageSummary | null;
 }
 
@@ -36,6 +37,7 @@ export interface MessageSummary {
   content: string;
   created_at: string;
   sender_id: string;
+  sender_display_name?: string | null;
 }
 
 export interface MessageSender {
@@ -54,6 +56,8 @@ export interface Message {
   created_at: string;
   sender: MessageSender;
   receipts: MessageReceiptSummary;
+  reply_to?: MessageSummary | null;
+  thread_root_message_id?: string | null;
 }
 
 export interface MessageReceiptSummary {
@@ -100,4 +104,15 @@ export interface AuthResponse {
 export interface ApiErrorPayload {
   error?: string;
   message?: string;
+}
+
+export type AppTheme = "night" | "dusk";
+export type AppDensity = "compact" | "comfortable";
+
+export interface PreferencesState {
+  theme: AppTheme;
+  density: AppDensity;
+  desktopNotifications: boolean;
+  messagePreviews: boolean;
+  presenceVisibility: boolean;
 }

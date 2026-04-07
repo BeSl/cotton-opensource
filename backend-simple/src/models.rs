@@ -46,6 +46,7 @@ pub struct RoomSummary {
     pub direct_user: Option<RoomMemberProfile>,
     pub participants: Vec<RoomMemberProfile>,
     pub unread_count: i64,
+    pub last_read_at: Option<DateTime<Utc>>,
     pub last_message: Option<MessageSummary>,
 }
 
@@ -56,6 +57,8 @@ pub struct Message {
     pub sender_id: Uuid,
     pub content: String,
     pub message_type: String,
+    pub reply_to_message_id: Option<Uuid>,
+    pub thread_root_message_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -81,6 +84,7 @@ pub struct MessageSummary {
     pub content: String,
     pub created_at: DateTime<Utc>,
     pub sender_id: Uuid,
+    pub sender_display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +97,8 @@ pub struct MessageWithSender {
     pub created_at: DateTime<Utc>,
     pub sender: MessageSender,
     pub receipts: MessageReceiptSummary,
+    pub reply_to: Option<MessageSummary>,
+    pub thread_root_message_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +165,7 @@ pub struct CreateDirectRoomRequest {
 pub struct SendMessageRequest {
     pub content: String,
     pub message_type: Option<String>,
+    pub reply_to_message_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]

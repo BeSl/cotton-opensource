@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./SettingsPanel.module.scss";
 import { updateProfile, uploadAvatar } from "../../api/auth";
-import type { User } from "../../types/models";
+import type { AppDensity, AppTheme, User } from "../../types/models";
 import { prepareAvatarFile } from "../../utils/images";
+import { useAppStore } from "../../store/useAppStore";
 
 interface SettingsPanelProps {
   token: string;
@@ -10,14 +11,48 @@ interface SettingsPanelProps {
   onUserChange: (user: User) => void;
 }
 
-const toggles = [
-  { label: "Desktop notifications", enabled: true },
-  { label: "Message previews", enabled: true },
-  { label: "Presence visibility", enabled: true },
-];
-
 function getProfileLabel(user: User) {
   return user.display_name || user.username;
+}
+
+function ToggleRow({
+  label,
+  description,
+  enabled,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  enabled: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  return (
+    <button type="button" className={styles.toggleRow} onClick={() => onChange(!enabled)} aria-pressed={enabled}>
+      <div className={styles.toggleMeta}>
+        <span className={styles.label}>{label}</span>
+        <span className={styles.helper}>{description}</span>
+      </div>
+      <span className={`${styles.switch} ${enabled ? styles.switchOn : ""}`} />
+    </button>
+  );
+}
+
+function OptionButton<T extends string>({
+  value,
+  current,
+  label,
+  onSelect,
+}: {
+  value: T;
+  current: T;
+  label: string;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <button type="button" className={`${styles.option} ${current === value ? styles.optionActive : ""}`} onClick={() => onSelect(value)}>
+      {label}
+    </button>
+  );
 }
 
 export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps) {
@@ -28,6 +63,13 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewUrl = useMemo(() => localPreviewUrl ?? user.avatar_url ?? null, [localPreviewUrl, user.avatar_url]);
+
+  const preferences = useAppStore((state) => state.preferences);
+  const setTheme = useAppStore((state) => state.setTheme);
+  const setDensity = useAppStore((state) => state.setDensity);
+  const setDesktopNotifications = useAppStore((state) => state.setDesktopNotifications);
+  const setMessagePreviews = useAppStore((state) => state.setMessagePreviews);
+  const setPresenceVisibility = useAppStore((state) => state.setPresenceVisibility);
 
   useEffect(() => {
     setDisplayName(user.display_name ?? "");
@@ -87,6 +129,38 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
     }
   }
 
+  async function requestBrowserNotifications(enabled: boolean) {
+    if (!enabled) {
+      setDesktopNotifications(false);
+      return;
+    }
+
+    if (!("Notification" in window)) {
+      setStatus("Browser notifications are not supported");
+      setDesktopNotifications(false);
+      return;
+    }
+
+    const permission = await Notification.requestPermission();
+    if (permission === "granted") {
+      setDesktopNotifications(true);
+      setStatus("Notifications enabled");
+    } else {
+      setDesktopNotifications(false);
+      setStatus("Notifications are blocked by the browser");
+    }
+  }
+
+  function applyTheme(theme: AppTheme) {
+    setTheme(theme);
+    setStatus(`Theme changed to ${theme === "night" ? "Cotton Night" : "Cotton Dusk"}`);
+  }
+
+  function applyDensity(density: AppDensity) {
+    setDensity(density);
+    setStatus(`Density set to ${density === "compact" ? "compact" : "comfortable"}`);
+  }
+
   return (
     <section className={styles.panel}>
       <div className={styles.section}>
@@ -119,17 +193,41 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
       </div>
       <div className={styles.section}>
         <h2 className={styles.sectionTitle}>Appearance</h2>
-        <div className={styles.switchRow}><span className={styles.label}>Theme</span><span className={styles.value}>Cotton Night</span></div>
-        <div className={styles.switchRow}><span className={styles.label}>Density</span><span className={styles.value}>Dense</span></div>
+        <div className={styles.optionGroup}>
+          <div className={styles.optionHeader}>Theme</div>
+          <div className={styles.optionRow}>
+            <OptionButton value="night" current={preferences.theme} label="Cotton Night" onSelect={applyTheme} />
+            <OptionButton value="dusk" current={preferences.theme} label="Cotton Dusk" onSelect={applyTheme} />
+          </div>
+        </div>
+        <div className={styles.optionGroup}>
+          <div className={styles.optionHeader}>Density</div>
+          <div className={styles.optionRow}>
+            <OptionButton value="compact" current={preferences.density} label="Compact" onSelect={applyDensity} />
+            <OptionButton value="comfortable" current={preferences.density} label="Comfortable" onSelect={applyDensity} />
+          </div>
+        </div>
       </div>
       <div className={styles.section}>
         <h2 className={styles.sectionTitle}>Preferences</h2>
-        {toggles.map((toggle) => (
-          <div key={toggle.label} className={styles.switchRow}>
-            <span className={styles.label}>{toggle.label}</span>
-            <span className={`${styles.switch} ${toggle.enabled ? styles.switchOn : ""}`} />
-          </div>
-        ))}
+        <ToggleRow
+          label="Desktop notifications"
+          description="Show native notifications when new messages arrive."
+          enabled={preferences.desktopNotifications}
+          onChange={(enabled) => void requestBrowserNotifications(enabled)}
+        />
+        <ToggleRow
+          label="Message previews"
+          description="Show last message text in the chat list and notifications."
+          enabled={preferences.messagePreviews}
+          onChange={setMessagePreviews}
+        />
+        <ToggleRow
+          label="Presence visibility"
+          description="Show online status and presence badges in direct chats."
+          enabled={preferences.presenceVisibility}
+          onChange={setPresenceVisibility}
+        />
       </div>
     </section>
   );

@@ -6,6 +6,8 @@ interface MessageItemProps {
   message: Message;
   mine: boolean;
   showSender: boolean;
+  inThread?: boolean;
+  onReply?: (message: Message) => void;
 }
 
 function getSenderLabel(message: Message) {
@@ -19,11 +21,20 @@ function getReceiptLabel(message: Message) {
   return "Sent";
 }
 
-export function MessageItem({ message, mine, showSender }: MessageItemProps) {
-  const createdAt = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function formatMessageTime(iso: string) {
+  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+}
+
+export function MessageItem({ message, mine, showSender, inThread, onReply }: MessageItemProps) {
+  const createdAt = formatMessageTime(message.created_at);
 
   return (
-    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }} className={`${styles.row} ${mine ? styles.mine : styles.other}`}>
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18 }}
+      className={`${styles.row} ${mine ? styles.mine : styles.other} ${inThread ? styles.threadRow : ""}`}
+    >
       {!mine ? (
         <div className={styles.avatar}>
           {message.sender.avatar_url ? (
@@ -35,10 +46,19 @@ export function MessageItem({ message, mine, showSender }: MessageItemProps) {
       ) : null}
       <div className={`${styles.bubble} ${mine ? styles.bubbleMine : ""}`}>
         {showSender && !mine ? <div className={styles.sender}>{getSenderLabel(message)}</div> : null}
+        {message.reply_to ? (
+          <button type="button" className={styles.replyPreview} onClick={() => onReply?.(message)} aria-label="Reply to message">
+            <span className={styles.replyAuthor}>{message.reply_to.sender_display_name || "Reply"}</span>
+            <span className={styles.replyContent}>{message.reply_to.content}</span>
+          </button>
+        ) : null}
         <p className={styles.text}>{message.content}</p>
         <div className={styles.meta}>
-          <span>{createdAt}</span>
+          <span title={new Date(message.created_at).toLocaleString()}>{createdAt}</span>
           {mine ? <span>{getReceiptLabel(message)}</span> : null}
+          <button type="button" className={styles.replyAction} onClick={() => onReply?.(message)}>
+            Reply
+          </button>
         </div>
       </div>
     </motion.div>

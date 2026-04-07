@@ -4,6 +4,7 @@ import type { Message, PaginatedMessagesQuery } from "../types/models";
 export interface SendMessagePayload {
   content: string;
   message_type?: string;
+  reply_to_message_id?: string;
 }
 
 function receiptsBody(messageIds: string[]) {

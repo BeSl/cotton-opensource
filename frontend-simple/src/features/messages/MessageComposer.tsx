@@ -5,11 +5,20 @@ import { AttachIcon, SendIcon } from "../../assets/icons";
 interface MessageComposerProps {
   disabled?: boolean;
   loading?: boolean;
+  replyLabel?: string | null;
+  onCancelReply?: () => void;
   onSend: (text: string) => Promise<void>;
   onTypingChange?: (isTyping: boolean) => void;
 }
 
-export function MessageComposer({ disabled, loading, onSend, onTypingChange }: MessageComposerProps) {
+export function MessageComposer({
+  disabled,
+  loading,
+  replyLabel,
+  onCancelReply,
+  onSend,
+  onTypingChange,
+}: MessageComposerProps) {
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
@@ -83,6 +92,17 @@ export function MessageComposer({ disabled, loading, onSend, onTypingChange }: M
         <AttachIcon width={18} height={18} />
       </button>
       <div className={styles.inputWrap}>
+        {replyLabel ? (
+          <div className={styles.replyBar}>
+            <div className={styles.replyMeta}>
+              <span className={styles.replyLabel}>Replying to</span>
+              <span className={styles.replyText}>{replyLabel}</span>
+            </div>
+            <button type="button" className={styles.replyClose} onClick={onCancelReply} aria-label="Cancel reply">
+              Cancel
+            </button>
+          </div>
+        ) : null}
         <textarea
           ref={textareaRef}
           className={styles.textarea}
@@ -103,7 +123,13 @@ export function MessageComposer({ disabled, loading, onSend, onTypingChange }: M
           <span className={styles.counter}>{value.trim().length}/2000</span>
         </div>
       </div>
-      <button type="button" className={`${styles.iconButton} ${styles.send}`} aria-label="Send" disabled={disabled || loading || !value.trim()} onClick={() => void submit()}>
+      <button
+        type="button"
+        className={`${styles.iconButton} ${styles.send}`}
+        aria-label="Send"
+        disabled={disabled || loading || !value.trim()}
+        onClick={() => void submit()}
+      >
         <SendIcon width={18} height={18} />
       </button>
     </div>
