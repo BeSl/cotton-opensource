@@ -1,9 +1,14 @@
 use axum::{
     extract::{Path, State},
+    http::HeaderMap,
     routing::post,
     Json, Router,
 };
-use livekit_api::access_token::{AccessToken, VideoGrants};
+use livekit_api::{
+    access_token::{AccessToken, TokenVerifier, VideoGrants},
+    webhooks::WebhookReceiver,
+};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
@@ -14,7 +19,9 @@ use crate::{
 };
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/rooms/{room_id}/token", post(create_room_token))
+    Router::new()
+        .route("/rooms/{room_id}/token", post(create_room_token))
+        .route("/webhook", post(livekit_webhook))
 }
 
 async fn create_room_token(
@@ -79,4 +86,46 @@ async fn create_room_token(
         token,
         room_name,
     }))
+}
+
+async fn livekit_webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: String,
+) -> Result<Json<serde_json::Value>> {
+    let api_key = state
+        .config
+        .livekit_api_key
+        .clone()
+        .ok_or_else(|| AppError::BadRequest("LiveKit API key is not configured".to_string()))?;
+    let api_secret = state
+        .config
+        .livekit_api_secret
+        .clone()
+        .ok_or_else(|| AppError::BadRequest("LiveKit API secret is not configured".to_string()))?;
+
+    let authorization = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .ok_or_else(|| AppError::Auth("Missing LiveKit webhook authorization".to_string()))?;
+
+    let auth_token = authorization
+        .strip_prefix("Bearer ")
+        .or_else(|| authorization.strip_prefix("bearer "))
+        .unwrap_or(authorization);
+
+    let receiver = WebhookReceiver::new(TokenVerifier::with_api_key(&api_key, &api_secret));
+    let event = receiver
+        .receive(&body, auth_token)
+        .map_err(|error| AppError::Auth(format!("Invalid LiveKit webhook: {error}")))?;
+
+    tracing::info!(
+        event = ?event.event,
+        room = ?event.room,
+        participant = ?event.participant,
+        "received LiveKit webhook"
+    );
+
+    Ok(Json(json!({ "ok": true })))
 }

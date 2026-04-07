@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Room, RoomEvent, Track, type RemoteParticipant, type RemoteTrack } from "livekit-client";
 import { getLiveKitRoomToken } from "../api/livekit";
+
+type LiveKitModule = typeof import("livekit-client");
+type LiveKitRoom = import("livekit-client").Room;
+type LiveKitRemoteParticipant = import("livekit-client").RemoteParticipant;
+type LiveKitRemoteTrack = import("livekit-client").RemoteTrack;
 
 interface UseLiveKitVoiceOptions {
   token: string;
@@ -14,11 +18,11 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, inputDeviceId }
   const [connected, setConnected] = useState(false);
   const [participantCount, setParticipantCount] = useState(0);
   const [mode, setMode] = useState<"idle" | "livekit" | "fallback">("idle");
-  const roomRef = useRef<Room | null>(null);
+  const roomRef = useRef<LiveKitRoom | null>(null);
   const audioElementsRef = useRef<Map<string, HTMLMediaElement>>(new Map());
   const audioHostRef = useRef<HTMLDivElement | null>(null);
 
-  function syncParticipantCount(room: Room | null) {
+  function syncParticipantCount(room: LiveKitRoom | null) {
     if (!room) {
       setParticipantCount(0);
       return;
@@ -55,21 +59,38 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, inputDeviceId }
       try {
         const credentials = await getLiveKitRoomToken(token, currentRoomId);
         if (cancelled) return;
+        const livekit = (await import("livekit-client")) as LiveKitModule;
+        if (cancelled) return;
 
-        const room = new Room();
+        const room = new livekit.Room();
         roomRef.current = room;
         setMode("livekit");
 
         room
-          .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _publication, participant: RemoteParticipant) => {
-            if (track.kind !== Track.Kind.Audio || !audioHostRef.current) return;
-            const element = track.attach();
-            element.setAttribute("playsinline", "true");
-            audioHostRef.current.appendChild(element);
-            audioElementsRef.current.set(participant.identity, element);
-            syncParticipantCount(room);
-          })
-          .on(RoomEvent.TrackUnsubscribed, (_track, _publication, participant: RemoteParticipant) => {
+          .on(
+            livekit.RoomEvent.TrackSubscribed,
+            (track: LiveKitRemoteTrack, _publication, participant: LiveKitRemoteParticipant) => {
+              if (track.kind !== livekit.Track.Kind.Audio || !audioHostRef.current) return;
+              const element = track.attach();
+              element.setAttribute("playsinline", "true");
+              audioHostRef.current.appendChild(element);
+              audioElementsRef.current.set(participant.identity, element);
+              syncParticipantCount(room);
+            },
+          )
+          .on(
+            livekit.RoomEvent.TrackUnsubscribed,
+            (_track, _publication, participant: LiveKitRemoteParticipant) => {
+              const element = audioElementsRef.current.get(participant.identity);
+              if (element) {
+                element.remove();
+                audioElementsRef.current.delete(participant.identity);
+              }
+              syncParticipantCount(room);
+            },
+          )
+          .on(livekit.RoomEvent.ParticipantConnected, () => syncParticipantCount(room))
+          .on(livekit.RoomEvent.ParticipantDisconnected, (participant: LiveKitRemoteParticipant) => {
             const element = audioElementsRef.current.get(participant.identity);
             if (element) {
               element.remove();
@@ -77,16 +98,7 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, inputDeviceId }
             }
             syncParticipantCount(room);
           })
-          .on(RoomEvent.ParticipantConnected, () => syncParticipantCount(room))
-          .on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
-            const element = audioElementsRef.current.get(participant.identity);
-            if (element) {
-              element.remove();
-              audioElementsRef.current.delete(participant.identity);
-            }
-            syncParticipantCount(room);
-          })
-          .on(RoomEvent.Disconnected, () => {
+          .on(livekit.RoomEvent.Disconnected, () => {
             setConnected(false);
             syncParticipantCount(null);
           });

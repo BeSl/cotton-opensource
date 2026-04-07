@@ -5,8 +5,10 @@ import type { User, Room, Message, PreferencesState, AppTheme, AppDensity } from
 interface AuthState {
   token: string | null;
   user: User | null;
+  hasHydrated: boolean;
   setAuth: (token: string, user: User) => void;
   setUser: (user: User) => void;
+  setHasHydrated: (hydrated: boolean) => void;
   clearAuth: () => void;
 }
 
@@ -54,8 +56,10 @@ export const useAppStore = create<AppStore>()(
       // Auth
       token: null,
       user: null,
+      hasHydrated: false,
       setAuth: (token, user) => set({ token, user }),
       setUser: (user) => set({ user }),
+      setHasHydrated: (hydrated) => set({ hasHydrated: hydrated }),
       clearAuth: () => set({ token: null, user: null, rooms: [], currentRoomId: null, messagesByRoom: {} }),
 
       // Rooms
@@ -119,6 +123,9 @@ export const useAppStore = create<AppStore>()(
     }),
     {
       name: "cotton-storage",
+      onRehydrateStorage: () => (state) => {
+        state?.setHasHydrated(true);
+      },
       partialize: (state) => ({
         token: state.token,
         user: state.user,

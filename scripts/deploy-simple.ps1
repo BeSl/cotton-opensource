@@ -31,6 +31,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $pythonScript = @"
 import paramiko
+import secrets
 
 HOST = r"$ServerHost"
 PORT = int($ServerPort)
@@ -50,31 +51,89 @@ sftp.put(BACKEND_ARCHIVE, "/root/backend-simple-upload.tar.gz")
 sftp.put(FRONTEND_ARCHIVE, "/root/frontend-simple-dist-upload.tar.gz")
 sftp.close()
 
+livekit_api_key = "cotton_" + secrets.token_hex(12)
+livekit_api_secret = secrets.token_urlsafe(36)
+livekit_url = f"ws://{HOST}:7880"
+livekit_config = f'''
+port: 7880
+log_level: info
+rtc:
+  tcp_port: 7881
+  port_range_start: 50100
+  port_range_end: 50200
+  use_external_ip: true
+keys:
+  {livekit_api_key}: {livekit_api_secret}
+webhook:
+  api_key: "{livekit_api_key}"
+  urls:
+    - "http://backend:8008/api/v1/livekit/webhook"
+'''.strip()
+compose_override = f'''
+services:
+  backend:
+    environment:
+      LIVEKIT_URL: "{livekit_url}"
+      LIVEKIT_API_KEY: "{livekit_api_key}"
+      LIVEKIT_API_SECRET: "{livekit_api_secret}"
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: cotton-simple-livekit
+    restart: unless-stopped
+    environment:
+      LIVEKIT_CONFIG: |
+{chr(10).join("        " + line for line in livekit_config.splitlines())}
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "50100-50200:50100-50200/udp"
+'''
+
 commands = [
     "set -e",
     f"mkdir -p {BACKEND_PATH}/source",
     f"rm -rf {BACKEND_PATH}/source/backend-simple",
     f"cd {BACKEND_PATH}/source",
     "tar -xzf /root/backend-simple-upload.tar.gz",
-    f"cd {BACKEND_PATH}",
-    "docker compose -f compose.yml up -d --build",
     f"mkdir -p {FRONTEND_PATH}",
     f"rm -rf {FRONTEND_PATH}/dist",
     f"cd {FRONTEND_PATH}",
     "tar -xzf /root/frontend-simple-dist-upload.tar.gz",
     "systemctl restart cotton-frontend-simple.service",
-    "rm -f /root/backend-simple-upload.tar.gz /root/frontend-simple-dist-upload.tar.gz",
+]
+
+stdin, stdout, stderr = client.exec_command("bash -lc " + repr("; ".join(commands)), timeout=1800)
+print(stdout.read().decode("utf-8", errors="ignore"))
+err = stderr.read().decode("utf-8", errors="ignore")
+if err:
+    print(err)
+
+sftp = client.open_sftp()
+with sftp.file(f"{BACKEND_PATH}/compose.livekit.generated.yml", "w") as remote_file:
+    remote_file.write(compose_override)
+sftp.close()
+
+deploy_commands = [
+    "set -e",
+    f"cd {BACKEND_PATH}",
+    "docker compose -f compose.yml -f compose.livekit.generated.yml up -d --build",
     "echo === Services ===",
     "docker ps -a --format 'table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}' | grep cotton || true",
     "echo",
     "echo === Health ===",
     "curl -sS http://127.0.0.1:8008/health",
     "echo",
+    "echo === LiveKit ===",
+    "docker ps --filter name=cotton-simple-livekit --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}' || true",
+    "echo",
+    "curl -I http://127.0.0.1:7880/ || true",
+    "echo",
     "echo === Frontend ===",
     "curl -I http://127.0.0.1:4174/ || true",
+    "rm -f /root/backend-simple-upload.tar.gz /root/frontend-simple-dist-upload.tar.gz",
 ]
 
-stdin, stdout, stderr = client.exec_command("bash -lc " + repr("; ".join(commands)), timeout=1800)
+stdin, stdout, stderr = client.exec_command("bash -lc " + repr("; ".join(deploy_commands)), timeout=1800)
 print(stdout.read().decode("utf-8", errors="ignore"))
 err = stderr.read().decode("utf-8", errors="ignore")
 if err:
