@@ -144,6 +144,7 @@ pub struct PresenceEvent {
 pub struct CallSignalPayload {
     pub room_id: Uuid,
     pub target_user_id: Uuid,
+    pub action: Option<String>,
     pub sdp: Option<String>,
     pub candidate: Option<String>,
     pub mid: Option<String>,

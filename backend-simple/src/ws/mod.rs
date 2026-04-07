@@ -228,6 +228,18 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                 anyhow::bail!("user is not a member of room");
             }
 
+            let target_is_member = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
+            )
+            .bind(call.room_id)
+            .bind(call.target_user_id)
+            .fetch_one(&state.db)
+            .await?;
+
+            if !target_is_member {
+                anyhow::bail!("target user is not a member of room");
+            }
+
             state
                 .realtime_bus
                 .publish_ephemeral(&WsEvent {
@@ -243,7 +255,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                         room_id: call.room_id,
                         user_id,
                         target_user_id: Some(call.target_user_id),
-                        action: if call.sdp.is_some() { "sdp".to_string() } else { "ice".to_string() },
+                        action: call.action.unwrap_or_else(|| if call.sdp.is_some() { "offer".to_string() } else { "ice".to_string() }),
                         sdp: call.sdp,
                         candidate: call.candidate,
                         mid: call.mid,

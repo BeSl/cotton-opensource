@@ -91,6 +91,16 @@ export interface CallEvent {
   audio_only: boolean;
 }
 
+export interface CallSignalCommand {
+  room_id: string;
+  target_user_id: string;
+  action?: string;
+  sdp?: string | null;
+  candidate?: string | null;
+  mid?: string | null;
+  mline_index?: number | null;
+}
+
 export interface VoiceEvent {
   room_id: string;
   user_id: string;
