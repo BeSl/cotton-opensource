@@ -97,6 +97,8 @@ export function AppLayout() {
   const clearAuth = useAppStore((state) => state.clearAuth);
   const setUser = useAppStore((state) => state.setUser);
   const preferences = useAppStore((state) => state.preferences);
+  const localLastReadAtByRoom = useAppStore((state) => state.localLastReadAtByRoom);
+  const setLocalLastReadAt = useAppStore((state) => state.setLocalLastReadAt);
 
   const [activeSection, setActiveSection] = useState<AppSection>("chats");
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -116,20 +118,25 @@ export function AppLayout() {
   const [typingByRoom, setTypingByRoom] = useState<Record<string, string[]>>({});
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [replyTarget, setReplyTarget] = useState<Message | null>(null);
+  const [activeThreadRootId, setActiveThreadRootId] = useState<string | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const selectedRoomIdRef = useRef<string | null>(null);
   const userDirectoryRef = useRef<Map<string, User>>(new Map());
+  const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   if (!token || !user) return null;
   const currentToken = token;
   const currentUser = user;
   const selectedRoom = rooms.find((room) => room.id === selectedRoomId) ?? null;
   const activeMessages = selectedRoomId ? messages[selectedRoomId] ?? [] : [];
-  const timelineEntries = buildTimelineFromReadAt(activeMessages, selectedRoom?.last_read_at);
+  const effectiveLastReadAt = selectedRoomId ? [selectedRoom?.last_read_at, localLastReadAtByRoom[selectedRoomId]].filter(Boolean).sort().at(-1) ?? null : null;
+  const timelineEntries = buildTimelineFromReadAt(activeMessages, effectiveLastReadAt);
   const roomLabel = selectedRoom ? getRoomLabel(selectedRoom, currentUser.id, preferences.presenceVisibility && selectedRoom.direct_user ? presenceByUser[selectedRoom.direct_user.id] : undefined) : null;
   const typingLabel = getTypingLabel(selectedRoom, currentUser.id, userDirectoryRef.current, typingByRoom[selectedRoomId ?? ""] ?? []);
   const roomTypingLabels = Object.fromEntries(rooms.map((room) => [room.id, getTypingLabel(room, currentUser.id, userDirectoryRef.current, typingByRoom[room.id] ?? [])])) as Record<string, string | null>;
   const replyLabel = replyTarget ? `${replyTarget.sender.display_name || replyTarget.sender.username}: ${replyTarget.content}` : null;
+  const activeThreadMessages = activeThreadRootId ? activeMessages.filter((message) => message.id === activeThreadRootId || message.thread_root_message_id === activeThreadRootId) : [];
 
   useEffect(() => {
     document.documentElement.dataset.theme = preferences.theme;
@@ -139,7 +146,17 @@ export function AppLayout() {
   useEffect(() => {
     selectedRoomIdRef.current = selectedRoomId;
     setReplyTarget(null);
+    setActiveThreadRootId(null);
   }, [selectedRoomId]);
+
+  useEffect(() => {
+    if (!highlightedMessageId) return;
+    const node = messageRefs.current[highlightedMessageId];
+    if (!node) return;
+    node.scrollIntoView({ behavior: "smooth", block: "center" });
+    const timer = window.setTimeout(() => setHighlightedMessageId(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [highlightedMessageId]);
 
   useEffect(() => {
     async function loadChats() {
@@ -205,7 +222,9 @@ export function AppLayout() {
         const incomingIds = ordered.filter((message) => message.sender_id !== currentUser.id).map((message) => message.id);
         await markMessagesDelivered(currentToken, roomId, incomingIds);
         await markMessagesRead(currentToken, roomId, incomingIds);
-        setRooms((current) => current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: new Date().toISOString() } : room));
+        const now = new Date().toISOString();
+        setLocalLastReadAt(roomId, now);
+        setRooms((current) => current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now } : room));
       }
     } finally {
       if (mode === "replace") setMessagesLoading(false);
@@ -239,7 +258,9 @@ export function AppLayout() {
           void markMessagesDelivered(currentToken, incoming.room_id, [incoming.id]);
           if (selectedRoomIdRef.current === incoming.room_id) {
             void markMessagesRead(currentToken, incoming.room_id, [incoming.id]);
-            setRooms((current) => current.map((room) => room.id === incoming.room_id ? { ...room, last_read_at: new Date().toISOString() } : room));
+            const now = new Date().toISOString();
+            setLocalLastReadAt(incoming.room_id, now);
+            setRooms((current) => current.map((room) => room.id === incoming.room_id ? { ...room, last_read_at: now } : room));
           }
         }
         setTypingByRoom((current) => ({ ...current, [incoming.room_id]: (current[incoming.room_id] ?? []).filter((id) => id !== incoming.sender_id) }));
@@ -263,14 +284,18 @@ export function AppLayout() {
     const roomId = selectedRoomId;
     const message = await sendMessage(currentToken, roomId, { content: text, message_type: "text", reply_to_message_id: replyTarget?.id });
     setMessages((current) => ({ ...current, [roomId]: upsertMessage(current[roomId] ?? [], message) }));
-    setRooms((current) => sortChats(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: new Date().toISOString(), updated_at: message.created_at, last_message: { id: message.id, content: message.content, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
+    const now = new Date().toISOString();
+    setLocalLastReadAt(roomId, now);
+    setRooms((current) => sortChats(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
     setReplyTarget(null);
     timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
   }
 
   async function handleSelectChat(roomId: string) {
     setSelectedRoomId(roomId);
-    setRooms((current) => current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: new Date().toISOString() } : room));
+    const now = new Date().toISOString();
+    setLocalLastReadAt(roomId, now);
+    setRooms((current) => current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now } : room));
     const incomingIds = (messages[roomId] ?? []).filter((message) => message.sender_id !== currentUser.id).map((message) => message.id);
     await markMessagesRead(currentToken, roomId, incomingIds);
   }
@@ -330,7 +355,29 @@ export function AppLayout() {
                     {pagingRoomId === selectedRoomId ? <div className={styles.paginationHint}>Loading older messages...</div> : null}
                     {messagesLoading ? <div className={styles.emptyState}>Loading messages...</div> : null}
                     {!messagesLoading && activeMessages.length === 0 ? <div className={styles.timelineEmpty}>No messages yet. Start the conversation.</div> : null}
-                    {timelineEntries.map((entry) => entry.kind === "date" ? <div key={entry.key} className={styles.dateDivider}><span>{entry.label}</span></div> : entry.kind === "unread" ? <div key={entry.key} className={styles.unreadDivider}><span>{entry.label}</span></div> : <MessageItem key={entry.key} message={entry.message} mine={entry.message.sender_id === currentUser.id} showSender={entry.showSender} inThread={Boolean(entry.message.thread_root_message_id)} onReply={setReplyTarget} />)}
+                    {timelineEntries.map((entry) =>
+                      entry.kind === "date" ? (
+                        <div key={entry.key} className={styles.dateDivider}><span>{entry.label}</span></div>
+                      ) : entry.kind === "unread" ? (
+                        <div key={entry.key} className={styles.unreadDivider}><span>{entry.label}</span></div>
+                      ) : (
+                        <div
+                          key={entry.key}
+                          ref={(node) => { messageRefs.current[entry.message.id] = node; }}
+                          className={entry.message.id === highlightedMessageId ? styles.highlightedMessage : ""}
+                        >
+                          <MessageItem
+                            message={entry.message}
+                            mine={entry.message.sender_id === currentUser.id}
+                            showSender={entry.showSender}
+                            inThread={Boolean(entry.message.thread_root_message_id)}
+                            onReply={setReplyTarget}
+                            onOpenThread={(message) => setActiveThreadRootId(message.thread_root_message_id || message.id)}
+                            onJumpToMessage={(messageId) => setHighlightedMessageId(messageId)}
+                          />
+                        </div>
+                      ),
+                    )}
                   </div>
                   {showJumpToLatest ? <button type="button" className={styles.jumpToLatest} onClick={() => timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" })}>Jump to latest</button> : null}
                 </div>
@@ -338,6 +385,34 @@ export function AppLayout() {
               </>
             ) : <div className={styles.emptyState}><motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className={styles.emptyCard}><h2 className={styles.emptyTitle}>No active conversation</h2><p className={styles.emptyText}>Open an existing chat or create a direct chat or group from the left panel.</p></motion.div></div>}
           </section>
+          {activeThreadRootId ? (
+            <aside className={styles.threadPanel}>
+              <div className={styles.threadHeader}>
+                <div>
+                  <div className={styles.threadTitle}>Thread</div>
+                  <div className={styles.threadMeta}>{activeThreadMessages.length} messages</div>
+                </div>
+                <button type="button" className={styles.iconButton} onClick={() => setActiveThreadRootId(null)}>Close</button>
+              </div>
+              <div className={styles.threadBody}>
+                {activeThreadMessages.map((message) => (
+                  <MessageItem
+                    key={`thread-${message.id}`}
+                    message={message}
+                    mine={message.sender_id === currentUser.id}
+                    showSender
+                    inThread={message.id !== activeThreadRootId}
+                    onReply={setReplyTarget}
+                    onOpenThread={() => setActiveThreadRootId(activeThreadRootId)}
+                    onJumpToMessage={(messageId) => {
+                      setHighlightedMessageId(messageId);
+                      setActiveThreadRootId(null);
+                    }}
+                  />
+                ))}
+              </div>
+            </aside>
+          ) : null}
         </div>
       </div>
       <NewChatModal token={currentToken} open={newChatOpen} onClose={() => setNewChatOpen(false)} onCreated={(room) => { setRooms((current) => sortChats([room, ...current.filter((entry) => entry.id !== room.id)])); setSelectedRoomId(room.id); }} />

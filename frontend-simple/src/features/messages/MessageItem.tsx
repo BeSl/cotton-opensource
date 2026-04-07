@@ -8,6 +8,8 @@ interface MessageItemProps {
   showSender: boolean;
   inThread?: boolean;
   onReply?: (message: Message) => void;
+  onOpenThread?: (message: Message) => void;
+  onJumpToMessage?: (messageId: string) => void;
 }
 
 function getSenderLabel(message: Message) {
@@ -25,7 +27,7 @@ function formatMessageTime(iso: string) {
   return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 }
 
-export function MessageItem({ message, mine, showSender, inThread, onReply }: MessageItemProps) {
+export function MessageItem({ message, mine, showSender, inThread, onReply, onOpenThread, onJumpToMessage }: MessageItemProps) {
   const createdAt = formatMessageTime(message.created_at);
 
   return (
@@ -47,7 +49,7 @@ export function MessageItem({ message, mine, showSender, inThread, onReply }: Me
       <div className={`${styles.bubble} ${mine ? styles.bubbleMine : ""}`}>
         {showSender && !mine ? <div className={styles.sender}>{getSenderLabel(message)}</div> : null}
         {message.reply_to ? (
-          <button type="button" className={styles.replyPreview} onClick={() => onReply?.(message)} aria-label="Reply to message">
+          <button type="button" className={styles.replyPreview} onClick={() => message.reply_to && onJumpToMessage?.(message.reply_to.id)} aria-label="Jump to replied message">
             <span className={styles.replyAuthor}>{message.reply_to.sender_display_name || "Reply"}</span>
             <span className={styles.replyContent}>{message.reply_to.content}</span>
           </button>
@@ -58,6 +60,9 @@ export function MessageItem({ message, mine, showSender, inThread, onReply }: Me
           {mine ? <span>{getReceiptLabel(message)}</span> : null}
           <button type="button" className={styles.replyAction} onClick={() => onReply?.(message)}>
             Reply
+          </button>
+          <button type="button" className={styles.replyAction} onClick={() => onOpenThread?.(message)}>
+            Thread
           </button>
         </div>
       </div>

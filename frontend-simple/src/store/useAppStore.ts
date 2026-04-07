@@ -38,7 +38,12 @@ interface PreferencesActions {
   setPresenceVisibility: (enabled: boolean) => void;
 }
 
-type AppStore = AuthState & RoomsState & MessagesState & ConnectionState & PreferencesActions;
+interface ReadMarkersState {
+  localLastReadAtByRoom: Record<string, string>;
+  setLocalLastReadAt: (roomId: string, iso: string) => void;
+}
+
+type AppStore = AuthState & RoomsState & MessagesState & ConnectionState & PreferencesActions & ReadMarkersState;
 
 export const useAppStore = create<AppStore>()(
   persist(
@@ -93,6 +98,12 @@ export const useAppStore = create<AppStore>()(
         set((state) => ({ preferences: { ...state.preferences, messagePreviews: enabled } })),
       setPresenceVisibility: (enabled) =>
         set((state) => ({ preferences: { ...state.preferences, presenceVisibility: enabled } })),
+
+      localLastReadAtByRoom: {},
+      setLocalLastReadAt: (roomId, iso) =>
+        set((state) => ({
+          localLastReadAtByRoom: { ...state.localLastReadAtByRoom, [roomId]: iso },
+        })),
     }),
     {
       name: "cotton-storage",
@@ -100,6 +111,7 @@ export const useAppStore = create<AppStore>()(
         token: state.token,
         user: state.user,
         preferences: state.preferences,
+        localLastReadAtByRoom: state.localLastReadAtByRoom,
       }),
     }
   )
