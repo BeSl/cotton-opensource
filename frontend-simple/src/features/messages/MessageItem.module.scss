@@ -7,9 +7,11 @@
 .avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #2a3240; color: var(--text-primary); font-size: 11px; font-weight: 700; overflow: hidden; flex-shrink: 0; }
 .avatarImage { width: 100%; height: 100%; object-fit: cover; }
 .sender { margin-bottom: 6px; color: var(--text-secondary); font-size: 11px; font-weight: 600; }
+.sender { border: 0; background: transparent; padding: 0; cursor: pointer; }
 .replyPreview { display: flex; flex-direction: column; gap: 2px; width: 100%; margin-bottom: 8px; padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.05); border-left: 3px solid rgba(147, 197, 253, 0.9); border-radius: 12px; background: rgba(255, 255, 255, 0.04); color: inherit; text-align: left; cursor: pointer; }
 .replyAuthor { color: #93c5fd; font-size: 11px; font-weight: 600; }
 .replyContent { color: var(--text-secondary); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .text { margin: 0; color: var(--text-primary); white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.45; }
 .meta { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; color: var(--text-secondary); font-size: 11px; }
 .replyAction { border: 0; background: transparent; color: #93c5fd; font: inherit; font-size: 11px; cursor: pointer; padding: 0; }
+.mention { display: inline-flex; align-items: center; border: 0; background: rgba(147, 197, 253, 0.14); color: #bfdbfe; font: inherit; font-size: 13px; padding: 0 4px; border-radius: 8px; cursor: pointer; }

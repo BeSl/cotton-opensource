@@ -6,11 +6,15 @@ export interface CreateRoomPayload {
   topic?: string;
   is_direct: boolean;
   member_ids?: string[];
+  room_kind?: "group" | "server" | "server_text" | "server_voice" | "dm";
+  server_id?: string;
+  icon_url?: string;
 }
 
 export interface UpdateRoomPayload {
   name?: string;
   topic?: string;
+  icon_url?: string;
 }
 
 export function getRooms(token: string, query?: string) {

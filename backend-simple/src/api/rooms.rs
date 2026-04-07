@@ -38,6 +38,10 @@ struct RoomRow {
     topic: Option<String>,
     creator_id: Uuid,
     is_direct: bool,
+    room_kind: String,
+    server_id: Option<Uuid>,
+    position: i32,
+    icon_url: Option<String>,
     created_at: chrono::DateTime<chrono::Utc>,
     updated_at: chrono::DateTime<chrono::Utc>,
     unread_count: i64,
@@ -63,6 +67,10 @@ fn map_room_summary(row: RoomRow) -> RoomSummary {
         topic: row.topic,
         creator_id: row.creator_id,
         is_direct: row.is_direct,
+        room_kind: row.room_kind,
+        server_id: row.server_id,
+        position: row.position,
+        icon_url: row.icon_url,
         created_at: row.created_at,
         updated_at: row.updated_at,
         direct_user: row.direct_user_id.map(|id| RoomMemberProfile {
@@ -132,6 +140,8 @@ async fn publish_room_event(
                 receipt: None,
                 typing: None,
                 presence: None,
+                call: None,
+                voice: None,
             })
             .await
             .map_err(|_| AppError::Internal)?;
@@ -168,6 +178,10 @@ async fn fetch_room_summaries(
             r.topic,
             r.creator_id,
             r.is_direct,
+            r.room_kind,
+            r.server_id,
+            r.position,
+            r.icon_url,
             r.created_at,
             r.updated_at,
             COALESCE((
@@ -198,7 +212,12 @@ async fn fetch_room_summaries(
             OR LOWER(COALESCE(du.display_name, du.username, r.name)) LIKE $2
             OR LOWER(COALESCE(r.topic, '')) LIKE $2
         )
-        ORDER BY COALESCE(lm.created_at, r.updated_at) DESC, r.created_at DESC
+        ORDER BY
+            CASE WHEN r.room_kind = 'server' THEN 0 ELSE 1 END,
+            COALESCE(r.server_id, r.id),
+            r.position ASC,
+            COALESCE(lm.created_at, r.updated_at) DESC,
+            r.created_at DESC
         "#,
     )
     .bind(user_id)
@@ -217,6 +236,25 @@ async fn create_room(
     let name = req.name.trim();
     if name.is_empty() {
         return Err(AppError::BadRequest("Room name is required".to_string()));
+    }
+    let room_kind = req.room_kind.as_deref().unwrap_or(if req.is_direct { "dm" } else { "group" });
+    let server_id = req.server_id;
+    let icon_url = req
+        .icon_url
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty());
+
+    if req.is_direct && room_kind != "dm" {
+        return Err(AppError::BadRequest("Direct chats must use dm room kind".to_string()));
+    }
+
+    if !matches!(room_kind, "group" | "server" | "server_text" | "server_voice" | "dm") {
+        return Err(AppError::BadRequest("Unsupported room kind".to_string()));
+    }
+
+    if matches!(room_kind, "server_text" | "server_voice") && server_id.is_none() {
+        return Err(AppError::BadRequest("Server channels require server_id".to_string()));
     }
 
     let room_id = Uuid::new_v4();
@@ -247,6 +285,35 @@ async fn create_room(
     .fetch_one(&mut *tx)
     .await?;
 
+    let position = if let Some(parent_server_id) = server_id {
+        sqlx::query_scalar::<_, i32>(
+            "SELECT COALESCE(MAX(position), 0) + 1 FROM rooms WHERE server_id = $1",
+        )
+        .bind(parent_server_id)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        0
+    };
+
+    sqlx::query(
+        r#"
+        UPDATE rooms
+        SET room_kind = $2,
+            server_id = $3,
+            position = $4,
+            icon_url = $5
+        WHERE id = $1
+        "#,
+    )
+    .bind(room_id)
+    .bind(room_kind)
+    .bind(server_id)
+    .bind(position)
+    .bind(icon_url)
+    .execute(&mut *tx)
+    .await?;
+
     let mut broadcast_user_ids = vec![user_id];
     sqlx::query(
         "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NOW())",
@@ -265,6 +332,39 @@ async fn create_room(
         .execute(&mut *tx)
         .await?;
         broadcast_user_ids.push(member_id);
+    }
+
+    if room_kind == "server" {
+        let general_channel_id = Uuid::new_v4();
+        let voice_channel_id = Uuid::new_v4();
+
+        sqlx::query(
+            r#"
+            INSERT INTO rooms (id, name, topic, creator_id, is_direct, room_kind, server_id, position, icon_url)
+            VALUES
+                ($1, 'general', 'Main text channel', $3, FALSE, 'server_text', $2, 1, NULL),
+                ($4, 'Lobby', 'Drop in voice room', $3, FALSE, 'server_voice', $2, 2, NULL)
+            "#,
+        )
+        .bind(general_channel_id)
+        .bind(room_id)
+        .bind(user_id)
+        .bind(voice_channel_id)
+        .execute(&mut *tx)
+        .await?;
+
+        let member_targets: Vec<Uuid> = broadcast_user_ids.clone();
+        for child_room_id in [general_channel_id, voice_channel_id] {
+            for member_id in &member_targets {
+                sqlx::query(
+                    "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NULL) ON CONFLICT (room_id, user_id) DO NOTHING",
+                )
+                .bind(child_room_id)
+                .bind(member_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
     }
 
     tx.commit().await?;
@@ -344,6 +444,13 @@ async fn create_direct_room(
         .await?;
 
         sqlx::query(
+            "UPDATE rooms SET room_kind = 'dm', position = 0 WHERE id = $1",
+        )
+        .bind(room_id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
             r#"
             INSERT INTO room_members (room_id, user_id, last_read_at)
             VALUES ($1, $2, NOW()), ($1, $3, NULL)
@@ -415,6 +522,11 @@ async fn update_room(
         .as_ref()
         .map(|value| value.trim())
         .filter(|value| !value.is_empty());
+    let icon_url = req
+        .icon_url
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty());
 
     let mut tx = state.db.begin().await?;
     sqlx::query(
@@ -422,6 +534,7 @@ async fn update_room(
         UPDATE rooms
         SET name = COALESCE($2, name),
             topic = $3,
+            icon_url = COALESCE($4, icon_url),
             updated_at = NOW()
         WHERE id = $1
         "#,
@@ -429,6 +542,7 @@ async fn update_room(
     .bind(room_id)
     .bind(name)
     .bind(topic)
+    .bind(icon_url)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

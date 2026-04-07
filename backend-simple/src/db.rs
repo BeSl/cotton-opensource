@@ -19,6 +19,8 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             password_hash VARCHAR(255) NOT NULL,
             display_name VARCHAR(255),
             avatar_url TEXT,
+            bio TEXT,
+            accent_color VARCHAR(32),
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
@@ -30,6 +32,10 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             topic TEXT,
             creator_id UUID NOT NULL REFERENCES users(id),
             is_direct BOOLEAN NOT NULL DEFAULT FALSE,
+            room_kind VARCHAR(32) NOT NULL DEFAULT 'group',
+            server_id UUID REFERENCES rooms(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL DEFAULT 0,
+            icon_url TEXT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
@@ -67,12 +73,38 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
         ALTER TABLE room_members
         ADD COLUMN IF NOT EXISTS last_read_at TIMESTAMPTZ
         "#,
+        r#"
+        ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS bio TEXT
+        "#,
+        r#"
+        ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS accent_color VARCHAR(32)
+        "#,
+        r#"
+        ALTER TABLE rooms
+        ADD COLUMN IF NOT EXISTS room_kind VARCHAR(32) NOT NULL DEFAULT 'group'
+        "#,
+        r#"
+        ALTER TABLE rooms
+        ADD COLUMN IF NOT EXISTS server_id UUID REFERENCES rooms(id) ON DELETE CASCADE
+        "#,
+        r#"
+        ALTER TABLE rooms
+        ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0
+        "#,
+        r#"
+        ALTER TABLE rooms
+        ADD COLUMN IF NOT EXISTS icon_url TEXT
+        "#,
         "CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room_id)",
         "CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at)",
         "CREATE INDEX IF NOT EXISTS idx_messages_room_created_id ON messages(room_id, created_at DESC, id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_messages_thread_root ON messages(thread_root_message_id, created_at ASC, id ASC)",
         "CREATE INDEX IF NOT EXISTS idx_room_members_user_id ON room_members(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_room_members_room_user ON room_members(room_id, user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_rooms_server_id ON rooms(server_id, position, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_rooms_kind ON rooms(room_kind, updated_at DESC)",
         r#"
         CREATE TABLE IF NOT EXISTS message_receipts (
             message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,

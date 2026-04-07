@@ -33,6 +33,8 @@ export function getCurrentUser(token: string) {
 
 export interface UpdateProfilePayload {
   display_name?: string | null;
+  bio?: string | null;
+  accent_color?: string | null;
 }
 
 export function updateProfile(token: string, payload: UpdateProfilePayload) {

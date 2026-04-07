@@ -6,6 +6,7 @@ interface MessageComposerProps {
   disabled?: boolean;
   loading?: boolean;
   replyLabel?: string | null;
+  enterToSend?: boolean;
   onCancelReply?: () => void;
   onSend: (text: string) => Promise<void>;
   onTypingChange?: (isTyping: boolean) => void;
@@ -15,6 +16,7 @@ export function MessageComposer({
   disabled,
   loading,
   replyLabel,
+  enterToSend = true,
   onCancelReply,
   onSend,
   onTypingChange,
@@ -33,12 +35,8 @@ export function MessageComposer({
 
   useEffect(() => {
     return () => {
-      if (typingTimeoutRef.current) {
-        window.clearTimeout(typingTimeoutRef.current);
-      }
-      if (isTypingRef.current) {
-        onTypingChange?.(false);
-      }
+      if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
+      if (isTypingRef.current) onTypingChange?.(false);
     };
   }, [onTypingChange]);
 
@@ -54,7 +52,7 @@ export function MessageComposer({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (enterToSend && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void submit();
     }
@@ -69,9 +67,7 @@ export function MessageComposer({
       onTypingChange?.(true);
     }
 
-    if (typingTimeoutRef.current) {
-      window.clearTimeout(typingTimeoutRef.current);
-    }
+    if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
 
     typingTimeoutRef.current = window.setTimeout(() => {
       if (isTypingRef.current) {
@@ -119,7 +115,7 @@ export function MessageComposer({
           }}
         />
         <div className={styles.footer}>
-          <span className={styles.hint}>{loading ? "Sending..." : "Enter to send • Shift+Enter for new line"}</span>
+          <span className={styles.hint}>{loading ? "Sending..." : enterToSend ? "Enter to send • Shift+Enter for new line" : "Shift+Enter for new line"}</span>
           <span className={styles.counter}>{value.trim().length}/2000</span>
         </div>
       </div>

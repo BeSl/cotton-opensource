@@ -81,3 +81,69 @@ export function LogoutIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function ServerIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <rect x="4" y="4" width="16" height="16" rx="5" />
+      <path d="M9 9h6M9 12h6M9 15h4" />
+    </svg>
+  );
+}
+
+export function HashtagIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16" />
+    </svg>
+  );
+}
+
+export function VolumeIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <path d="M5 10v4h4l5 4V6l-5 4H5Z" />
+      <path d="M17 9a4 4 0 0 1 0 6" />
+      <path d="M19 6a8 8 0 0 1 0 12" />
+    </svg>
+  );
+}
+
+export function PhoneIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <path d="M6.5 4.5h3l1.2 4-1.8 1.8a16 16 0 0 0 5.3 5.3l1.8-1.8 4 1.2v3A2 2 0 0 1 18 20C10.3 20 4 13.7 4 6a2 2 0 0 1 2.5-1.5Z" />
+    </svg>
+  );
+}
+
+export function MicIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M6 11a6 6 0 0 0 12 0M12 17v4M8 21h8" />
+    </svg>
+  );
+}
+
+export function MicOffIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <path d="M4 4 20 20" />
+      <path d="M9 9V6a3 3 0 1 1 6 0v8" />
+      <path d="M6 11a6 6 0 0 0 10.3 4.2" />
+      <path d="M12 17v4M8 21h8" />
+    </svg>
+  );
+}
+
+export function UsersIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <path d="M16 19a4 4 0 0 0-8 0" />
+      <circle cx="12" cy="11" r="3" />
+      <path d="M20 19a4 4 0 0 0-3-3.9" />
+      <path d="M7 15.1A4 4 0 0 0 4 19" />
+    </svg>
+  );
+}

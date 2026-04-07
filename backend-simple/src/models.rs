@@ -11,6 +11,8 @@ pub struct User {
     pub password_hash: String,
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
+    pub bio: Option<String>,
+    pub accent_color: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -22,6 +24,10 @@ pub struct Room {
     pub topic: Option<String>,
     pub creator_id: Uuid,
     pub is_direct: bool,
+    pub room_kind: String,
+    pub server_id: Option<Uuid>,
+    pub position: i32,
+    pub icon_url: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -41,6 +47,10 @@ pub struct RoomSummary {
     pub topic: Option<String>,
     pub creator_id: Uuid,
     pub is_direct: bool,
+    pub room_kind: String,
+    pub server_id: Option<Uuid>,
+    pub position: i32,
+    pub icon_url: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub direct_user: Option<RoomMemberProfile>,
@@ -112,6 +122,8 @@ pub struct WsEvent {
     pub receipt: Option<MessageReceiptSummary>,
     pub typing: Option<TypingEvent>,
     pub presence: Option<PresenceEvent>,
+    pub call: Option<CallEvent>,
+    pub voice: Option<VoiceEvent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,6 +138,46 @@ pub struct PresenceEvent {
     pub user_id: Uuid,
     pub state: String,
     pub last_seen_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallSignalPayload {
+    pub room_id: Uuid,
+    pub target_user_id: Uuid,
+    pub sdp: Option<String>,
+    pub candidate: Option<String>,
+    pub mid: Option<String>,
+    pub mline_index: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallEvent {
+    pub room_id: Uuid,
+    pub user_id: Uuid,
+    pub target_user_id: Option<Uuid>,
+    pub action: String,
+    pub sdp: Option<String>,
+    pub candidate: Option<String>,
+    pub mid: Option<String>,
+    pub mline_index: Option<u16>,
+    pub audio_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceStateCommand {
+    pub room_id: Uuid,
+    pub joined: bool,
+    pub muted: bool,
+    pub preferred_input_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceEvent {
+    pub room_id: Uuid,
+    pub user_id: Uuid,
+    pub joined: bool,
+    pub muted: bool,
+    pub preferred_input_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -154,6 +206,9 @@ pub struct CreateRoomRequest {
     pub topic: Option<String>,
     pub is_direct: bool,
     pub member_ids: Option<Vec<Uuid>>,
+    pub room_kind: Option<String>,
+    pub server_id: Option<Uuid>,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -172,12 +227,15 @@ pub struct SendMessageRequest {
 pub struct UpdateProfileRequest {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
+    pub bio: Option<String>,
+    pub accent_color: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateRoomRequest {
     pub name: Option<String>,
     pub topic: Option<String>,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -200,4 +258,6 @@ pub struct TypingCommand {
 pub struct WsClientCommand {
     pub kind: String,
     pub typing: Option<TypingCommand>,
+    pub call: Option<CallSignalPayload>,
+    pub voice: Option<VoiceStateCommand>,
 }

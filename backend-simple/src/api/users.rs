@@ -93,12 +93,26 @@ async fn update_current_user(
         .map(|value| value.trim())
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned);
+    let bio = req
+        .bio
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
+    let accent_color = req
+        .accent_color
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| value.starts_with('#') && value.len() <= 9)
+        .map(ToOwned::to_owned);
 
     let user = sqlx::query_as::<_, User>(
         r#"
         UPDATE users
         SET display_name = $2,
             avatar_url = $3,
+            bio = $4,
+            accent_color = $5,
             updated_at = NOW()
         WHERE id = $1
         RETURNING *
@@ -107,6 +121,8 @@ async fn update_current_user(
     .bind(user_id)
     .bind(display_name)
     .bind(avatar_url)
+    .bind(bio)
+    .bind(accent_color)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
@@ -128,6 +144,19 @@ fn validate_extension(filename: &str) -> Option<&'static str> {
     }
 }
 
+fn detect_image_extension(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("png");
+    }
+    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("jpg");
+    }
+    if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    None
+}
+
 async fn upload_avatar(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
@@ -147,7 +176,7 @@ async fn upload_avatar(
         let filename = field
             .file_name()
             .ok_or_else(|| AppError::BadRequest("Avatar file name is required".to_string()))?;
-        let extension = validate_extension(filename)
+        let declared_extension = validate_extension(filename)
             .ok_or_else(|| AppError::BadRequest("Only png, jpg and webp are allowed".to_string()))?;
         let data = field
             .bytes()
@@ -161,13 +190,18 @@ async fn upload_avatar(
         if data.len() > state.config.max_upload_size {
             return Err(AppError::BadRequest("Avatar file is too large".to_string()));
         }
+        let detected_extension = detect_image_extension(&data)
+            .ok_or_else(|| AppError::BadRequest("Uploaded avatar is not a supported image".to_string()))?;
+        if detected_extension != declared_extension {
+            return Err(AppError::BadRequest("Avatar content does not match file extension".to_string()));
+        }
 
         let uploads_dir = Path::new(&state.config.upload_dir).join("avatars");
         tokio::fs::create_dir_all(&uploads_dir)
             .await
             .map_err(|_| AppError::Internal)?;
 
-        let file_name = format!("{}-{}.{}", user_id, Uuid::new_v4(), extension);
+        let file_name = format!("{}-{}.{}", user_id, Uuid::new_v4(), detected_extension);
         let path = uploads_dir.join(&file_name);
         let mut file = tokio::fs::File::create(&path)
             .await

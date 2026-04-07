@@ -291,6 +291,8 @@ async fn broadcast_receipt_updates(state: &AppState, room_id: Uuid, message_ids:
                 receipt: Some(summary),
                 typing: None,
                 presence: None,
+                call: None,
+                voice: None,
             })
             .await
             .map_err(|_| AppError::Internal)?;
@@ -406,6 +408,8 @@ async fn send_message(
             receipt: None,
             typing: None,
             presence: None,
+            call: None,
+            voice: None,
         })
         .await
         .map_err(|_| AppError::Internal)?;

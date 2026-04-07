@@ -3,6 +3,7 @@ import styles from "./RoomsList.module.scss";
 import { RoomListItem } from "./RoomListItem";
 import { SearchIcon } from "../../assets/icons";
 import type { PresenceState, Room, User } from "../../types/models";
+import { initials, resolveMediaUrl } from "../../utils/media";
 
 interface RoomsListProps {
   rooms: Room[];
@@ -14,7 +15,9 @@ interface RoomsListProps {
   roomPresence: Record<string, PresenceState>;
   roomTyping: Record<string, string | null>;
   showMessagePreview?: boolean;
+  activeServer: Room | null;
   onCreateGroup: () => void;
+  onCreateServer: () => void;
   onSearchChange: (value: string) => void;
   onOpenUser: (user: User) => void;
   onSelectRoom: (roomId: string) => void;
@@ -40,7 +43,9 @@ export function RoomsList({
   roomPresence,
   roomTyping,
   showMessagePreview = true,
+  activeServer,
   onCreateGroup,
+  onCreateServer,
   onSearchChange,
   onOpenUser,
   onSelectRoom,
@@ -66,15 +71,35 @@ export function RoomsList({
     });
   }, [deferredSearchValue, filter, rooms]);
 
+  const textChannels = visibleRooms.filter((room) => room.room_kind === "server_text");
+  const voiceChannels = visibleRooms.filter((room) => room.room_kind === "server_voice");
+  const dmAndGroupRooms = visibleRooms.filter((room) => !["server_text", "server_voice"].includes(room.room_kind));
+  const heading = activeServer ? activeServer.name : "Messages";
+
   return (
     <aside className={styles.panel}>
       <div className={styles.toolbar}>
         <div className={styles.toolbarTop}>
-          <h2 className={styles.title}>Chats</h2>
-          <button type="button" className={styles.createButton} onClick={onCreateGroup}>
-            New group
-          </button>
+          <div>
+            <h2 className={styles.title}>{heading}</h2>
+            <div className={styles.subtitle}>{activeServer ? "Server channels" : "Directs, groups and channels"}</div>
+          </div>
+          <div className={styles.headerActions}>
+            <button type="button" className={styles.createButton} onClick={onCreateGroup}>New chat</button>
+            <button type="button" className={styles.createButtonSecondary} onClick={onCreateServer}>New server</button>
+          </div>
         </div>
+        {activeServer ? (
+          <div className={styles.serverCard}>
+            <div className={styles.serverAvatar}>
+              {resolveMediaUrl(activeServer.icon_url) ? <img className={styles.serverAvatarImage} src={resolveMediaUrl(activeServer.icon_url)!} alt={activeServer.name} /> : initials(activeServer.name)}
+            </div>
+            <div className={styles.serverMeta}>
+              <div className={styles.serverName}>{activeServer.name}</div>
+              <div className={styles.serverTopic}>{activeServer.topic || "Collaborative workspace"}</div>
+            </div>
+          </div>
+        ) : null}
         <div className={styles.searchWrap}>
           <SearchIcon width={15} height={15} className={styles.searchIcon} />
           <input className={styles.search} placeholder="Search chats or people" value={searchValue} onChange={(event) => onSearchChange(event.target.value)} />
@@ -93,19 +118,17 @@ export function RoomsList({
             {!searchLoading ? searchUsers.map((user) => (
               <button key={user.id} type="button" className={styles.userResult} onClick={() => onOpenUser(user)}>
                 <div className={styles.userAvatar}>
-                  {user.avatar_url ? <img className={styles.userAvatarImage} src={user.avatar_url} alt={getUserLabel(user)} /> : getUserLabel(user).slice(0, 2).toUpperCase()}
+                  {resolveMediaUrl(user.avatar_url) ? <img className={styles.userAvatarImage} src={resolveMediaUrl(user.avatar_url)!} alt={getUserLabel(user)} /> : getUserLabel(user).slice(0, 2).toUpperCase()}
                 </div>
                 <div className={styles.userMetaWrap}>
                   <div className={styles.userName}>{getUserLabel(user)}</div>
                   <div className={styles.userMeta}>@{user.username}</div>
                 </div>
-                <div className={styles.userAction}>Open chat</div>
+                <div className={styles.userAction}>Open profile</div>
               </button>
             )) : null}
           </div>
         ) : null}
-        <div className={styles.section}>
-          {searchValue.trim().length >= 2 ? <div className={styles.sectionLabel}>Chats</div> : null}
         {loading ? (
           <>
             <div className={styles.skeleton} />
@@ -113,24 +136,51 @@ export function RoomsList({
             <div className={styles.skeleton} />
           </>
         ) : null}
+        {!loading && activeServer && textChannels.length > 0 ? <div className={styles.sectionLabel}>Text channels</div> : null}
+        {!loading ? textChannels.map((room) => (
+          <RoomListItem
+            key={room.id}
+            room={room}
+            active={selectedRoomId === room.id}
+            preview={showMessagePreview ? room.last_message?.content || room.topic || "No messages yet" : room.topic || "Channel updated"}
+            timeLabel={formatTime(room.last_message?.created_at || room.updated_at)}
+            unreadCount={selectedRoomId === room.id ? 0 : room.unread_count}
+            hasUnread={selectedRoomId !== room.id && room.unread_count > 0}
+            presence={room.direct_user ? roomPresence[room.direct_user.id] : undefined}
+            typingLabel={roomTyping[room.id] ?? null}
+            onClick={() => onSelectRoom(room.id)}
+          />
+        )) : null}
+        {!loading && activeServer && voiceChannels.length > 0 ? <div className={styles.sectionLabel}>Voice channels</div> : null}
+        {!loading ? voiceChannels.map((room) => (
+          <RoomListItem
+            key={room.id}
+            room={room}
+            active={selectedRoomId === room.id}
+            preview={room.topic || "Join voice room"}
+            timeLabel={formatTime(room.updated_at)}
+            unreadCount={0}
+            hasUnread={false}
+            typingLabel={null}
+            onClick={() => onSelectRoom(room.id)}
+          />
+        )) : null}
+        {!loading && dmAndGroupRooms.length > 0 ? <div className={styles.sectionLabel}>{activeServer ? "Other rooms" : "Conversations"}</div> : null}
+        {!loading ? dmAndGroupRooms.map((room) => (
+          <RoomListItem
+            key={room.id}
+            room={room}
+            active={selectedRoomId === room.id}
+            preview={showMessagePreview ? room.last_message?.content || room.topic || "No messages yet" : room.topic || "Chat updated"}
+            timeLabel={formatTime(room.last_message?.created_at || room.updated_at)}
+            unreadCount={selectedRoomId === room.id ? 0 : room.unread_count}
+            hasUnread={selectedRoomId !== room.id && room.unread_count > 0}
+            presence={room.direct_user ? roomPresence[room.direct_user.id] : undefined}
+            typingLabel={roomTyping[room.id] ?? null}
+            onClick={() => onSelectRoom(room.id)}
+          />
+        )) : null}
         {!loading && visibleRooms.length === 0 ? <div className={styles.empty}>No chats found.</div> : null}
-        {!loading ? visibleRooms.map((room) => {
-          return (
-            <RoomListItem
-              key={room.id}
-              room={room}
-              active={selectedRoomId === room.id}
-              preview={showMessagePreview ? room.last_message?.content || room.topic || "No messages yet" : room.topic || "Chat updated"}
-              timeLabel={formatTime(room.last_message?.created_at || room.updated_at)}
-              unreadCount={selectedRoomId === room.id ? 0 : room.unread_count}
-              hasUnread={selectedRoomId !== room.id && room.unread_count > 0}
-              presence={room.direct_user ? roomPresence[room.direct_user.id] : undefined}
-              typingLabel={roomTyping[room.id] ?? null}
-              onClick={() => onSelectRoom(room.id)}
-            />
-          );
-        }) : null}
-        </div>
       </div>
     </aside>
   );

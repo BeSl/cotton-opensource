@@ -36,6 +36,9 @@ interface PreferencesActions {
   setDesktopNotifications: (enabled: boolean) => void;
   setMessagePreviews: (enabled: boolean) => void;
   setPresenceVisibility: (enabled: boolean) => void;
+  setReducedMotion: (enabled: boolean) => void;
+  setEnterToSend: (enabled: boolean) => void;
+  setSelectedInputDeviceId: (deviceId: string | null) => void;
 }
 
 interface ReadMarkersState {
@@ -89,6 +92,9 @@ export const useAppStore = create<AppStore>()(
         desktopNotifications: true,
         messagePreviews: true,
         presenceVisibility: true,
+        reducedMotion: false,
+        enterToSend: true,
+        selectedInputDeviceId: null,
       },
       setTheme: (theme) => set((state) => ({ preferences: { ...state.preferences, theme } })),
       setDensity: (density) => set((state) => ({ preferences: { ...state.preferences, density } })),
@@ -98,6 +104,12 @@ export const useAppStore = create<AppStore>()(
         set((state) => ({ preferences: { ...state.preferences, messagePreviews: enabled } })),
       setPresenceVisibility: (enabled) =>
         set((state) => ({ preferences: { ...state.preferences, presenceVisibility: enabled } })),
+      setReducedMotion: (enabled) =>
+        set((state) => ({ preferences: { ...state.preferences, reducedMotion: enabled } })),
+      setEnterToSend: (enabled) =>
+        set((state) => ({ preferences: { ...state.preferences, enterToSend: enabled } })),
+      setSelectedInputDeviceId: (deviceId) =>
+        set((state) => ({ preferences: { ...state.preferences, selectedInputDeviceId: deviceId } })),
 
       localLastReadAtByRoom: {},
       setLocalLastReadAt: (roomId, iso) =>

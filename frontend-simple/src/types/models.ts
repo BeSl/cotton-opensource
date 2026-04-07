@@ -4,6 +4,8 @@ export interface User {
   email: string;
   display_name: string | null;
   avatar_url: string | null;
+  bio?: string | null;
+  accent_color?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -23,6 +25,10 @@ export interface Room {
   topic: string | null;
   creator_id: string;
   is_direct: boolean;
+  room_kind: "dm" | "group" | "server" | "server_text" | "server_voice";
+  server_id?: string | null;
+  position?: number;
+  icon_url?: string | null;
   created_at: string;
   updated_at: string;
   direct_user?: RoomMemberProfile | null;
@@ -73,6 +79,26 @@ export interface TypingEvent {
   is_typing: boolean;
 }
 
+export interface CallEvent {
+  room_id: string;
+  user_id: string;
+  target_user_id?: string | null;
+  action: string;
+  sdp?: string | null;
+  candidate?: string | null;
+  mid?: string | null;
+  mline_index?: number | null;
+  audio_only: boolean;
+}
+
+export interface VoiceEvent {
+  room_id: string;
+  user_id: string;
+  joined: boolean;
+  muted: boolean;
+  preferred_input_id?: string | null;
+}
+
 export interface PresenceEvent {
   user_id: string;
   state: PresenceState;
@@ -88,6 +114,8 @@ export interface WsEvent {
   receipt?: MessageReceiptSummary | null;
   typing?: TypingEvent | null;
   presence?: PresenceEvent | null;
+  call?: CallEvent | null;
+  voice?: VoiceEvent | null;
 }
 
 export interface PaginatedMessagesQuery {
@@ -106,7 +134,7 @@ export interface ApiErrorPayload {
   message?: string;
 }
 
-export type AppTheme = "night" | "dusk";
+export type AppTheme = "night" | "dusk" | "paper" | "forest";
 export type AppDensity = "compact" | "comfortable";
 
 export interface PreferencesState {
@@ -115,4 +143,7 @@ export interface PreferencesState {
   desktopNotifications: boolean;
   messagePreviews: boolean;
   presenceVisibility: boolean;
+  reducedMotion: boolean;
+  enterToSend: boolean;
+  selectedInputDeviceId: string | null;
 }

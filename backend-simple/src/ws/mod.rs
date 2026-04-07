@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::verify_token,
-    models::{TypingEvent, WsClientCommand, WsEvent},
+    models::{CallEvent, TypingEvent, VoiceEvent, WsClientCommand, WsEvent},
     AppState,
 };
 
@@ -82,6 +82,8 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
                 receipt: None,
                 typing: None,
                 presence: Some(presence),
+                call: None,
+                voice: None,
             })
             .await;
     }
@@ -129,6 +131,8 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
                         receipt: None,
                         typing: None,
                         presence: Some(presence),
+                        call: None,
+                        voice: None,
                     }).await;
                 }
             }
@@ -170,6 +174,8 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
                 receipt: None,
                 typing: None,
                 presence: Some(presence),
+                call: None,
+                voice: None,
             })
             .await;
     }
@@ -203,6 +209,80 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                         is_typing: typing.is_typing,
                     }),
                     presence: None,
+                    call: None,
+                    voice: None,
+                })
+                .await?;
+        }
+    } else if command.kind == "call.signal" {
+        if let Some(call) = command.call {
+            let is_member = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
+            )
+            .bind(call.room_id)
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await?;
+
+            if !is_member {
+                anyhow::bail!("user is not a member of room");
+            }
+
+            state
+                .realtime_bus
+                .publish_ephemeral(&WsEvent {
+                    kind: "call.signal".to_string(),
+                    room_id: Some(call.room_id),
+                    user_ids: vec![call.target_user_id],
+                    room: None,
+                    message: None,
+                    receipt: None,
+                    typing: None,
+                    presence: None,
+                    call: Some(CallEvent {
+                        room_id: call.room_id,
+                        user_id,
+                        target_user_id: Some(call.target_user_id),
+                        action: if call.sdp.is_some() { "sdp".to_string() } else { "ice".to_string() },
+                        sdp: call.sdp,
+                        candidate: call.candidate,
+                        mid: call.mid,
+                        mline_index: call.mline_index,
+                        audio_only: true,
+                    }),
+                    voice: None,
+                })
+                .await?;
+        }
+    } else if command.kind == "voice.state" {
+        if let Some(voice) = command.voice {
+            let member_ids = sqlx::query_scalar::<_, Uuid>(
+                "SELECT user_id FROM room_members WHERE room_id = $1 AND user_id <> $2",
+            )
+            .bind(voice.room_id)
+            .bind(user_id)
+            .fetch_all(&state.db)
+            .await?;
+
+            state
+                .realtime_bus
+                .publish_ephemeral(&WsEvent {
+                    kind: "voice.updated".to_string(),
+                    room_id: Some(voice.room_id),
+                    user_ids: member_ids,
+                    room: None,
+                    message: None,
+                    receipt: None,
+                    typing: None,
+                    presence: None,
+                    call: None,
+                    voice: Some(VoiceEvent {
+                        room_id: voice.room_id,
+                        user_id,
+                        joined: voice.joined,
+                        muted: voice.muted,
+                        preferred_input_id: voice.preferred_input_id,
+                    }),
                 })
                 .await?;
         }
