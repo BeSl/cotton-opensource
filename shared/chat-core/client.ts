@@ -103,6 +103,29 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
     return response.json() as Promise<{ status: string }>;
   }
 
+  async function checkHealth(): Promise<{ status: string }> {
+    const response = await fetch(`${originBaseUrl}/health`, { method: "GET" }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : "Network request failed";
+      throw new ChatApiError(`Failed to fetch: ${message}`, 0);
+    });
+
+    if (!response.ok) {
+      let payload: ApiErrorPayload | null = null;
+      try {
+        payload = (await response.json()) as ApiErrorPayload;
+      } catch {
+        payload = null;
+      }
+      throw new ChatApiError(
+        payload?.message ?? payload?.error ?? `${response.status} ${response.statusText}`,
+        response.status,
+        payload?.code,
+      );
+    }
+
+    return response.json() as Promise<{ status: string }>;
+  }
+
   function connectWebSocket(token: string) {
     return new WebSocket(`${normalizedWsBaseUrl}?token=${encodeURIComponent(token)}`);
   }
@@ -116,6 +139,7 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
   return {
     request,
     checkReady,
+    checkHealth,
     connectWebSocket,
     resolveMediaUrl,
     login: (username: string, password: string) =>
@@ -166,6 +190,18 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
     getMessages: (token: string, roomId: string) =>
       request<Message[]>(`/messages/${roomId}`, {
         token,
+      }),
+    markMessagesDelivered: (token: string, roomId: string, messageIds: string[]) =>
+      request<{ ok: boolean }>(`/messages/${roomId}/receipts/delivered`, {
+        method: "POST",
+        token,
+        body: { message_ids: messageIds },
+      }),
+    markMessagesRead: (token: string, roomId: string, messageIds: string[]) =>
+      request<{ ok: boolean }>(`/messages/${roomId}/receipts/read`, {
+        method: "POST",
+        token,
+        body: { message_ids: messageIds },
       }),
     sendMessage: (
       token: string,

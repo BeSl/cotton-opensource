@@ -120,7 +120,7 @@ async fn update_current_user(
         r#"
         UPDATE users
         SET display_name = $2,
-            avatar_url = $3,
+            avatar_url = COALESCE($3, avatar_url),
             bio = $4,
             accent_color = $5,
             updated_at = NOW()

@@ -85,7 +85,12 @@ export default function App() {
         await backend.checkReady();
         if (active) setBackendStatus("ready");
       } catch {
-        if (active) setBackendStatus("degraded");
+        try {
+          await backend.checkHealth();
+          if (active) setBackendStatus("ready");
+        } catch {
+          if (active) setBackendStatus("degraded");
+        }
       }
     };
 

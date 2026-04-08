@@ -128,6 +128,13 @@ function messageToUi(message: BackendMessage, currentUserId: string): Message {
   };
 }
 
+function getPendingReceiptMessageIds(messages: BackendMessage[], currentUserId: string) {
+  return messages
+    .filter((message) => message.sender_id !== currentUserId)
+    .filter((message) => message.receipts.read_count < message.receipts.total_recipients)
+    .map((message) => message.id);
+}
+
 type ChatState = {
   token: string | null;
   currentUser: CurrentUser | null;
@@ -230,6 +237,10 @@ export const useChatStore = create<ChatState>()(
         });
         const selectedChatId = chats[0]?.id ?? null;
         const initialMessages = selectedChatId ? await backend.getMessages(token, selectedChatId) : [];
+        const unreadMessageIds =
+          selectedChatId && currentUser
+            ? getPendingReceiptMessageIds(initialMessages, currentUser.id)
+            : [];
 
         set({
           currentUser: toCurrentUser(user),
@@ -240,6 +251,14 @@ export const useChatStore = create<ChatState>()(
             : {},
           isReady: true,
         });
+
+        if (selectedChatId && unreadMessageIds.length > 0) {
+          void backend.markMessagesDelivered(token, selectedChatId, unreadMessageIds).catch(() => undefined);
+          void backend.markMessagesRead(token, selectedChatId, unreadMessageIds).catch(() => undefined);
+          set((state) => ({
+            chats: state.chats.map((chat) => (chat.id === selectedChatId ? { ...chat, unreadCount: 0 } : chat)),
+          }));
+        }
 
         get().connectRealtime();
       },
@@ -343,7 +362,27 @@ export const useChatStore = create<ChatState>()(
           chats: state.chats.map((chat) => (chat.id === chatId ? { ...chat, unreadCount: 0 } : chat)),
         }));
 
-        if (!token || !currentUser || messagesByChatId[chatId]) return;
+        if (!token || !currentUser) return;
+
+        const markRoomRead = (messages: BackendMessage[]) => {
+          const pendingIds = getPendingReceiptMessageIds(messages, currentUser.id);
+          if (pendingIds.length === 0) return;
+          void backend.markMessagesDelivered(token, chatId, pendingIds).catch(() => undefined);
+          void backend.markMessagesRead(token, chatId, pendingIds).catch(() => undefined);
+        };
+
+        if (messagesByChatId[chatId]) {
+          const messages = await backend.getMessages(token, chatId);
+          set((state) => ({
+            messagesByChatId: {
+              ...state.messagesByChatId,
+              [chatId]: messages.reverse().map((message) => messageToUi(message, currentUser.id)),
+            },
+          }));
+          markRoomRead(messages);
+          return;
+        }
+
         const messages = await backend.getMessages(token, chatId);
         set((state) => ({
           messagesByChatId: {
@@ -351,6 +390,7 @@ export const useChatStore = create<ChatState>()(
             [chatId]: messages.reverse().map((message) => messageToUi(message, currentUser.id)),
           },
         }));
+        markRoomRead(messages);
       },
 
       setSearchQuery: (value) => set({ searchQuery: value }),
@@ -579,17 +619,29 @@ export const useChatStore = create<ChatState>()(
           set({
             currentUser: {
               ...toCurrentUser(user),
-              avatarPreviewUrl: previewUrl,
+              avatarPreviewUrl: null,
             },
             selectedProfile:
               get().profileMode === "self"
                 ? {
-                    ...toProfileUser(user),
-                    avatarPreviewUrl: previewUrl,
+                  ...toProfileUser(user),
+                    avatarPreviewUrl: null,
                   }
                 : get().selectedProfile,
             isProfileSaving: false,
+            chats: get().chats.map((chat) =>
+              chat.contact.id === user.id
+                ? {
+                    ...chat,
+                    contact: {
+                      ...chat.contact,
+                      avatarUrl: backend.resolveMediaUrl(user.avatar_url),
+                    },
+                  }
+                : chat,
+            ),
           });
+          URL.revokeObjectURL(previewUrl);
         } catch (error) {
           set({
             isProfileSaving: false,
@@ -657,6 +709,7 @@ export const useChatStore = create<ChatState>()(
 
         if (event.kind === "message.created" && event.message) {
           const mapped = messageToUi(event.message, currentUser.id);
+          const isActiveChat = selectedChatId === mapped.chatId;
           set((state) => ({
             chats: state.chats.map((chat) =>
               chat.id === mapped.chatId
@@ -664,7 +717,7 @@ export const useChatStore = create<ChatState>()(
                     ...chat,
                     subtitle: mapped.text,
                     unreadCount:
-                      mapped.author === "contact" && selectedChatId !== mapped.chatId
+                      mapped.author === "contact" && !isActiveChat
                         ? chat.unreadCount + 1
                         : chat.unreadCount,
                   }
@@ -675,6 +728,10 @@ export const useChatStore = create<ChatState>()(
               [mapped.chatId]: [...(state.messagesByChatId[mapped.chatId] ?? []), mapped],
             },
           }));
+          if (mapped.author === "contact" && isActiveChat && get().token) {
+            void backend.markMessagesDelivered(get().token!, mapped.chatId, [mapped.id]).catch(() => undefined);
+            void backend.markMessagesRead(get().token!, mapped.chatId, [mapped.id]).catch(() => undefined);
+          }
         }
 
         if (event.kind === "typing.updated" && event.typing) {
@@ -714,7 +771,12 @@ export const useChatStore = create<ChatState>()(
       name: "cotton-desktop-store",
       partialize: (state) => ({
         token: state.token,
-        currentUser: state.currentUser,
+        currentUser: state.currentUser
+          ? {
+              ...state.currentUser,
+              avatarPreviewUrl: null,
+            }
+          : null,
         selectedChatId: state.selectedChatId,
         theme: state.theme,
         language: state.language,
