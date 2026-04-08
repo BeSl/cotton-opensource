@@ -17,7 +17,7 @@ function receiptsBody(messageIds: string[]) {
 }
 
 export function getMessages(token: string, roomId: string) {
-  return request<Message[]>(`/api/v1/messages/${roomId}`, { token });
+  return request<Message[]>(`/messages/${roomId}`, { token });
 }
 
 export function getMessagesPage(token: string, roomId: string, query: PaginatedMessagesQuery = {}) {
@@ -27,11 +27,11 @@ export function getMessagesPage(token: string, roomId: string, query: PaginatedM
   if (query.before_id) params.set("before_id", query.before_id);
   const suffix = params.size ? `?${params.toString()}` : "";
 
-  return request<Message[]>(`/api/v1/messages/${roomId}${suffix}`, { token });
+  return request<Message[]>(`/messages/${roomId}${suffix}`, { token });
 }
 
 export function sendMessage(token: string, roomId: string, payload: SendMessagePayload) {
-  return request<Message>(`/api/v1/messages/${roomId}`, {
+  return request<Message>(`/messages/${roomId}`, {
     method: "POST",
     token,
     body: JSON.stringify(payload),
@@ -42,7 +42,7 @@ export function uploadAttachment(token: string, roomId: string, file: File) {
   const formData = new FormData();
   formData.append("file", file);
 
-  return request<UploadAttachmentResponse>(`/api/v1/messages/${roomId}/attachments`, {
+  return request<UploadAttachmentResponse>(`/messages/${roomId}/attachments`, {
     method: "POST",
     token,
     body: formData,
@@ -51,7 +51,7 @@ export function uploadAttachment(token: string, roomId: string, file: File) {
 
 export function markMessagesDelivered(token: string, roomId: string, messageIds: string[]) {
   if (messageIds.length === 0) return Promise.resolve({ ok: true });
-  return request<{ ok: boolean }>(`/api/v1/messages/${roomId}/receipts/delivered`, {
+  return request<{ ok: boolean }>(`/messages/${roomId}/receipts/delivered`, {
     method: "POST",
     token,
     body: receiptsBody(messageIds),
@@ -60,7 +60,7 @@ export function markMessagesDelivered(token: string, roomId: string, messageIds:
 
 export function markMessagesRead(token: string, roomId: string, messageIds: string[]) {
   if (messageIds.length === 0) return Promise.resolve({ ok: true });
-  return request<{ ok: boolean }>(`/api/v1/messages/${roomId}/receipts/read`, {
+  return request<{ ok: boolean }>(`/messages/${roomId}/receipts/read`, {
     method: "POST",
     token,
     body: receiptsBody(messageIds),

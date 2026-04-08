@@ -422,9 +422,9 @@ export const useChatStore = create<ChatState>()(
         })),
 
       sendMessage: async () => {
-        const { composerValue, composerAttachments, selectedChatId, token, currentUser, language } = get();
+        const { composerValue, composerAttachments, selectedChatId, token, currentUser, language, isSending } = get();
         const text = composerValue.trim();
-        if ((!text && composerAttachments.length === 0) || !selectedChatId || !token || !currentUser) return;
+        if (isSending || (!text && composerAttachments.length === 0) || !selectedChatId || !token || !currentUser) return;
 
         set({ isSending: true, composerValue: "", composerAttachments: [], chatError: null });
         try {
@@ -443,10 +443,11 @@ export const useChatStore = create<ChatState>()(
             isSending: false,
             messagesByChatId: {
               ...state.messagesByChatId,
-              [selectedChatId]: [
-                ...(state.messagesByChatId[selectedChatId] ?? []),
-                messageToUi(nextMessage, currentUser.id),
-              ],
+              [selectedChatId]: (state.messagesByChatId[selectedChatId] ?? []).some(
+                (message) => message.id === nextMessage.id,
+              )
+                ? (state.messagesByChatId[selectedChatId] ?? [])
+                : [...(state.messagesByChatId[selectedChatId] ?? []), messageToUi(nextMessage, currentUser.id)],
             },
           }));
         } catch (error) {

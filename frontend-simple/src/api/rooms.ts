@@ -19,15 +19,15 @@ export interface UpdateRoomPayload {
 
 export function getRooms(token: string, query?: string) {
   const search = query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
-  return request<Room[]>(`/api/v1/rooms${search}`, { token });
+  return request<Room[]>(`/rooms${search}`, { token });
 }
 
 export function getRoom(token: string, roomId: string) {
-  return request<Room>(`/api/v1/rooms/${roomId}`, { token });
+  return request<Room>(`/rooms/${roomId}`, { token });
 }
 
 export function createRoom(token: string, payload: CreateRoomPayload) {
-  return request<Room>("/api/v1/rooms", {
+  return request<Room>("/rooms", {
     method: "POST",
     token,
     body: JSON.stringify(payload),
@@ -35,7 +35,7 @@ export function createRoom(token: string, payload: CreateRoomPayload) {
 }
 
 export function createDirectRoom(token: string, userId: string) {
-  return request<Room>("/api/v1/rooms/direct", {
+  return request<Room>("/rooms/direct", {
     method: "POST",
     token,
     body: JSON.stringify({ user_id: userId }),
@@ -43,7 +43,7 @@ export function createDirectRoom(token: string, userId: string) {
 }
 
 export function updateRoom(token: string, roomId: string, payload: UpdateRoomPayload) {
-  return request<Room>(`/api/v1/rooms/${roomId}`, {
+  return request<Room>(`/rooms/${roomId}`, {
     method: "PATCH",
     token,
     body: JSON.stringify(payload),
@@ -51,7 +51,7 @@ export function updateRoom(token: string, roomId: string, payload: UpdateRoomPay
 }
 
 export function addRoomMembers(token: string, roomId: string, memberIds: string[]) {
-  return request<Room>(`/api/v1/rooms/${roomId}/members`, {
+  return request<Room>(`/rooms/${roomId}/members`, {
     method: "POST",
     token,
     body: JSON.stringify({ member_ids: memberIds }),
