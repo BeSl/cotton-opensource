@@ -32,6 +32,7 @@ if ($LASTEXITCODE -ne 0) {
 $pythonScript = @"
 import paramiko
 import secrets
+from textwrap import dedent
 
 HOST = r"$ServerHost"
 PORT = int($ServerPort)
@@ -54,6 +55,24 @@ sftp.close()
 livekit_api_key = "cotton_" + secrets.token_hex(12)
 livekit_api_secret = secrets.token_urlsafe(36)
 livekit_url = f"ws://{HOST}:7880"
+dockerfile_contents = dedent('''
+FROM rust:bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    pkg-config libssl-dev build-essential ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY source/backend-simple/ /app/
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=build /app/target/release/cotton-backend /usr/local/bin/cotton-backend
+EXPOSE 8008
+CMD ["/usr/local/bin/cotton-backend"]
+''').strip() + "\n"
 livekit_config = f'''
 port: 7880
 log_level: info
@@ -120,6 +139,8 @@ if err:
     print(err)
 
 sftp = client.open_sftp()
+with sftp.file(f"{BACKEND_PATH}/Dockerfile", "w") as remote_file:
+    remote_file.write(dockerfile_contents)
 with sftp.file(f"{BACKEND_PATH}/compose.livekit.generated.yml", "w") as remote_file:
     remote_file.write(compose_override)
 with sftp.file(f"{BACKEND_PATH}/compose.storage.generated.yml", "w") as remote_file:
