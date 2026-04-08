@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { parseRealtimeEvent } from "../../../shared/chat-core/realtime";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
 import type {
@@ -34,8 +35,8 @@ function toCurrentUser(user: BackendUser): CurrentUser {
     displayName: user.display_name,
     avatarUrl: backend.resolveMediaUrl(user.avatar_url),
     avatarPreviewUrl: null,
-    bio: user.bio,
-    accentColor: user.accent_color,
+    bio: user.bio ?? null,
+    accentColor: user.accent_color ?? null,
   };
 }
 
@@ -104,8 +105,10 @@ type ChatState = {
   isProfileOpen: boolean;
   isProfileSaving: boolean;
   isVoiceMuted: boolean;
+  isVoiceDeafened: boolean;
   voiceRoomId: string | null;
   voiceError: string | null;
+  networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
   authError: string | null;
   ws: WebSocket | null;
   initialize: () => Promise<void>;
@@ -120,6 +123,7 @@ type ChatState = {
   startCall: () => Promise<void>;
   leaveVoice: () => void;
   toggleVoiceMute: () => void;
+  toggleVoiceDeafen: () => void;
   toggleTheme: () => void;
   setLanguage: (language: Language) => void;
   toggleProfile: () => void;
@@ -150,8 +154,10 @@ export const useChatStore = create<ChatState>()(
       isProfileOpen: false,
       isProfileSaving: false,
       isVoiceMuted: false,
+      isVoiceDeafened: false,
       voiceRoomId: null,
       voiceError: null,
+      networkStatus: "connecting",
       authError: null,
       ws: null,
 
@@ -225,7 +231,7 @@ export const useChatStore = create<ChatState>()(
             username: form.username.trim(),
             email: form.email.trim(),
             password: form.password,
-            displayName: form.displayName.trim(),
+            display_name: form.displayName.trim() || null,
           });
           set({
             token: response.token,
@@ -263,8 +269,10 @@ export const useChatStore = create<ChatState>()(
           searchQuery: "",
           chatError: null,
           isVoiceMuted: false,
+          isVoiceDeafened: false,
           voiceRoomId: null,
           voiceError: null,
+          networkStatus: navigator.onLine ? "connecting" : "offline",
           isReady: true,
           isProfileOpen: false,
           authError: null,
@@ -323,7 +331,10 @@ export const useChatStore = create<ChatState>()(
 
         set({ isSending: true, composerValue: "", chatError: null });
         try {
-          const nextMessage = await backend.sendMessage(token, selectedChatId, text);
+          const nextMessage = await backend.sendMessage(token, selectedChatId, {
+            content: text,
+            message_type: "text",
+          });
           set((state) => ({
             isSending: false,
             messagesByChatId: {
@@ -361,6 +372,11 @@ export const useChatStore = create<ChatState>()(
       toggleVoiceMute: () =>
         set((state) => ({
           isVoiceMuted: !state.isVoiceMuted,
+        })),
+
+      toggleVoiceDeafen: () =>
+        set((state) => ({
+          isVoiceDeafened: !state.isVoiceDeafened,
         })),
 
       toggleTheme: () =>
@@ -443,16 +459,37 @@ export const useChatStore = create<ChatState>()(
         const { token, ws } = get();
         if (!token || ws) return;
 
+        set({
+          networkStatus: navigator.onLine ? "connecting" : "offline",
+        });
         const socket = backend.connectWebSocket(token);
+        socket.onopen = () => {
+          set({ networkStatus: "connected" });
+        };
         socket.onmessage = (event) => {
-          try {
-            const payload = JSON.parse(event.data) as BackendWsEvent;
+          const payload = parseRealtimeEvent(event.data) as BackendWsEvent | null;
+          if (payload) {
             get().applyRealtimeEvent(payload);
-          } catch {
-            return;
           }
         };
-        socket.onclose = () => set({ ws: null });
+        socket.onclose = () => {
+          set({
+            ws: null,
+            networkStatus: navigator.onLine ? "reconnecting" : "offline",
+          });
+          if (get().token) {
+            window.setTimeout(() => {
+              if (!get().ws && get().token) {
+                get().connectRealtime();
+              }
+            }, 1500);
+          }
+        };
+        socket.onerror = () => {
+          set({
+            networkStatus: navigator.onLine ? "degraded" : "offline",
+          });
+        };
         set({ ws: socket });
       },
 

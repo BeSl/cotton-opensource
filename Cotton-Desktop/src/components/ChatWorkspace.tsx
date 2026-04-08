@@ -14,12 +14,17 @@ export function ChatWorkspace({
   onStartCall,
   onLeaveCall,
   onToggleMute,
+  onToggleDeafen,
   isSending,
   chatError,
   voiceError,
   isInCall,
   isMuted,
+  isDeafened,
+  networkStatus,
   participantCount,
+  voiceMode,
+  isVoiceConnected,
   voiceAudioHostRef,
   typingLabel,
 }: {
@@ -32,12 +37,17 @@ export function ChatWorkspace({
   onStartCall: () => void;
   onLeaveCall: () => void;
   onToggleMute: () => void;
+  onToggleDeafen: () => void;
   isSending: boolean;
   chatError: string | null;
   voiceError: string | null;
   isInCall: boolean;
   isMuted: boolean;
+  isDeafened: boolean;
+  networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
   participantCount: number;
+  voiceMode: "idle" | "livekit" | "fallback";
+  isVoiceConnected: boolean;
   voiceAudioHostRef: RefObject<HTMLDivElement | null>;
   typingLabel: string | null;
 }) {
@@ -52,10 +62,46 @@ export function ChatWorkspace({
         isMuted={isMuted}
       />
       <div className="flex min-h-0 flex-1 flex-col justify-between bg-[var(--chat-surface-bg)]">
+        {networkStatus !== "connected" ? (
+          <div className="border-b border-[var(--panel-border)] px-7 py-2 text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">
+            {networkStatus}
+          </div>
+        ) : null}
         {isInCall ? (
-          <div className="flex items-center justify-between border-b border-[var(--panel-border)] px-7 py-3 text-sm text-[var(--text-muted)]">
-            <span>{participantCount} participant{participantCount === 1 ? "" : "s"} in voice</span>
-            <span>{isMuted ? "Muted" : "Live"}</span>
+          <div className="border-b border-[var(--panel-border)] px-7 py-4">
+            <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--window-bg)] p-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="text-lg font-semibold text-[var(--text-strong)]">Voice call</div>
+                  <div className="pt-1 text-sm text-[var(--text-muted)]">
+                    {participantCount} participant{participantCount === 1 ? "" : "s"} · {voiceMode === "livekit" ? "LiveKit" : "fallback"} · {isVoiceConnected ? "connected" : "connecting"}
+                  </div>
+                </div>
+                <div className="rounded-full bg-[var(--surface-hover)] px-3 py-1 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                  {isMuted ? "muted" : "mic live"} / {isDeafened ? "deafened" : "speaker live"}
+                </div>
+              </div>
+              <div className="mt-4 flex gap-2">
+                <button
+                  onClick={onToggleMute}
+                  className="rounded-2xl border border-[var(--panel-border)] px-4 py-2 text-sm text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]"
+                >
+                  {isMuted ? "Unmute" : "Mute"}
+                </button>
+                <button
+                  onClick={onToggleDeafen}
+                  className="rounded-2xl border border-[var(--panel-border)] px-4 py-2 text-sm text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]"
+                >
+                  {isDeafened ? "Undeafen" : "Deafen"}
+                </button>
+                <button
+                  onClick={onLeaveCall}
+                  className="rounded-2xl bg-[#e86a76] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#de5966]"
+                >
+                  Leave call
+                </button>
+              </div>
+            </div>
           </div>
         ) : null}
         {typingLabel ? (

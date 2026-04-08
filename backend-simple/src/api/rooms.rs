@@ -3,7 +3,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use axum::middleware::from_fn_with_state;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -24,10 +23,6 @@ pub fn routes() -> Router<AppState> {
         .route("/{room_id}", get(get_room).patch(update_room))
         .route("/{room_id}/members", post(add_room_members))
         .route("/{room_id}/join", post(join_room))
-        .route_layer(from_fn_with_state(
-            crate::rate_limit::RateLimiter::new(),
-            crate::rate_limit::middleware,
-        ))
 }
 
 #[derive(Deserialize)]

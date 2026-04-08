@@ -31,6 +31,10 @@ export function translateError(language: Language, message: string): string {
     return translate(language, "errors.requestFailed");
   }
 
+  if (normalized.includes("too many requests")) {
+    return translate(language, "errors.rateLimited");
+  }
+
   if (normalized === "login failed") {
     return translate(language, "errors.loginFailed");
   }

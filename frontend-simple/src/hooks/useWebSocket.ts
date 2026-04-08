@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import { parseRealtimeEvent } from "../../../shared/chat-core/realtime";
 
 interface UseWebSocketOptions {
   url: string;
@@ -87,11 +88,9 @@ export function useWebSocket({
       };
 
       ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
+        const data = parseRealtimeEvent(event.data);
+        if (data) {
           onMessageRef.current?.(data);
-        } catch (error) {
-          console.error("Failed to parse WebSocket message:", error);
         }
       };
 

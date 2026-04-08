@@ -27,6 +27,8 @@ export default function App() {
     chatError,
     voiceRoomId,
     isVoiceMuted,
+    isVoiceDeafened,
+    networkStatus,
     language,
     login,
     logout,
@@ -46,6 +48,7 @@ export default function App() {
     toggleProfile,
     leaveVoice,
     toggleVoiceMute,
+    toggleVoiceDeafen,
     updateProfile,
     uploadAvatar,
   } = useChatStore();
@@ -65,6 +68,7 @@ export default function App() {
     roomId: voiceRoomId,
     enabled: Boolean(voiceRoomId),
     muted: isVoiceMuted,
+    deafened: isVoiceDeafened,
   });
   const [backendStatus, setBackendStatus] = useState<"checking" | "ready" | "degraded">("checking");
 
@@ -142,8 +146,13 @@ export default function App() {
               voiceError={liveKitVoice.error}
               isInCall={Boolean(voiceRoomId)}
               isMuted={isVoiceMuted}
+              isDeafened={isVoiceDeafened}
+              networkStatus={networkStatus}
               participantCount={liveKitVoice.participantCount}
+              voiceMode={liveKitVoice.mode}
+              isVoiceConnected={liveKitVoice.connected}
               voiceAudioHostRef={liveKitVoice.audioHostRef}
+              onToggleDeafen={toggleVoiceDeafen}
               typingLabel={
                 selectedChat?.id
                   ? (typingByChatId[selectedChat.id] ?? []).filter((id) => id !== currentUser.id).length > 0

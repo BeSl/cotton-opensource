@@ -297,6 +297,15 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                     }),
                 })
                 .await?;
+
+            tracing::info!(
+                audit_event = "join_voice",
+                user_id = %user_id,
+                room_id = %voice.room_id,
+                joined = voice.joined,
+                muted = voice.muted,
+                "audit"
+            );
         }
     }
 

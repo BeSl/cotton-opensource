@@ -11,9 +11,10 @@ interface UseLiveKitVoiceOptions {
   roomId: string | null;
   enabled: boolean;
   muted: boolean;
+  deafened: boolean;
 }
 
-export function useLiveKitVoice({ token, roomId, enabled, muted }: UseLiveKitVoiceOptions) {
+export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: UseLiveKitVoiceOptions) {
   const [connected, setConnected] = useState(false);
   const [participantCount, setParticipantCount] = useState(0);
   const [mode, setMode] = useState<"idle" | "livekit" | "fallback">("idle");
@@ -68,6 +69,7 @@ export function useLiveKitVoice({ token, roomId, enabled, muted }: UseLiveKitVoi
             if (track.kind !== livekit.Track.Kind.Audio || !audioHostRef.current) return;
             const element = track.attach();
             element.setAttribute("playsinline", "true");
+            element.volume = deafened ? 0 : 1;
             audioHostRef.current.appendChild(element);
             audioElementsRef.current.set(participant.identity, element);
             syncParticipantCount(room);
@@ -110,13 +112,19 @@ export function useLiveKitVoice({ token, roomId, enabled, muted }: UseLiveKitVoi
       cancelled = true;
       void disconnect();
     };
-  }, [enabled, roomId, token, muted]);
+  }, [deafened, enabled, roomId, token, muted]);
 
   useEffect(() => {
     const room = roomRef.current;
     if (!room || mode !== "livekit" || !connected) return;
     void room.localParticipant.setMicrophoneEnabled(!muted);
   }, [connected, mode, muted]);
+
+  useEffect(() => {
+    audioElementsRef.current.forEach((element) => {
+      element.volume = deafened ? 0 : 1;
+    });
+  }, [deafened]);
 
   return {
     connected,

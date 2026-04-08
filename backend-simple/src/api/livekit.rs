@@ -81,6 +81,14 @@ async fn create_room_token(
         .to_jwt()
         .map_err(|_| AppError::Internal)?;
 
+    tracing::info!(
+        audit_event = "create_livekit_token",
+        user_id = %user_id,
+        room_id = %room_id,
+        room_name = %room_name,
+        "audit"
+    );
+
     Ok(Json(LiveKitTokenResponse {
         url: livekit_url,
         token,

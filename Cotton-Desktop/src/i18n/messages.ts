@@ -14,6 +14,7 @@ export const messages = {
       failedToFetch: "Unable to reach the server",
       networkRequestFailed: "Network request failed",
       requestFailed: "Request failed",
+      rateLimited: "Too many requests. Please slow down.",
       loginFailed: "Login failed",
       registrationFailed: "Registration failed",
       profileUpdateFailed: "Profile update failed",

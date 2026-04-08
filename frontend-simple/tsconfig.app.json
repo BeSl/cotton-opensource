@@ -17,5 +17,5 @@
     "ignoreDeprecations": "6.0",
     "baseUrl": "./src"
   },
-  "include": ["src"]
+  "include": ["src", "../shared"]
 }

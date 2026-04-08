@@ -108,6 +108,14 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
   async function handleSave() {
     setSaving(true);
     setStatus(null);
+    const previousUser = user;
+    const optimisticUser: User = {
+      ...user,
+      display_name: displayName.trim() || null,
+      bio: bio.trim() || null,
+      accent_color: accentColor.trim() || null,
+    };
+    onUserChange(optimisticUser);
 
     try {
       const nextUser = await updateProfile(token, {
@@ -118,6 +126,7 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
       onUserChange(nextUser);
       setStatus("Profile updated");
     } catch (error) {
+      onUserChange(previousUser);
       setStatus(toFriendlyError(error, "Failed to update profile"));
     } finally {
       setSaving(false);

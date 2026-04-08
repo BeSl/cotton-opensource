@@ -5,7 +5,7 @@ use argon2::{
 };
 use axum::{
     extract::FromRequestParts,
-    http::{header, request::Parts, StatusCode},
+    http::{header, request::Parts},
 };
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -66,32 +66,23 @@ pub fn verify_token(token: &str, secret: &str) -> Result<Claims, AppError> {
 pub struct AuthUser(pub Uuid);
 
 impl FromRequestParts<crate::AppState> for AuthUser {
-    type Rejection = (StatusCode, String);
+    type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &crate::AppState) -> Result<Self, Self::Rejection> {
         let auth_header = parts
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
-            .ok_or((
-                StatusCode::UNAUTHORIZED,
-                "Missing authorization header".to_string(),
-            ))?;
+            .ok_or_else(|| AppError::Auth("Missing authorization header".to_string()))?;
 
         let bearer = auth_header
             .strip_prefix("Bearer ")
-            .ok_or((
-                StatusCode::UNAUTHORIZED,
-                "Invalid authorization header".to_string(),
-            ))?;
+            .ok_or_else(|| AppError::Auth("Invalid authorization header".to_string()))?;
 
-        let claims = verify_token(bearer, &state.config.jwt_secret).map_err(|e| {
-            (StatusCode::UNAUTHORIZED, e.to_string())
-        })?;
+        let claims = verify_token(bearer, &state.config.jwt_secret)?;
 
-        let user_id = Uuid::parse_str(&claims.sub).map_err(|_| {
-            (StatusCode::UNAUTHORIZED, "Invalid user ID".to_string())
-        })?;
+        let user_id =
+            Uuid::parse_str(&claims.sub).map_err(|_| AppError::Auth("Invalid user ID".to_string()))?;
 
         Ok(AuthUser(user_id))
     }

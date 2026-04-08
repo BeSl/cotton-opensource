@@ -1,6 +1,4 @@
 use axum::{extract::State, routing::post, Json, Router};
-use axum::middleware::from_fn_with_state;
-use crate::rate_limit::{middleware as rate_limit_middleware, RateLimiter};
 use uuid::Uuid;
 
 use crate::{
@@ -14,7 +12,6 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/register", post(register))
         .route("/login", post(login))
-        .route_layer(from_fn_with_state(RateLimiter::new(), rate_limit_middleware))
 }
 
 async fn register(
@@ -56,6 +53,13 @@ async fn register(
 
     // Generate token
     let token = create_token(user.id, &state.config.jwt_secret)?;
+    tracing::info!(
+        audit_event = "register",
+        user_id = %user.id,
+        username = %user.username,
+        email = %user.email,
+        "audit"
+    );
 
     Ok(Json(AuthResponse { token, user }))
 }
@@ -78,6 +82,12 @@ async fn login(
 
     // Generate token
     let token = create_token(user.id, &state.config.jwt_secret)?;
+    tracing::info!(
+        audit_event = "login",
+        user_id = %user.id,
+        username = %user.username,
+        "audit"
+    );
 
     Ok(Json(AuthResponse { token, user }))
 }

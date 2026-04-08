@@ -12,7 +12,7 @@ import { MessageItem } from "../features/messages/MessageItem";
 import { MessageComposer } from "../features/messages/MessageComposer";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { useLiveKitVoice } from "../hooks/useLiveKitVoice";
-import { API_BASE_URL, checkBackendReady } from "../api/client";
+import { API_BASE_URL, checkBackendReady, toFriendlyError } from "../api/client";
 import { createDirectRoom, getRoom, getRooms } from "../api/rooms";
 import { getMessagesPage, markMessagesDelivered, markMessagesRead, sendMessage } from "../api/messages";
 import { getUserById, getUsers } from "../api/users";
@@ -562,17 +562,79 @@ export function AppLayout() {
   async function handleSendMessage(text: string) {
     if (!selectedRoomId || selectedRoom?.room_kind === "server_voice") return;
     const roomId = selectedRoomId;
+    const optimisticId = `optimistic-${crypto.randomUUID()}`;
+    const optimisticTimestamp = new Date().toISOString();
+    const optimisticMessage: Message = {
+      id: optimisticId,
+      room_id: roomId,
+      sender_id: currentUser.id,
+      content: text,
+      message_type: "text",
+      created_at: optimisticTimestamp,
+      sender: {
+        id: currentUser.id,
+        username: currentUser.username,
+        display_name: currentUser.display_name,
+        avatar_url: currentUser.avatar_url,
+      },
+      receipts: {
+        message_id: optimisticId,
+        total_recipients: 0,
+        delivered_count: 0,
+        read_count: 0,
+      },
+      reply_to: replyTarget
+        ? {
+            id: replyTarget.id,
+            content: replyTarget.content,
+            created_at: replyTarget.created_at,
+            sender_id: replyTarget.sender_id,
+            sender_display_name: replyTarget.sender.display_name,
+          }
+        : null,
+      thread_root_message_id: replyTarget?.thread_root_message_id || replyTarget?.id || null,
+    };
+
+    setMessages((current) => ({ ...current, [roomId]: upsertMessage(current[roomId] ?? [], optimisticMessage) }));
+    setRooms((current) =>
+      sortChats(
+        current.map((room) =>
+          room.id === roomId
+            ? {
+                ...room,
+                unread_count: 0,
+                updated_at: optimisticTimestamp,
+                last_message: {
+                  id: optimisticId,
+                  content: text,
+                  created_at: optimisticTimestamp,
+                  sender_id: currentUser.id,
+                  sender_display_name: currentUser.display_name,
+                },
+              }
+            : room,
+        ),
+      ),
+    );
+
     try {
       const message = await sendMessage(currentToken, roomId, { content: text, message_type: "text", reply_to_message_id: replyTarget?.id });
       setSendError(null);
-      setMessages((current) => ({ ...current, [roomId]: upsertMessage(current[roomId] ?? [], message) }));
+      setMessages((current) => ({
+        ...current,
+        [roomId]: upsertMessage((current[roomId] ?? []).filter((entry) => entry.id !== optimisticId), message),
+      }));
       const now = new Date().toISOString();
       setLocalLastReadAt(roomId, now);
       setRooms((current) => sortChats(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
       setReplyTarget(null);
       timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
     } catch (error) {
-      setSendError(error instanceof Error ? error.message : "Failed to send message");
+      setMessages((current) => ({
+        ...current,
+        [roomId]: (current[roomId] ?? []).filter((entry) => entry.id !== optimisticId),
+      }));
+      setSendError(toFriendlyError(error, "Failed to send message"));
     }
   }
 

@@ -1,4 +1,5 @@
 use axum::{
+    middleware::from_fn_with_state,
     http::{header, HeaderValue, Method},
     routing::get,
     Router,
@@ -43,6 +44,8 @@ async fn main() -> anyhow::Result<()> {
     db::run_migrations(&db_pool).await?;
     let realtime_bus = Arc::new(realtime::RealtimeBus::new(&config)?);
     let session_registry = Arc::new(realtime::SessionRegistry::default());
+    let rate_limiter = rate_limit::RateLimiter::new(&config.redis_url)?;
+    rate_limiter.spawn_cleanup();
 
     tokio::spawn(realtime_bus.clone().subscribe(session_registry.clone()));
 
@@ -59,7 +62,10 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/health", get(health_check))
         .route("/ready", get(ready_check))
-        .nest("/api/v1", api::routes())
+        .nest(
+            "/api/v1",
+            api::routes().route_layer(from_fn_with_state(rate_limiter.clone(), rate_limit::middleware)),
+        )
         .nest("/ws", ws::routes())
         .nest_service("/uploads", ServeDir::new(&config.upload_dir))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
@@ -143,9 +149,57 @@ async fn ready_check(
                 })),
             ));
         }
+
+        let health_url = normalize_livekit_url(url);
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .map_err(|_| {
+                (
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "status": "unavailable",
+                        "component": "livekit",
+                    })),
+                )
+            })?;
+
+        match client.get(&health_url).send().await {
+            Ok(response) if response.status().is_success() || response.status().is_redirection() || response.status().as_u16() == 404 => {}
+            Ok(response) => {
+                return Err((
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "status": "unavailable",
+                        "component": "livekit",
+                        "status_code": response.status().as_u16(),
+                    })),
+                ));
+            }
+            Err(error) => {
+                tracing::error!(?error, health_url, "readiness livekit check failed");
+                return Err((
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "status": "unavailable",
+                        "component": "livekit",
+                    })),
+                ));
+            }
+        }
     }
 
     Ok(axum::Json(ReadyResponse { status: "ready" }))
+}
+
+fn normalize_livekit_url(url: &str) -> String {
+    if let Some(stripped) = url.strip_prefix("wss://") {
+        format!("https://{stripped}")
+    } else if let Some(stripped) = url.strip_prefix("ws://") {
+        format!("http://{stripped}")
+    } else {
+        url.to_string()
+    }
 }
 
 #[derive(Clone)]
