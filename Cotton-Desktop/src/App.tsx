@@ -115,14 +115,14 @@ export default function App() {
   }
 
   return (
-    <main className="min-h-screen bg-[var(--app-bg)] text-[var(--text-base)]">
-      {!isReady || !selectedChat ? <div className="min-h-screen bg-[var(--app-bg)]" /> : null}
+    <main className="h-screen overflow-hidden bg-[var(--app-bg)] text-[var(--text-base)]">
+      {!isReady || !selectedChat ? <div className="h-screen bg-[var(--app-bg)]" /> : null}
       {isReady && selectedChat ? (
         <motion.section
           initial={{ opacity: 0, scale: 0.992 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-          className="flex min-h-screen flex-col overflow-hidden bg-[var(--window-bg)]"
+          className="flex h-screen flex-col overflow-hidden bg-[var(--window-bg)]"
         >
           <TitleBar
             theme={theme}

@@ -90,7 +90,7 @@ export function ChatWorkspace({
   }, [voiceConnectionState]);
 
   return (
-    <section className="flex min-w-0 flex-col bg-[var(--chat-panel-bg)]">
+    <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)]">
       <ChatHeader
         chat={chat}
         onStartCall={onStartCall}
@@ -104,7 +104,7 @@ export function ChatWorkspace({
         isInCall={isInCall}
         isMuted={isMuted}
       />
-      <div className="flex min-h-0 flex-1 flex-col justify-between bg-[var(--chat-surface-bg)]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--chat-surface-bg)]">
         {networkTone ? (
           <div className="border-b border-[var(--panel-border)] px-7 py-2 text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">
             {networkTone}
