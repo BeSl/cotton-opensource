@@ -133,4 +133,22 @@ export interface BackendWsEvent {
   room: BackendRoomSummary | null;
   message: BackendMessage | null;
   receipt: BackendMessageReceiptSummary | null;
+  call?: {
+    room_id: string;
+    user_id: string;
+    target_user_id: string | null;
+    action: string;
+    sdp: string | null;
+    candidate: string | null;
+    mid: string | null;
+    mline_index: number | null;
+    audio_only: boolean;
+  } | null;
+  voice?: {
+    room_id: string;
+    user_id: string;
+    joined: boolean;
+    muted: boolean;
+    preferred_input_id: string | null;
+  } | null;
 }

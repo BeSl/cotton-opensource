@@ -130,6 +130,16 @@ export const backend = {
       },
     }),
 
+  createLiveKitToken: (token: string, roomId: string) =>
+    request<{
+      url: string;
+      token: string;
+      room_name: string;
+    }>(`/livekit/rooms/${roomId}/token`, {
+      method: "POST",
+      token,
+    }),
+
   connectWebSocket(token: string) {
     return new WebSocket(`${WS_BASE_URL}?token=${encodeURIComponent(token)}`);
   },

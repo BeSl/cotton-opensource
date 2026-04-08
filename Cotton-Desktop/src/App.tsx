@@ -20,6 +20,7 @@ export default function App() {
     isProfileSaving,
     isReady,
     isSending,
+    chatError,
     language,
     login,
     logout,
@@ -35,6 +36,7 @@ export default function App() {
     theme,
     toggleTheme,
     toggleProfile,
+    startCall,
     updateProfile,
     uploadAvatar,
   } = useChatStore();
@@ -95,7 +97,9 @@ export default function App() {
             composerValue={composerValue}
             onComposerChange={setComposerValue}
             onSend={() => void sendMessage()}
+            onStartCall={() => void startCall()}
             isSending={isSending}
+            chatError={chatError}
           />
           <ProfilePanel
             isOpen={isProfileOpen}

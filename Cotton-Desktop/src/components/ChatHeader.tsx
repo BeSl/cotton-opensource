@@ -1,7 +1,13 @@
-import { Ellipsis, Maximize2, Search, ShieldCheck } from "lucide-react";
+import { Ellipsis, Search, ShieldCheck, Video } from "lucide-react";
 import type { ChatPreview } from "../types/chat";
 
-export function ChatHeader({ chat }: { chat: ChatPreview }) {
+export function ChatHeader({
+  chat,
+  onStartCall,
+}: {
+  chat: ChatPreview;
+  onStartCall: () => void;
+}) {
   return (
     <header className="flex h-[68px] items-center justify-between border-b border-[var(--panel-border)] px-7">
       <div className="flex items-center gap-2 text-[18px] font-semibold tracking-[-0.04em] text-[var(--text-strong)]">
@@ -14,8 +20,12 @@ export function ChatHeader({ chat }: { chat: ChatPreview }) {
         <button className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
           <Search size={18} strokeWidth={2.05} />
         </button>
-        <button className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
-          <Maximize2 size={17} strokeWidth={2} />
+        <button
+          onClick={onStartCall}
+          className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]"
+          aria-label="Start call"
+        >
+          <Video size={17} strokeWidth={2} />
         </button>
         <div className="h-6 w-px bg-[var(--panel-border)]" />
         <button className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">

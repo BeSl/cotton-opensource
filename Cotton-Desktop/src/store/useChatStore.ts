@@ -99,6 +99,7 @@ type ChatState = {
   isReady: boolean;
   isAuthLoading: boolean;
   isSending: boolean;
+  chatError: string | null;
   isProfileOpen: boolean;
   isProfileSaving: boolean;
   authError: string | null;
@@ -111,6 +112,7 @@ type ChatState = {
   setSearchQuery: (value: string) => void;
   setComposerValue: (value: string) => void;
   sendMessage: () => Promise<void>;
+  startCall: () => Promise<void>;
   toggleTheme: () => void;
   setLanguage: (language: Language) => void;
   toggleProfile: () => void;
@@ -136,6 +138,7 @@ export const useChatStore = create<ChatState>()(
       isReady: false,
       isAuthLoading: false,
       isSending: false,
+      chatError: null,
       isProfileOpen: false,
       isProfileSaving: false,
       authError: null,
@@ -244,6 +247,7 @@ export const useChatStore = create<ChatState>()(
           selectedChatId: null,
           composerValue: "",
           searchQuery: "",
+          chatError: null,
           isReady: true,
           isProfileOpen: false,
           authError: null,
@@ -285,11 +289,11 @@ export const useChatStore = create<ChatState>()(
         })),
 
       sendMessage: async () => {
-        const { composerValue, selectedChatId, token, currentUser } = get();
+        const { composerValue, selectedChatId, token, currentUser, language } = get();
         const text = composerValue.trim();
         if (!text || !selectedChatId || !token || !currentUser) return;
 
-        set({ isSending: true, composerValue: "" });
+        set({ isSending: true, composerValue: "", chatError: null });
         try {
           const nextMessage = await backend.sendMessage(token, selectedChatId, text);
           set((state) => ({
@@ -302,8 +306,36 @@ export const useChatStore = create<ChatState>()(
               ],
             },
           }));
-        } catch {
-          set({ isSending: false, composerValue: text });
+        } catch (error) {
+          set({
+            isSending: false,
+            composerValue: text,
+            chatError:
+              error instanceof Error
+                ? translateError(language, error.message)
+                : translate(language, "errors.requestFailed"),
+          });
+        }
+      },
+
+      startCall: async () => {
+        const { selectedChatId, token, language } = get();
+        if (!selectedChatId || !token) return;
+
+        set({ chatError: null });
+        try {
+          const session = await backend.createLiveKitToken(token, selectedChatId);
+          set({
+            chatError: `${translate(language, "profile.accountTitle")}: ${session.room_name}`,
+          });
+          window.open(session.url, "_blank", "noopener,noreferrer");
+        } catch (error) {
+          set({
+            chatError:
+              error instanceof Error
+                ? translateError(language, error.message)
+                : translate(language, "errors.requestFailed"),
+          });
         }
       },
 
