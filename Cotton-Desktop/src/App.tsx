@@ -127,8 +127,6 @@ export default function App() {
           <TitleBar
             theme={theme}
             onToggleTheme={toggleTheme}
-            language={language}
-            onChangeLanguage={setLanguage}
             backendStatus={backendStatus}
           />
           <div className="relative grid min-h-0 flex-1 grid-cols-[338px_1fr]">
@@ -189,11 +187,13 @@ export default function App() {
               profileUser={selectedProfile}
               profileMode={profileMode}
               theme={theme}
+              language={language}
               isSaving={isProfileSaving}
               error={authError}
               onClose={closeProfile}
               onLogout={logout}
               onToggleTheme={toggleTheme}
+              onChangeLanguage={setLanguage}
               onSaveProfile={(payload) => void updateProfile(payload)}
               onUploadAvatar={(file) => void uploadAvatar(file)}
             />

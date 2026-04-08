@@ -150,7 +150,12 @@ async fn ready_check(
             ));
         }
 
-        let health_url = normalize_livekit_url(url);
+        let health_url = state
+            .config
+            .livekit_health_url
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| normalize_livekit_url(url));
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(3))
             .build()

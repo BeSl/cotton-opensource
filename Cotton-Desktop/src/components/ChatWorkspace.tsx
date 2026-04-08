@@ -1,8 +1,8 @@
+import { useMemo, useState, type RefObject } from "react";
 import { ChatHeader } from "./ChatHeader";
 import { MessageComposer } from "./MessageComposer";
 import { MessageList } from "./MessageList";
 import type { ChatPreview, Message } from "../types/chat";
-import { useMemo, useState, type RefObject } from "react";
 
 export function ChatWorkspace({
   chat,
@@ -81,6 +81,13 @@ export function ChatWorkspace({
     if (networkStatus === "connecting") return "Connecting chat session";
     return null;
   }, [networkStatus]);
+  const callTone = useMemo(() => {
+    if (voiceConnectionState === "reconnecting") return "Reconnecting";
+    if (voiceConnectionState === "connecting") return "Connecting";
+    if (voiceConnectionState === "connected") return "In call";
+    if (voiceConnectionState === "disconnected") return "Call paused";
+    return "Starting";
+  }, [voiceConnectionState]);
 
   return (
     <section className="flex min-w-0 flex-col bg-[var(--chat-panel-bg)]">
@@ -119,69 +126,79 @@ export function ChatWorkspace({
           </div>
         ) : null}
         {isInCall ? (
-          <div className="border-b border-[var(--panel-border)] px-7 py-4">
-            <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--window-bg)] p-5">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="text-lg font-semibold text-[var(--text-strong)]">Voice call</div>
-                  <div className="pt-1 text-sm text-[var(--text-muted)]">
-                    {participantCount} participant{participantCount === 1 ? "" : "s"} · {voiceMode === "livekit" ? "LiveKit" : "fallback"} · {voiceConnectionState}
+          <div className="border-b border-[var(--panel-border)] px-7 py-6">
+            <div className="overflow-hidden rounded-[32px] border border-[rgba(255,255,255,0.08)] bg-[linear-gradient(180deg,rgba(22,30,44,0.98)_0%,rgba(12,17,27,0.98)_100%)] shadow-[0_30px_70px_rgba(0,0,0,0.28)]">
+              <div className="relative px-7 pb-7 pt-8">
+                <div className="absolute inset-x-10 top-0 h-28 rounded-full bg-[radial-gradient(circle_at_center,rgba(143,176,255,0.22),transparent_72%)] blur-2xl" />
+                <div className="relative flex flex-col items-center text-center">
+                  <div className="grid h-24 w-24 place-items-center rounded-full border border-[rgba(255,255,255,0.12)] bg-[linear-gradient(135deg,rgba(143,176,255,0.22),rgba(255,255,255,0.05))] text-2xl font-semibold text-white shadow-[0_18px_40px_rgba(0,0,0,0.22)]">
+                    {(chat.contact.name || chat.title).slice(0, 2).toUpperCase()}
                   </div>
-                  {voiceDeviceLabel ? <div className="pt-1 text-xs text-[var(--text-soft)]">Input: {voiceDeviceLabel}</div> : null}
+                  <div className="pt-5 text-[24px] font-semibold tracking-[-0.04em] text-white">
+                    {chat.contact.name || chat.title}
+                  </div>
+                  <div className="pt-2 text-sm text-white/65">
+                    {callTone} · {participantCount} participant{participantCount === 1 ? "" : "s"}
+                  </div>
+                  {voiceDeviceLabel ? <div className="pt-1 text-xs uppercase tracking-[0.14em] text-white/45">{voiceDeviceLabel}</div> : null}
                 </div>
-                <div className="rounded-full bg-[var(--surface-hover)] px-3 py-1 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
-                  {isMuted ? "muted" : "mic live"} / {isDeafened ? "deafened" : "speaker live"}
+                <div className="relative mt-7 flex items-center justify-center gap-4">
+                  <button
+                    onClick={onToggleMute}
+                    className={`grid h-14 w-14 place-items-center rounded-full border text-sm font-medium transition ${
+                      isMuted ? "border-white/10 bg-white/10 text-white" : "border-white/12 bg-white text-slate-900"
+                    }`}
+                  >
+                    {isMuted ? "Mic" : "On"}
+                  </button>
+                  <button
+                    onClick={onLeaveCall}
+                    className="grid h-16 w-16 place-items-center rounded-full bg-[#e05b67] text-sm font-semibold text-white shadow-[0_18px_36px_rgba(224,91,103,0.35)] transition hover:bg-[#d64d5a]"
+                  >
+                    End
+                  </button>
+                  <button
+                    onClick={onToggleDeafen}
+                    className={`grid h-14 w-14 place-items-center rounded-full border text-sm font-medium transition ${
+                      isDeafened ? "border-white/10 bg-white/10 text-white" : "border-white/12 bg-white text-slate-900"
+                    }`}
+                  >
+                    {isDeafened ? "Mute" : "Spk"}
+                  </button>
                 </div>
-              </div>
-              <div className="mt-4 flex gap-2">
-                <button
-                  onClick={onToggleMute}
-                  className="rounded-2xl border border-[var(--panel-border)] px-4 py-2 text-sm text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]"
-                >
-                  {isMuted ? "Unmute" : "Mute"}
-                </button>
-                <button
-                  onClick={onToggleDeafen}
-                  className="rounded-2xl border border-[var(--panel-border)] px-4 py-2 text-sm text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]"
-                >
-                  {isDeafened ? "Undeafen" : "Deafen"}
-                </button>
-                <button
-                  onClick={onLeaveCall}
-                  className="rounded-2xl bg-[#e86a76] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#de5966]"
-                >
-                  Leave call
-                </button>
-              </div>
-              <div className="mt-4 grid gap-3 md:grid-cols-2">
-                <label className="rounded-2xl border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] px-4 py-3 text-sm text-[var(--text-strong)]">
-                  <div className="pb-2 text-xs uppercase tracking-[0.14em] text-[var(--text-soft)]">Microphone</div>
-                  <select
-                    value={selectedInputDeviceId ?? ""}
-                    onChange={(event) => onSelectInputDevice(event.target.value)}
-                    className="w-full bg-transparent outline-none"
-                  >
-                    {inputDevices.map((device) => (
-                      <option key={device.deviceId} value={device.deviceId}>
-                        {device.label || "Audio input"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="rounded-2xl border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] px-4 py-3 text-sm text-[var(--text-strong)]">
-                  <div className="pb-2 text-xs uppercase tracking-[0.14em] text-[var(--text-soft)]">Speaker</div>
-                  <select
-                    value={selectedOutputDeviceId ?? ""}
-                    onChange={(event) => onSelectOutputDevice(event.target.value)}
-                    className="w-full bg-transparent outline-none"
-                  >
-                    {outputDevices.map((device) => (
-                      <option key={device.deviceId} value={device.deviceId}>
-                        {device.label || "Audio output"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div className="relative mt-6 grid gap-3 md:grid-cols-2">
+                  <label className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/85">
+                    <div className="pb-2 text-[11px] uppercase tracking-[0.14em] text-white/45">Microphone</div>
+                    <select
+                      value={selectedInputDeviceId ?? ""}
+                      onChange={(event) => onSelectInputDevice(event.target.value)}
+                      className="w-full bg-transparent text-white outline-none"
+                    >
+                      {inputDevices.map((device) => (
+                        <option key={device.deviceId} value={device.deviceId}>
+                          {device.label || "Audio input"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/85">
+                    <div className="pb-2 text-[11px] uppercase tracking-[0.14em] text-white/45">Speaker</div>
+                    <select
+                      value={selectedOutputDeviceId ?? ""}
+                      onChange={(event) => onSelectOutputDevice(event.target.value)}
+                      className="w-full bg-transparent text-white outline-none"
+                    >
+                      {outputDevices.map((device) => (
+                        <option key={device.deviceId} value={device.deviceId}>
+                          {device.label || "Audio output"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="relative pt-4 text-center text-xs uppercase tracking-[0.14em] text-white/45">
+                  {voiceMode === "livekit" ? "Voice route: primary" : "Voice route: fallback"}
+                </div>
               </div>
             </div>
           </div>
@@ -192,12 +209,8 @@ export function ChatWorkspace({
           </div>
         ) : null}
         <MessageList messages={messages} />
-        {chatError ? (
-          <div className="px-7 pb-3 text-sm text-[#e86a76]">{chatError}</div>
-        ) : null}
-        {voiceError ? (
-          <div className="px-7 pb-3 text-sm text-[#e86a76]">{voiceError}</div>
-        ) : null}
+        {chatError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{chatError}</div> : null}
+        {voiceError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{voiceError}</div> : null}
         {isInCall && !voiceError && !isVoiceConnected ? (
           <div className="px-7 pb-3 text-sm text-[var(--text-muted)]">
             {voiceConnectionState === "reconnecting" ? "Reconnecting to the room..." : "Connecting voice session..."}

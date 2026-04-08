@@ -725,7 +725,9 @@ export const useChatStore = create<ChatState>()(
             ),
             messagesByChatId: {
               ...state.messagesByChatId,
-              [mapped.chatId]: [...(state.messagesByChatId[mapped.chatId] ?? []), mapped],
+              [mapped.chatId]: (state.messagesByChatId[mapped.chatId] ?? []).some((message) => message.id === mapped.id)
+                ? (state.messagesByChatId[mapped.chatId] ?? [])
+                : [...(state.messagesByChatId[mapped.chatId] ?? []), mapped],
             },
           }));
           if (mapped.author === "contact" && isActiveChat && get().token) {

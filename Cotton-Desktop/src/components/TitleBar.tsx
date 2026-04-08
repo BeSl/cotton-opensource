@@ -2,7 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { MoonStar, SunMedium, Cloud, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
-import type { Language, ThemeMode } from "../types/chat";
+import type { ThemeMode } from "../types/chat";
 
 const appWindow = getCurrentWindow();
 
@@ -47,14 +47,10 @@ function ControlIcon({
 export function TitleBar({
   theme,
   onToggleTheme,
-  language,
-  onChangeLanguage,
   backendStatus,
 }: {
   theme: ThemeMode;
   onToggleTheme: () => void;
-  language: Language;
-  onChangeLanguage: (language: Language) => void;
   backendStatus: "checking" | "ready" | "degraded";
 }) {
   const [isMaximized, setIsMaximized] = useState(false);
@@ -93,12 +89,10 @@ export function TitleBar({
           className={`rounded-full px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] ${
             backendStatus === "ready"
               ? "bg-emerald-500/12 text-emerald-500"
-              : backendStatus === "checking"
-                ? "bg-[var(--surface-hover)] text-[var(--text-muted)]"
-                : "bg-rose-500/12 text-rose-500"
+              : "bg-rose-500/12 text-rose-500"
           }`}
         >
-          {backendStatus === "ready" ? "Online" : backendStatus === "checking" ? "Checking" : "Degraded"}
+          {backendStatus === "ready" ? "Online" : "Degraded"}
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -110,26 +104,6 @@ export function TitleBar({
           >
             {theme === "light" ? <MoonStar size={14} /> : <SunMedium size={14} />}
           </button>
-          <div className="mx-1 flex overflow-hidden rounded-md border border-[var(--panel-border)]">
-            <button
-              type="button"
-              onClick={() => onChangeLanguage("en")}
-              className={`px-2 py-1 text-[11px] font-semibold ${language === "en" ? "bg-[var(--surface-hover)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
-              aria-label={t("titlebar.language")}
-              aria-pressed={language === "en"}
-            >
-              {t("language.en")}
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeLanguage("ru")}
-              className={`px-2 py-1 text-[11px] font-semibold ${language === "ru" ? "bg-[var(--surface-hover)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
-              aria-label={t("titlebar.language")}
-              aria-pressed={language === "ru"}
-            >
-              {t("language.ru")}
-            </button>
-          </div>
           <button
             type="button"
             onClick={() => void appWindow.minimize()}

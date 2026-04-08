@@ -73,6 +73,68 @@ COPY --from=build /app/target/release/cotton-backend /usr/local/bin/cotton-backe
 EXPOSE 8008
 CMD ["/usr/local/bin/cotton-backend"]
 ''').strip() + "\n"
+frontend_server_script = dedent('''
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+import os
+
+DIST_DIR = Path("/opt/cotton-frontend-simple/dist")
+PORT = 4174
+
+class SpaHandler(SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        parsed = urlparse(path)
+        clean = unquote(parsed.path.lstrip("/"))
+        return str(DIST_DIR / clean)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        target = DIST_DIR / parsed.path.lstrip("/")
+        if parsed.path in ("/", ""):
+            self.path = "/index.html"
+            return super().do_GET()
+        if target.exists() and target.is_file():
+            return super().do_GET()
+        if "." not in Path(parsed.path).name:
+            self.path = "/index.html"
+            return super().do_GET()
+        return super().do_GET()
+
+    def do_HEAD(self):
+        parsed = urlparse(self.path)
+        target = DIST_DIR / parsed.path.lstrip("/")
+        if parsed.path in ("/", ""):
+            self.path = "/index.html"
+            return super().do_HEAD()
+        if target.exists() and target.is_file():
+            return super().do_HEAD()
+        if "." not in Path(parsed.path).name:
+            self.path = "/index.html"
+            return super().do_HEAD()
+        return super().do_HEAD()
+
+if __name__ == "__main__":
+    os.chdir(DIST_DIR)
+    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), SpaHandler)
+    httpd.serve_forever()
+''').strip() + "\n"
+frontend_service_contents = dedent('''
+[Unit]
+Description=Cotton Simple Frontend Static Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/cotton-frontend-simple
+ExecStart=/usr/bin/python3 /opt/cotton-frontend-simple/serve.py
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target
+''').strip() + "\n"
 livekit_config = f'''
 port: 7880
 log_level: info
@@ -93,6 +155,7 @@ services:
   backend:
     environment:
       LIVEKIT_URL: "{livekit_url}"
+      LIVEKIT_HEALTH_URL: "http://livekit:7880"
       LIVEKIT_API_KEY: "{livekit_api_key}"
       LIVEKIT_API_SECRET: "{livekit_api_secret}"
   livekit:
@@ -110,8 +173,13 @@ services:
 
 compose_storage_override = '''
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: cotton-simple-redis
+    restart: unless-stopped
   backend:
     environment:
+      REDIS_URL: redis://redis:6379/
       UPLOAD_DIR: /data/uploads
       WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://localhost:1420"
     volumes:
@@ -145,11 +213,17 @@ with sftp.file(f"{BACKEND_PATH}/compose.livekit.generated.yml", "w") as remote_f
     remote_file.write(compose_override)
 with sftp.file(f"{BACKEND_PATH}/compose.storage.generated.yml", "w") as remote_file:
     remote_file.write(compose_storage_override)
+with sftp.file(f"{FRONTEND_PATH}/serve.py", "w") as remote_file:
+    remote_file.write(frontend_server_script)
+with sftp.file("/etc/systemd/system/cotton-frontend-simple.service", "w") as remote_file:
+    remote_file.write(frontend_service_contents)
 sftp.close()
 
 deploy_commands = [
     "set -e",
     f"cd {BACKEND_PATH}",
+    "systemctl daemon-reload",
+    "systemctl restart cotton-frontend-simple.service",
     "docker compose -f compose.yml -f compose.storage.generated.yml -f compose.livekit.generated.yml up -d --build",
     "echo === Services ===",
     "docker ps -a --format 'table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}' | grep cotton || true",

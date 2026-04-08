@@ -3,7 +3,7 @@ import { Camera, LogOut, MoonStar, Palette, Settings2, SunMedium, UserRound, X }
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
-import type { CurrentUser, ProfileUser, ThemeMode } from "../types/chat";
+import type { CurrentUser, Language, ProfileUser, ThemeMode } from "../types/chat";
 
 type Section = "profile" | "appearance" | "account";
 
@@ -23,7 +23,6 @@ function ProfileEditor({
   const { t } = useI18n();
   const [displayName, setDisplayName] = useState(currentUser.displayName ?? "");
   const [bio, setBio] = useState(currentUser.bio ?? "");
-  const [accentColor, setAccentColor] = useState(currentUser.accentColor ?? "#8fb0ff");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   return (
@@ -92,30 +91,12 @@ function ProfileEditor({
           />
         </div>
 
-        <div>
-          <div className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-soft)]">
-            {t("profile.accentColor")}
-          </div>
-          <div className="flex items-center gap-3 rounded-2xl border border-[var(--panel-border)] bg-[var(--search-bg)] px-4 py-3">
-            <input
-              type="color"
-              value={accentColor}
-              onChange={(event) => setAccentColor(event.target.value)}
-              className="h-8 w-8 rounded-lg border-0 bg-transparent"
-            />
-            <input
-              value={accentColor}
-              onChange={(event) => setAccentColor(event.target.value)}
-              className="flex-1 bg-transparent text-sm text-[var(--text-strong)] outline-none"
-            />
-          </div>
-        </div>
       </div>
 
       {error ? <div className="text-sm text-[#e86a76]">{error}</div> : null}
 
       <button
-        onClick={() => onSaveProfile({ displayName, bio, accentColor })}
+        onClick={() => onSaveProfile({ displayName, bio, accentColor: currentUser.accentColor ?? "#8fb0ff" })}
         disabled={isSaving}
         className="mt-auto flex h-12 w-full items-center justify-center rounded-2xl bg-[#8fb0ff] text-sm font-semibold text-white transition hover:bg-[#7ea2f8] disabled:opacity-60"
       >
@@ -131,11 +112,13 @@ export function ProfilePanel({
   profileUser,
   profileMode,
   theme,
+  language,
   isSaving,
   error,
   onClose,
   onLogout,
   onToggleTheme,
+  onChangeLanguage,
   onSaveProfile,
   onUploadAvatar,
 }: {
@@ -144,11 +127,13 @@ export function ProfilePanel({
   profileUser: ProfileUser | null;
   profileMode: "self" | "user";
   theme: ThemeMode;
+  language: Language;
   isSaving: boolean;
   error: string | null;
   onClose: () => void;
   onLogout: () => void;
   onToggleTheme: () => void;
+  onChangeLanguage: (language: Language) => void;
   onSaveProfile: (payload: { displayName: string; bio: string; accentColor: string }) => void;
   onUploadAvatar: (file: File) => void;
 }) {
@@ -271,6 +256,42 @@ export function ProfilePanel({
                     <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-soft)]">{t("profile.theme")}</div>
                     <div className="pt-3 text-sm text-[var(--text-strong)]">
                       {theme === "light" ? "Light mode is active" : "Dark mode is active"}
+                    </div>
+                  </div>
+                  <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-5">
+                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-soft)]">{t("profile.accentColor")}</div>
+                    <div className="mt-3 flex items-center gap-3 rounded-2xl border border-[var(--panel-border)] bg-[var(--search-bg)] px-4 py-3">
+                      <input
+                        type="color"
+                        value={currentUser.accentColor ?? "#8fb0ff"}
+                        onChange={(event) =>
+                          onSaveProfile({
+                            displayName: currentUser.displayName ?? "",
+                            bio: currentUser.bio ?? "",
+                            accentColor: event.target.value,
+                          })}
+                        className="h-8 w-8 rounded-lg border-0 bg-transparent"
+                      />
+                      <div className="text-sm text-[var(--text-strong)]">{currentUser.accentColor ?? "#8fb0ff"}</div>
+                    </div>
+                  </div>
+                  <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-5">
+                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-soft)]">{t("profile.language")}</div>
+                    <div className="mt-3 inline-flex overflow-hidden rounded-2xl border border-[var(--panel-border)]">
+                      <button
+                        type="button"
+                        onClick={() => onChangeLanguage("en")}
+                        className={`px-4 py-2 text-sm font-medium ${language === "en" ? "bg-[var(--surface-hover)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
+                      >
+                        {t("language.en")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeLanguage("ru")}
+                        className={`px-4 py-2 text-sm font-medium ${language === "ru" ? "bg-[var(--surface-hover)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
+                      >
+                        {t("language.ru")}
+                      </button>
                     </div>
                   </div>
                   <button
