@@ -70,4 +70,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return (await response.json()) as T;
 }
 
+export async function checkBackendReady(): Promise<boolean> {
+  const response = await fetch(`${API_BASE_URL}/ready`, { method: "GET" }).catch(() => null);
+  return Boolean(response?.ok);
+}
+
 export { API_BASE_URL };

@@ -5,6 +5,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use axum::middleware::from_fn_with_state;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -24,6 +25,10 @@ pub fn routes() -> Router<AppState> {
         .route("/{room_id}", post(send_message).get(get_messages))
         .route("/{room_id}/receipts/delivered", post(mark_messages_delivered))
         .route("/{room_id}/receipts/read", post(mark_messages_read))
+        .route_layer(from_fn_with_state(
+            crate::rate_limit::RateLimiter::new(),
+            crate::rate_limit::middleware,
+        ))
 }
 
 #[derive(Deserialize)]

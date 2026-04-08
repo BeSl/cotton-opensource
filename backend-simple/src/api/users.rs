@@ -5,6 +5,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use axum::middleware::from_fn_with_state;
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -22,6 +23,10 @@ pub fn routes() -> Router<AppState> {
         .route("/me", get(get_current_user).patch(update_current_user))
         .route("/me/avatar", post(upload_avatar))
         .route("/{user_id}", get(get_user))
+        .route_layer(from_fn_with_state(
+            crate::rate_limit::RateLimiter::new(),
+            crate::rate_limit::middleware,
+        ))
 }
 
 #[derive(Deserialize)]

@@ -21,7 +21,6 @@ export function ChatHeader({
       <div className="flex items-center gap-2 text-[18px] font-semibold tracking-[-0.04em] text-[var(--text-strong)]">
         <span>{chat.title}</span>
         {chat.contact.verified ? <ShieldCheck size={11} className="text-[var(--text-muted)]" /> : null}
-        {chat.contact.verified ? <ShieldCheck size={11} className="text-[var(--text-muted)]" /> : null}
       </div>
 
       <div className="flex items-center gap-3 text-[var(--text-muted)]">

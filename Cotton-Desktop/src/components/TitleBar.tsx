@@ -49,11 +49,13 @@ export function TitleBar({
   onToggleTheme,
   language,
   onChangeLanguage,
+  backendStatus,
 }: {
   theme: ThemeMode;
   onToggleTheme: () => void;
   language: Language;
   onChangeLanguage: (language: Language) => void;
+  backendStatus: "checking" | "ready" | "degraded";
 }) {
   const [isMaximized, setIsMaximized] = useState(false);
   const { t } = useI18n();
@@ -86,7 +88,19 @@ export function TitleBar({
         </div>
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-2">
+        <div
+          className={`rounded-full px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] ${
+            backendStatus === "ready"
+              ? "bg-emerald-500/12 text-emerald-500"
+              : backendStatus === "checking"
+                ? "bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                : "bg-rose-500/12 text-rose-500"
+          }`}
+        >
+          {backendStatus === "ready" ? "Online" : backendStatus === "checking" ? "Checking" : "Degraded"}
+        </div>
+        <div className="flex items-center gap-1">
         <button
           onClick={onToggleTheme}
           className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--window-control-hover)]"
@@ -134,6 +148,7 @@ export function TitleBar({
         >
           <ControlIcon type="close" />
         </button>
+        </div>
       </div>
     </header>
   );

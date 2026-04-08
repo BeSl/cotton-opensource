@@ -138,6 +138,16 @@ export const backend = {
       token,
     }),
 
+  checkReady: () =>
+    fetch(`${ORIGIN_BASE_URL}/ready`, {
+      method: "GET",
+    }).then(async (response) => {
+      if (!response.ok) {
+        throw new BackendError(`${response.status} ${response.statusText}`, response.status);
+      }
+      return response.json() as Promise<{ status: string }>;
+    }),
+
   getMessages: (token: string, roomId: string) =>
     request<BackendMessage[]>(`/messages/${roomId}`, {
       token,

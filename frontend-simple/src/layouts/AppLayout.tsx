@@ -12,7 +12,7 @@ import { MessageItem } from "../features/messages/MessageItem";
 import { MessageComposer } from "../features/messages/MessageComposer";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { useLiveKitVoice } from "../hooks/useLiveKitVoice";
-import { API_BASE_URL } from "../api/client";
+import { API_BASE_URL, checkBackendReady } from "../api/client";
 import { createDirectRoom, getRoom, getRooms } from "../api/rooms";
 import { getMessagesPage, markMessagesDelivered, markMessagesRead, sendMessage } from "../api/messages";
 import { getUserById, getUsers } from "../api/users";
@@ -134,6 +134,7 @@ export function AppLayout() {
   const [activeVoiceRoomId, setActiveVoiceRoomId] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [backendStatus, setBackendStatus] = useState<"checking" | "ready" | "offline">("checking");
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const selectedRoomIdRef = useRef<string | null>(null);
   const userDirectoryRef = useRef<Map<string, User>>(new Map());
@@ -176,6 +177,27 @@ export function AppLayout() {
     document.documentElement.dataset.density = preferences.density;
     document.documentElement.dataset.motion = preferences.reducedMotion ? "reduced" : "full";
   }, [preferences.density, preferences.reducedMotion, preferences.theme]);
+
+  useEffect(() => {
+    let active = true;
+
+    const check = async () => {
+      try {
+        const ready = await checkBackendReady();
+        if (active) setBackendStatus(ready ? "ready" : "offline");
+      } catch {
+        if (active) setBackendStatus("offline");
+      }
+    };
+
+    void check();
+    const interval = window.setInterval(() => void check(), 15000);
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, []);
 
   useEffect(() => {
     selectedRoomIdRef.current = selectedRoomId;
@@ -748,6 +770,9 @@ export function AppLayout() {
               </div>
               <div className={styles.chatActions}>
                 <div className={`${styles.socketStatus} ${styles[`socketStatus${socketStatus[0].toUpperCase()}${socketStatus.slice(1)}`]}`}>{socketStatus}</div>
+                <div className={`${styles.socketStatus} ${styles[`socketStatus${backendStatus === "ready" ? "Connected" : backendStatus === "checking" ? "Connecting" : "Offline"}`]}`}>
+                  {backendStatus === "ready" ? "backend online" : backendStatus === "checking" ? "checking backend" : "backend offline"}
+                </div>
                 {selectedRoom ? (
                   <button type="button" className={styles.iconButton} aria-label="Toggle voice" onClick={() => toggleVoiceRoom()}>
                     {activeVoiceRoomId === selectedRoom.id ? <VolumeIcon width={16} height={16} /> : <PhoneIcon width={16} height={16} />}

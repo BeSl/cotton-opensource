@@ -3,9 +3,15 @@ use axum::{
     routing::get,
     Router,
 };
+use serde::Serialize;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tower_http::{cors::{Any, CorsLayer}, services::ServeDir};
+use tower_http::{
+    cors::{Any, CorsLayer},
+    request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
+    services::ServeDir,
+    trace::TraceLayer,
+};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod api;
@@ -14,6 +20,7 @@ mod config;
 mod db;
 mod error;
 mod models;
+mod rate_limit;
 mod realtime;
 mod ws;
 
@@ -51,9 +58,26 @@ async fn main() -> anyhow::Result<()> {
     // Build application router
     let app = Router::new()
         .route("/health", get(health_check))
+        .route("/ready", get(ready_check))
         .nest("/api/v1", api::routes())
         .nest("/ws", ws::routes())
         .nest_service("/uploads", ServeDir::new(&config.upload_dir))
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+        .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+            let request_id = request
+                .headers()
+                .get("x-request-id")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("unknown");
+
+            tracing::info_span!(
+                "http_request",
+                method = %request.method(),
+                uri = %request.uri(),
+                request_id = %request_id
+            )
+        }))
         .layer(cors)
         .with_state(state);
 
@@ -67,8 +91,61 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn health_check() -> &'static str {
-    "OK"
+#[derive(Serialize)]
+struct HealthResponse {
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct ReadyResponse {
+    status: &'static str,
+}
+
+async fn health_check() -> axum::Json<HealthResponse> {
+    axum::Json(HealthResponse { status: "ok" })
+}
+
+async fn ready_check(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> std::result::Result<
+    axum::Json<ReadyResponse>,
+    (axum::http::StatusCode, axum::Json<serde_json::Value>),
+> {
+    if let Err(error) = sqlx::query("SELECT 1").execute(&state.db).await {
+        tracing::error!(?error, "readiness database check failed");
+        return Err((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "status": "unavailable",
+                "component": "database",
+            })),
+        ));
+    }
+
+    if let Err(error) = state.realtime_bus.ping().await {
+        tracing::error!(?error, "readiness redis check failed");
+        return Err((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "status": "unavailable",
+                "component": "redis",
+            })),
+        ));
+    }
+
+    if let Some(ref url) = state.config.livekit_url {
+        if url.trim().is_empty() {
+            return Err((
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({
+                    "status": "unavailable",
+                    "component": "livekit",
+                })),
+            ));
+        }
+    }
+
+    Ok(axum::Json(ReadyResponse { status: "ready" }))
 }
 
 #[derive(Clone)]

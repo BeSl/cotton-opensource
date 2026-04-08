@@ -1,4 +1,6 @@
 use axum::{extract::State, routing::post, Json, Router};
+use axum::middleware::from_fn_with_state;
+use crate::rate_limit::{middleware as rate_limit_middleware, RateLimiter};
 use uuid::Uuid;
 
 use crate::{
@@ -12,6 +14,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/register", post(register))
         .route("/login", post(login))
+        .route_layer(from_fn_with_state(RateLimiter::new(), rate_limit_middleware))
 }
 
 async fn register(

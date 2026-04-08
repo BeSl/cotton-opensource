@@ -53,6 +53,12 @@ impl RealtimeBus {
         Ok(self.client.get_connection_manager().await?)
     }
 
+    pub async fn ping(&self) -> anyhow::Result<()> {
+        let mut connection = self.connection().await?;
+        let _: String = redis::cmd("PING").query_async(&mut connection).await?;
+        Ok(())
+    }
+
     pub async fn publish_durable(&self, event: &WsEvent) -> anyhow::Result<()> {
         let payload = serde_json::to_string(event)?;
         let mut connection = self.connection().await?;
