@@ -133,6 +133,7 @@ export function AppLayout() {
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [activeVoiceRoomId, setActiveVoiceRoomId] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const selectedRoomIdRef = useRef<string | null>(null);
   const userDirectoryRef = useRef<Map<string, User>>(new Map());
@@ -539,13 +540,18 @@ export function AppLayout() {
   async function handleSendMessage(text: string) {
     if (!selectedRoomId || selectedRoom?.room_kind === "server_voice") return;
     const roomId = selectedRoomId;
-    const message = await sendMessage(currentToken, roomId, { content: text, message_type: "text", reply_to_message_id: replyTarget?.id });
-    setMessages((current) => ({ ...current, [roomId]: upsertMessage(current[roomId] ?? [], message) }));
-    const now = new Date().toISOString();
-    setLocalLastReadAt(roomId, now);
-    setRooms((current) => sortChats(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
-    setReplyTarget(null);
-    timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
+    try {
+      const message = await sendMessage(currentToken, roomId, { content: text, message_type: "text", reply_to_message_id: replyTarget?.id });
+      setSendError(null);
+      setMessages((current) => ({ ...current, [roomId]: upsertMessage(current[roomId] ?? [], message) }));
+      const now = new Date().toISOString();
+      setLocalLastReadAt(roomId, now);
+      setRooms((current) => sortChats(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
+      setReplyTarget(null);
+      timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : "Failed to send message");
+    }
   }
 
   async function handleSelectChat(roomId: string) {
@@ -822,6 +828,7 @@ export function AppLayout() {
                     onSend={handleSendMessage}
                     onTypingChange={(isTyping) => { if (selectedRoomId && isConnected) send({ kind: "typing", typing: { room_id: selectedRoomId, is_typing: isTyping } }); }}
                   />
+                  {sendError ? <div className={styles.composerError}>{sendError}</div> : null}
                 </>
               )
             ) : <div className={styles.emptyState}><motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className={styles.emptyCard}><h2 className={styles.emptyTitle}>No active conversation</h2><p className={styles.emptyText}>Open an existing chat, server channel or direct message.</p></motion.div></div>}

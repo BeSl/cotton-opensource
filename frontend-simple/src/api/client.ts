@@ -13,6 +13,22 @@ export class ApiError extends Error {
   }
 }
 
+export function toFriendlyError(error: unknown, fallback = "Request failed"): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "Session expired. Please sign in again.";
+    if (error.status === 403) return "You do not have permission to do that.";
+    if (error.status >= 500) return "Server error. Please try again later.";
+    return error.message || fallback;
+  }
+
+  if (error instanceof Error) {
+    if (error.message.includes("Failed to fetch")) return "Unable to reach the server.";
+    return error.message;
+  }
+
+  return fallback;
+}
+
 interface RequestOptions extends RequestInit {
   token?: string | null;
 }

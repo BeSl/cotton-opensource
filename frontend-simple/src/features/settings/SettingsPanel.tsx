@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./SettingsPanel.module.scss";
 import { updateProfile, uploadAvatar } from "../../api/auth";
+import { toFriendlyError } from "../../api/client";
 import type { AppDensity, AppTheme, User } from "../../types/models";
 import { prepareAvatarFile } from "../../utils/images";
 import { useAppStore } from "../../store/useAppStore";
@@ -117,7 +118,7 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
       onUserChange(nextUser);
       setStatus("Profile updated");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Failed to update profile");
+      setStatus(toFriendlyError(error, "Failed to update profile"));
     } finally {
       setSaving(false);
     }
@@ -147,7 +148,7 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
         if (current) URL.revokeObjectURL(current);
         return null;
       });
-      setStatus(error instanceof Error ? error.message : "Failed to upload avatar");
+      setStatus(toFriendlyError(error, "Failed to upload avatar"));
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";

@@ -45,6 +45,7 @@
 .highlightedMessage { border-radius: 18px; background: rgba(147, 197, 253, 0.08); box-shadow: 0 0 0 1px rgba(147, 197, 253, 0.18); }
 .paginationHint { display: flex; justify-content: center; margin-bottom: 12px; color: var(--text-secondary); font-size: 12px; }
 .jumpToLatest { position: absolute; right: 20px; bottom: 92px; z-index: 3; border: 1px solid rgba(139, 92, 246, 0.32); border-radius: 999px; background: rgba(21, 25, 33, 0.92); color: var(--text-primary); padding: 10px 12px; font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22); }
+.composerError { margin: 0 20px 14px; color: var(--danger); font-size: 13px; line-height: 1.4; }
 .emptyState { display: grid; place-items: center; height: 100%; color: var(--text-secondary); }
 .emptyCard { width: min(420px, 100%); padding: 20px; border: 1px solid var(--glass-border); border-radius: 16px; background: var(--glass-panel); backdrop-filter: blur(22px) saturate(130%); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24); }
 .emptyTitle { margin: 0 0 8px; color: var(--text-primary); font-size: 16px; font-weight: 600; }
