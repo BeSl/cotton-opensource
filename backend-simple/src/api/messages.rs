@@ -1,20 +1,23 @@
 use std::collections::HashMap;
+use std::path::Path as FsPath;
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Multipart, Path, Query, State},
     routing::post,
     Json, Router,
 };
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use serde_json::json;
+use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::{
     auth::AuthUser,
     error::{AppError, Result},
     models::{
-        Message, MessageReceiptSummary, MessageSender, MessageWithSender, SendMessageRequest,
-        UpdateReceiptsRequest, WsEvent,
+        Message, MessageAttachment, MessageReceiptSummary, MessageSender, MessageWithSender,
+        SendMessageRequest, UpdateReceiptsRequest, UploadedAttachmentResponse, WsEvent,
     },
     AppState,
 };
@@ -22,6 +25,7 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/{room_id}", post(send_message).get(get_messages))
+        .route("/{room_id}/attachments", post(upload_attachment))
         .route("/{room_id}/receipts/delivered", post(mark_messages_delivered))
         .route("/{room_id}/receipts/read", post(mark_messages_read))
 }
@@ -47,6 +51,7 @@ struct MessageRow {
     sender_id: Uuid,
     content: String,
     message_type: String,
+    attachments: serde_json::Value,
     created_at: DateTime<Utc>,
     sender_username: String,
     sender_display_name: Option<String>,
@@ -67,6 +72,57 @@ struct ReceiptRow {
     read_count: i64,
 }
 
+fn parse_attachments(value: serde_json::Value) -> Vec<MessageAttachment> {
+    serde_json::from_value(value).unwrap_or_default()
+}
+
+fn normalize_message_type(value: Option<&str>) -> Result<String> {
+    let normalized = value.unwrap_or("text").trim().to_lowercase();
+    match normalized.as_str() {
+        "text" | "image" | "video" | "audio" | "voice_note" | "file" => Ok(normalized),
+        _ => Err(AppError::BadRequest("Unsupported message type".to_string())),
+    }
+}
+
+fn infer_kind_from_mime(mime: &str) -> &'static str {
+    if mime.starts_with("image/") {
+        "image"
+    } else if mime.starts_with("video/") {
+        "video"
+    } else if mime.starts_with("audio/") {
+        "audio"
+    } else {
+        "file"
+    }
+}
+
+fn validate_attachment(attachment: &MessageAttachment) -> Result<()> {
+    let kind = attachment.kind.as_str();
+    let mime = attachment.mime_type.trim().to_lowercase();
+
+    if attachment.url.trim().is_empty() || attachment.file_name.trim().is_empty() {
+        return Err(AppError::BadRequest("Attachment metadata is incomplete".to_string()));
+    }
+    if attachment.size_bytes <= 0 {
+        return Err(AppError::BadRequest("Attachment size must be positive".to_string()));
+    }
+    if kind != "image" && kind != "video" && kind != "audio" && kind != "voice_note" && kind != "file" {
+        return Err(AppError::BadRequest("Unsupported attachment type".to_string()));
+    }
+    if kind == "voice_note" && !mime.starts_with("audio/") {
+        return Err(AppError::BadRequest("Voice notes must use an audio mime type".to_string()));
+    }
+    Ok(())
+}
+
+fn extension_from_filename(filename: &str) -> Option<String> {
+    FsPath::new(filename)
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| !value.is_empty() && value.len() <= 10)
+}
+
 fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSender {
     MessageWithSender {
         id: row.id,
@@ -74,6 +130,7 @@ fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSe
         sender_id: row.sender_id,
         content: row.content,
         message_type: row.message_type,
+        attachments: parse_attachments(row.attachments),
         created_at: row.created_at,
         sender: MessageSender {
             id: row.sender_id,
@@ -175,6 +232,7 @@ async fn fetch_messages_by_ids(state: &AppState, message_ids: &[Uuid]) -> Result
             m.sender_id,
             m.content,
             m.message_type,
+            m.attachments,
             m.created_at,
             u.username AS sender_username,
             u.display_name AS sender_display_name,
@@ -228,6 +286,7 @@ async fn fetch_room_messages(
             m.sender_id,
             m.content,
             m.message_type,
+            m.attachments,
             m.created_at,
             u.username AS sender_username,
             u.display_name AS sender_display_name,
@@ -310,11 +369,30 @@ async fn send_message(
     ensure_room_member(&state, room_id, user_id).await?;
 
     let content = req.content.trim();
-    if content.is_empty() {
+    let attachments = req.attachments.unwrap_or_default();
+    let message_type = normalize_message_type(req.message_type.as_deref())?;
+
+    if content.is_empty() && attachments.is_empty() {
         return Err(AppError::BadRequest("Message cannot be empty".to_string()));
     }
     if content.len() > 4000 {
         return Err(AppError::BadRequest("Message is too large".to_string()));
+    }
+    if attachments.len() > 8 {
+        return Err(AppError::BadRequest("Too many attachments in one message".to_string()));
+    }
+    for attachment in &attachments {
+        validate_attachment(attachment)?;
+    }
+    if message_type == "text" && !attachments.is_empty() {
+        return Err(AppError::BadRequest(
+            "Text messages cannot include attachments; choose a media message type".to_string(),
+        ));
+    }
+    if message_type != "text" && attachments.is_empty() {
+        return Err(AppError::BadRequest(
+            "Media messages must include attachment metadata".to_string(),
+        ));
     }
 
     let message_id = Uuid::new_v4();
@@ -353,8 +431,8 @@ async fn send_message(
 
     sqlx::query_as::<_, Message>(
         r#"
-        INSERT INTO messages (id, room_id, sender_id, content, message_type, reply_to_message_id, thread_root_message_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO messages (id, room_id, sender_id, content, message_type, attachments, reply_to_message_id, thread_root_message_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING *
         "#,
     )
@@ -362,7 +440,8 @@ async fn send_message(
     .bind(room_id)
     .bind(user_id)
     .bind(content)
-    .bind(req.message_type.as_deref().unwrap_or("text"))
+    .bind(message_type)
+    .bind(json!(attachments))
     .bind(req.reply_to_message_id)
     .bind(thread_root_message_id)
     .fetch_one(&mut *tx)
@@ -424,6 +503,91 @@ async fn send_message(
     );
 
     Ok(Json(message))
+}
+
+async fn upload_attachment(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    mut multipart: Multipart,
+) -> Result<Json<UploadedAttachmentResponse>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| AppError::BadRequest("Invalid multipart payload".to_string()))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+
+        let file_name = field
+            .file_name()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "upload.bin".to_string());
+        let mime_type = field
+            .content_type()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "application/octet-stream".to_string());
+        let data = field
+            .bytes()
+            .await
+            .map_err(|_| AppError::BadRequest("Failed to read uploaded file".to_string()))?;
+
+        if data.is_empty() {
+            return Err(AppError::BadRequest("Uploaded file is empty".to_string()));
+        }
+        if data.len() > state.config.max_upload_size {
+            return Err(AppError::BadRequest("Uploaded file is too large".to_string()));
+        }
+
+        let kind = infer_kind_from_mime(&mime_type).to_string();
+        let extension = extension_from_filename(&file_name).unwrap_or_else(|| match kind.as_str() {
+            "image" => "jpg".to_string(),
+            "video" => "mp4".to_string(),
+            "audio" => "mp3".to_string(),
+            _ => "bin".to_string(),
+        });
+
+        let folder = if kind == "image" {
+            "images"
+        } else if kind == "video" {
+            "videos"
+        } else if kind == "audio" {
+            "audio"
+        } else {
+            "files"
+        };
+
+        let uploads_dir = FsPath::new(&state.config.upload_dir)
+            .join("messages")
+            .join(folder);
+        tokio::fs::create_dir_all(&uploads_dir)
+            .await
+            .map_err(|_| AppError::Internal)?;
+
+        let attachment_id = Uuid::new_v4().to_string();
+        let stored_file_name = format!("{attachment_id}.{extension}");
+        let path = uploads_dir.join(&stored_file_name);
+        let mut file = tokio::fs::File::create(&path)
+            .await
+            .map_err(|_| AppError::Internal)?;
+        file.write_all(&data).await.map_err(|_| AppError::Internal)?;
+
+        let attachment = MessageAttachment {
+            id: attachment_id,
+            kind,
+            url: format!("/uploads/messages/{folder}/{stored_file_name}"),
+            mime_type,
+            file_name,
+            size_bytes: data.len() as i64,
+        };
+
+        return Ok(Json(UploadedAttachmentResponse { attachment }));
+    }
+
+    Err(AppError::BadRequest("File field is required".to_string()))
 }
 
 async fn get_messages(

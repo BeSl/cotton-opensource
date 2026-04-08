@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
 import { MoreHorizontal, Search, Settings2, ShieldCheck } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
 import type { ChatPreview, CurrentUser } from "../types/chat";
@@ -16,6 +17,7 @@ export function Sidebar({
   onSearchChange,
   onSelectChat,
   onOpenProfile,
+  onOpenChatProfile,
 }: {
   chats: ChatPreview[];
   selectedChatId: string | null;
@@ -24,11 +26,19 @@ export function Sidebar({
   onSearchChange: (value: string) => void;
   onSelectChat: (chatId: string) => void;
   onOpenProfile: () => void;
+  onOpenChatProfile: (userId: string) => void;
 }) {
   const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const filteredChats = chats.filter((chat) =>
     `${chat.title} ${chat.subtitle}`.toLowerCase().includes(searchQuery.toLowerCase()),
   );
+
+  useEffect(() => {
+    const handler = () => inputRef.current?.focus();
+    window.addEventListener("cotton:focus-search", handler as EventListener);
+    return () => window.removeEventListener("cotton:focus-search", handler as EventListener);
+  }, []);
 
   return (
     <aside className="flex min-h-0 flex-col border-r border-[var(--panel-border)] bg-[var(--sidebar-bg)]">
@@ -58,6 +68,7 @@ export function Sidebar({
         <label className="flex h-10 items-center gap-3 rounded-full bg-[var(--search-bg)] px-4 text-sm text-[var(--text-soft)]">
           <Search size={14} />
           <input
+            ref={inputRef}
             value={searchQuery}
             onChange={(event) => onSearchChange(event.target.value)}
             placeholder={t("sidebar.searchChats")}
@@ -68,28 +79,27 @@ export function Sidebar({
 
       <div className="flex min-h-0 flex-1 flex-col gap-1 px-4 pb-4 pt-4">
         {filteredChats.map((chat, index) => (
-          <motion.button
+          <motion.div
             key={chat.id}
             initial={{ opacity: 0, x: -16 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ delay: 0.05 + index * 0.02, duration: 0.22 }}
-            onClick={() => onSelectChat(chat.id)}
             className={cn(
-              "flex items-center gap-4 rounded-[22px] px-4 py-3 text-left transition",
+              "group flex items-center gap-4 rounded-[22px] px-4 py-3 text-left transition",
               selectedChatId === chat.id ? "bg-[var(--active-chat-bg)]" : "hover:bg-[var(--surface-hover)]",
             )}
           >
-            <div className="relative">
-              <Avatar from={chat.contact.avatarFrom} to={chat.contact.avatarTo} />
+            <button type="button" onClick={() => onOpenChatProfile(chat.contact.id)} className="relative">
+              <Avatar from={chat.contact.avatarFrom} to={chat.contact.avatarTo} imageUrl={chat.contact.avatarUrl} />
               <span
                 className={cn(
                   "absolute bottom-[2px] right-[2px] h-3.5 w-3.5 rounded-full border-2 border-[var(--avatar-ring)]",
                   chat.contact.accent === "online" ? "bg-[#41d89b]" : "bg-[#55b9ff]",
                 )}
               />
-            </div>
+            </button>
 
-            <div className="min-w-0 flex-1">
+            <button type="button" onClick={() => onSelectChat(chat.id)} className="min-w-0 flex-1 text-left">
               <div className="flex items-center gap-1.5">
                 <h3 className="truncate text-[15px] font-medium text-[var(--text-strong)]">
                   {chat.title}
@@ -99,7 +109,7 @@ export function Sidebar({
               <p className="truncate pt-0.5 text-[12.5px] text-[var(--text-soft)]">
                 {chat.subtitle}
               </p>
-            </div>
+            </button>
 
             {chat.unreadCount > 0 ? (
               <div className="min-w-6 rounded-full bg-[#8fb0ff] px-2 py-0.5 text-center text-[11px] font-semibold text-white">
@@ -110,7 +120,7 @@ export function Sidebar({
                 <MoreHorizontal size={18} />
               </span>
             ) : null}
-          </motion.button>
+          </motion.div>
         ))}
       </div>
     </aside>

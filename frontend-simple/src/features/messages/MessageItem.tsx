@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { motion } from "framer-motion";
 import styles from "./MessageItem.module.scss";
-import type { Message, RoomMemberProfile } from "../../types/models";
+import type { Message, MessageAttachment, RoomMemberProfile } from "../../types/models";
 import { initials, resolveMediaUrl } from "../../utils/media";
 
 interface MessageItemProps {
@@ -55,6 +55,28 @@ function renderContent(message: Message, members: RoomMemberProfile[] | undefine
   });
 }
 
+function renderAttachment(attachment: MessageAttachment) {
+  const resolvedUrl = resolveMediaUrl(attachment.url);
+  if (!resolvedUrl) return null;
+
+  if (attachment.kind === "image") {
+    return <img className={styles.attachmentImage} src={resolvedUrl} alt={attachment.file_name} />;
+  }
+  if (attachment.kind === "video") {
+    return <video className={styles.attachmentMedia} src={resolvedUrl} controls preload="metadata" />;
+  }
+  if (attachment.kind === "audio" || attachment.kind === "voice_note") {
+    return <audio className={styles.attachmentAudio} src={resolvedUrl} controls preload="metadata" />;
+  }
+
+  return (
+    <a className={styles.attachmentFile} href={resolvedUrl} target="_blank" rel="noreferrer">
+      <span>{attachment.file_name}</span>
+      <span>{Math.max(1, Math.round(attachment.size_bytes / 1024))} KB</span>
+    </a>
+  );
+}
+
 export function MessageItem({
   message,
   mine,
@@ -94,7 +116,16 @@ export function MessageItem({
             <span className={styles.replyContent}>{message.reply_to.content}</span>
           </button>
         ) : null}
-        <p className={styles.text}>{renderContent(message, members, onOpenUser)}</p>
+        {message.content ? <p className={styles.text}>{renderContent(message, members, onOpenUser)}</p> : null}
+        {message.attachments?.length ? (
+          <div className={styles.attachments}>
+            {message.attachments.map((attachment) => (
+              <div key={attachment.id} className={styles.attachmentCard}>
+                {renderAttachment(attachment)}
+              </div>
+            ))}
+          </div>
+        ) : null}
         <div className={styles.meta}>
           <span title={new Date(message.created_at).toLocaleString()}>{createdAt}</span>
           {mine ? <span>{getReceiptLabel(message)}</span> : null}

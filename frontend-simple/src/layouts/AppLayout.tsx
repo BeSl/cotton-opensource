@@ -14,7 +14,7 @@ import { useWebSocket } from "../hooks/useWebSocket";
 import { useLiveKitVoice } from "../hooks/useLiveKitVoice";
 import { API_BASE_URL, checkBackendReady, toFriendlyError } from "../api/client";
 import { createDirectRoom, getRoom, getRooms } from "../api/rooms";
-import { getMessagesPage, markMessagesDelivered, markMessagesRead, sendMessage } from "../api/messages";
+import { getMessagesPage, markMessagesDelivered, markMessagesRead, sendMessage, uploadAttachment } from "../api/messages";
 import { getUserById, getUsers } from "../api/users";
 import { useAppStore } from "../store/useAppStore";
 import type { CallEvent, Message, MessageReceiptSummary, PresenceEvent, PresenceState, Room, RoomMemberProfile, User, VoiceEvent, WsEvent } from "../types/models";
@@ -559,9 +559,12 @@ export function AppLayout() {
 
   const socketStatus: SocketStatus = !navigator.onLine ? "offline" : !isConnected && reconnectCount > 0 ? "reconnecting" : isConnected ? "connected" : "connecting";
 
-  async function handleSendMessage(text: string) {
+  async function handleSendMessage(payload: { text: string; messageType: "text" | "image" | "video" | "audio" | "voice_note" | "file"; attachments: File[] }) {
     if (!selectedRoomId || selectedRoom?.room_kind === "server_voice") return;
     const roomId = selectedRoomId;
+    const text = payload.text.trim();
+    const hasAttachments = payload.attachments.length > 0;
+    const optimisticContent = text || (payload.messageType === "voice_note" ? "Voice note" : payload.attachments[0]?.name || "Attachment");
     const optimisticId = `optimistic-${crypto.randomUUID()}`;
     const optimisticTimestamp = new Date().toISOString();
     const optimisticMessage: Message = {
@@ -569,7 +572,15 @@ export function AppLayout() {
       room_id: roomId,
       sender_id: currentUser.id,
       content: text,
-      message_type: "text",
+      message_type: hasAttachments ? payload.messageType : "text",
+      attachments: payload.attachments.map((file, index) => ({
+        id: `${optimisticId}-${index}`,
+        kind: (payload.messageType === "voice_note" ? "voice_note" : payload.messageType) as "image" | "video" | "audio" | "voice_note" | "file",
+        url: URL.createObjectURL(file),
+        mime_type: file.type || "application/octet-stream",
+        file_name: file.name,
+        size_bytes: file.size,
+      })),
       created_at: optimisticTimestamp,
       sender: {
         id: currentUser.id,
@@ -601,42 +612,53 @@ export function AppLayout() {
         current.map((room) =>
           room.id === roomId
             ? {
-                ...room,
-                unread_count: 0,
-                updated_at: optimisticTimestamp,
-                last_message: {
-                  id: optimisticId,
-                  content: text,
-                  created_at: optimisticTimestamp,
-                  sender_id: currentUser.id,
-                  sender_display_name: currentUser.display_name,
+                  ...room,
+                  unread_count: 0,
+                  updated_at: optimisticTimestamp,
+                  last_message: {
+                    id: optimisticId,
+                    content: optimisticContent,
+                    created_at: optimisticTimestamp,
+                    sender_id: currentUser.id,
+                    sender_display_name: currentUser.display_name,
                 },
               }
             : room,
         ),
       ),
-    );
-
-    try {
-      const message = await sendMessage(currentToken, roomId, { content: text, message_type: "text", reply_to_message_id: replyTarget?.id });
-      setSendError(null);
-      setMessages((current) => ({
-        ...current,
+      );
+  
+      try {
+        const uploadedAttachments = hasAttachments
+          ? await Promise.all(payload.attachments.map(async (file) => (await uploadAttachment(currentToken, roomId, file)).attachment))
+          : [];
+        const message = await sendMessage(currentToken, roomId, {
+          content: text,
+          message_type: hasAttachments ? payload.messageType : "text",
+          attachments: uploadedAttachments,
+          reply_to_message_id: replyTarget?.id,
+        });
+        setSendError(null);
+        setMessages((current) => ({
+          ...current,
         [roomId]: upsertMessage((current[roomId] ?? []).filter((entry) => entry.id !== optimisticId), message),
       }));
-      const now = new Date().toISOString();
-      setLocalLastReadAt(roomId, now);
-      setRooms((current) => sortChats(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
-      setReplyTarget(null);
-      timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
-    } catch (error) {
+        const now = new Date().toISOString();
+        setLocalLastReadAt(roomId, now);
+        setRooms((current) => sortChats(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content || message.attachments?.[0]?.file_name || optimisticContent, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
+        setReplyTarget(null);
+        timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
+      } catch (error) {
       setMessages((current) => ({
-        ...current,
-        [roomId]: (current[roomId] ?? []).filter((entry) => entry.id !== optimisticId),
-      }));
-      setSendError(toFriendlyError(error, "Failed to send message"));
+          ...current,
+          [roomId]: (current[roomId] ?? []).filter((entry) => entry.id !== optimisticId),
+        }));
+        optimisticMessage.attachments?.forEach((attachment) => {
+          if (attachment.url.startsWith("blob:")) URL.revokeObjectURL(attachment.url);
+        });
+        setSendError(toFriendlyError(error, "Failed to send message"));
+      }
     }
-  }
 
   async function handleSelectChat(roomId: string) {
     setSelectedRoomId(roomId);

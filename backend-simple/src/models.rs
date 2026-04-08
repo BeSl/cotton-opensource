@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -67,9 +68,20 @@ pub struct Message {
     pub sender_id: Uuid,
     pub content: String,
     pub message_type: String,
+    pub attachments: Value,
     pub reply_to_message_id: Option<Uuid>,
     pub thread_root_message_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageAttachment {
+    pub id: String,
+    pub kind: String,
+    pub url: String,
+    pub mime_type: String,
+    pub file_name: String,
+    pub size_bytes: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +116,8 @@ pub struct MessageWithSender {
     pub sender_id: Uuid,
     pub content: String,
     pub message_type: String,
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachment>,
     pub created_at: DateTime<Utc>,
     pub sender: MessageSender,
     pub receipts: MessageReceiptSummary,
@@ -228,7 +242,13 @@ pub struct CreateDirectRoomRequest {
 pub struct SendMessageRequest {
     pub content: String,
     pub message_type: Option<String>,
+    pub attachments: Option<Vec<MessageAttachment>>,
     pub reply_to_message_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UploadedAttachmentResponse {
+    pub attachment: MessageAttachment,
 }
 
 #[derive(Debug, Deserialize)]

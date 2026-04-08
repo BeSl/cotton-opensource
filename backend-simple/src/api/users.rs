@@ -106,6 +106,16 @@ async fn update_current_user(
         .filter(|value| value.starts_with('#') && value.len() <= 9)
         .map(ToOwned::to_owned);
 
+    if display_name.as_ref().is_some_and(|value| value.len() > 80) {
+        return Err(AppError::BadRequest("Display name is too long".to_string()));
+    }
+    if bio.as_ref().is_some_and(|value| value.len() > 280) {
+        return Err(AppError::BadRequest("Bio is too long".to_string()));
+    }
+    if req.accent_color.is_some() && accent_color.is_none() {
+        return Err(AppError::BadRequest("Accent color must be a hex value".to_string()));
+    }
+
     let user = sqlx::query_as::<_, User>(
         r#"
         UPDATE users

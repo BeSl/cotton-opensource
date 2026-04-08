@@ -3,7 +3,9 @@ import type {
   AuthResponse,
   LiveKitTokenResponse,
   Message,
+  MessageAttachment,
   Room,
+  UploadedAttachmentResponse,
   User,
 } from "./types";
 
@@ -171,6 +173,7 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       payload: {
         content: string;
         message_type?: string;
+        attachments?: MessageAttachment[];
         reply_to_message_id?: string;
       },
     ) =>
@@ -179,6 +182,15 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         token,
         body: payload,
       }),
+    uploadAttachment: (token: string, roomId: string, file: File) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      return request<UploadedAttachmentResponse>(`/messages/${roomId}/attachments`, {
+        method: "POST",
+        token,
+        body: formData,
+      });
+    },
     createLiveKitToken: (token: string, roomId: string) =>
       request<LiveKitTokenResponse>(`/livekit/rooms/${roomId}/token`, {
         method: "POST",

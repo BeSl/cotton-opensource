@@ -14,7 +14,10 @@ export default function App() {
     authError,
     chats,
     composerValue,
+    composerAttachments,
     currentUser,
+    selectedProfile,
+    profileMode,
     token,
     typingByChatId,
     closeProfile,
@@ -38,6 +41,7 @@ export default function App() {
     selectedChatId,
     selectChat,
     sendMessage,
+    setComposerAttachments,
     startCall,
     setComposerValue,
     setLanguage,
@@ -46,6 +50,7 @@ export default function App() {
     theme,
     toggleTheme,
     toggleProfile,
+    openUserProfile,
     leaveVoice,
     toggleVoiceMute,
     toggleVoiceDeafen,
@@ -130,12 +135,15 @@ export default function App() {
               onSearchChange={setSearchQuery}
               onSelectChat={selectChat}
               onOpenProfile={toggleProfile}
+              onOpenChatProfile={(userId) => void openUserProfile(userId)}
             />
             <ChatWorkspace
               chat={selectedChat}
               messages={selectedMessages}
               composerValue={composerValue}
+              composerAttachments={composerAttachments}
               onComposerChange={setComposerValue}
+              onComposerAttachmentsChange={setComposerAttachments}
               onSend={() => void sendMessage()}
               onTypingChange={(isTyping) => selectedChat?.id && setTyping(selectedChat.id, isTyping)}
               onStartCall={() => void startCall()}
@@ -144,6 +152,14 @@ export default function App() {
               isSending={isSending}
               chatError={chatError}
               voiceError={liveKitVoice.error}
+              voiceConnectionState={liveKitVoice.connectionState}
+              voiceDeviceLabel={liveKitVoice.deviceLabel}
+              inputDevices={liveKitVoice.inputDevices}
+              outputDevices={liveKitVoice.outputDevices}
+              selectedInputDeviceId={liveKitVoice.selectedInputDeviceId}
+              selectedOutputDeviceId={liveKitVoice.selectedOutputDeviceId}
+              onSelectInputDevice={(deviceId) => void liveKitVoice.switchInputDevice(deviceId)}
+              onSelectOutputDevice={(deviceId) => void liveKitVoice.switchOutputDevice(deviceId)}
               isInCall={Boolean(voiceRoomId)}
               isMuted={isVoiceMuted}
               isDeafened={isVoiceDeafened}
@@ -153,6 +169,7 @@ export default function App() {
               isVoiceConnected={liveKitVoice.connected}
               voiceAudioHostRef={liveKitVoice.audioHostRef}
               onToggleDeafen={toggleVoiceDeafen}
+              onOpenProfile={() => void openUserProfile(selectedChat.contact.id)}
               typingLabel={
                 selectedChat?.id
                   ? (typingByChatId[selectedChat.id] ?? []).filter((id) => id !== currentUser.id).length > 0
@@ -164,6 +181,8 @@ export default function App() {
             <ProfilePanel
               isOpen={isProfileOpen}
               currentUser={currentUser}
+              profileUser={selectedProfile}
+              profileMode={profileMode}
               theme={theme}
               isSaving={isProfileSaving}
               error={authError}

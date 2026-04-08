@@ -1,10 +1,15 @@
 import { request } from "./client";
-import type { Message, PaginatedMessagesQuery } from "../types/models";
+import type { Message, MessageAttachment, PaginatedMessagesQuery } from "../types/models";
 
 export interface SendMessagePayload {
   content: string;
   message_type?: string;
+  attachments?: MessageAttachment[];
   reply_to_message_id?: string;
+}
+
+export interface UploadAttachmentResponse {
+  attachment: MessageAttachment;
 }
 
 function receiptsBody(messageIds: string[]) {
@@ -30,6 +35,17 @@ export function sendMessage(token: string, roomId: string, payload: SendMessageP
     method: "POST",
     token,
     body: JSON.stringify(payload),
+  });
+}
+
+export function uploadAttachment(token: string, roomId: string, file: File) {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  return request<UploadAttachmentResponse>(`/api/v1/messages/${roomId}/attachments`, {
+    method: "POST",
+    token,
+    body: formData,
   });
 }
 

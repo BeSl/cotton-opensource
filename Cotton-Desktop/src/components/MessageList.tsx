@@ -30,22 +30,64 @@ export function MessageList({ messages }: { messages: Message[] }) {
               </div>
             ) : null}
 
-            <div
-              className={cn(
-                "rounded-[20px] px-5 py-3 text-[15px] font-medium leading-7",
-                entry.author === "contact"
-                  ? "rounded-tl-[10px] bg-[var(--bubble-left)] text-[var(--text-strong)]"
-                  : "rounded-tr-[10px] bg-[var(--bubble-right)] text-[var(--text-strong)]",
-              )}
-            >
-              {entry.text}
-            </div>
+            {entry.text ? (
+              <div
+                className={cn(
+                  "rounded-[20px] px-5 py-3 text-[15px] font-medium leading-7",
+                  entry.author === "contact"
+                    ? "rounded-tl-[10px] bg-[var(--bubble-left)] text-[var(--text-strong)]"
+                    : "rounded-tr-[10px] bg-[var(--bubble-right)] text-[var(--text-strong)]",
+                )}
+              >
+                {entry.text}
+              </div>
+            ) : null}
 
-            {entry.kind === "image" && entry.imageVariant ? (
+            {entry.kind === "image" && entry.mediaUrl ? (
+              <div className="pt-4">
+                <img
+                  src={entry.mediaUrl}
+                  alt={entry.fileName ?? "image attachment"}
+                  className="h-auto max-h-[280px] w-[315px] rounded-[24px] border border-[var(--panel-border)] object-cover"
+                />
+              </div>
+            ) : null}
+
+            {entry.kind === "image" && !entry.mediaUrl && entry.imageVariant ? (
               <div className="pt-4">
                 <div className="h-[176px] w-[315px] overflow-hidden rounded-[24px] border border-[var(--panel-border)]">
                   <ScenicImage kind={entry.imageVariant} />
                 </div>
+              </div>
+            ) : null}
+
+            {entry.kind === "video" && entry.mediaUrl ? (
+              <div className="pt-4">
+                <video
+                  src={entry.mediaUrl}
+                  controls
+                  className="h-auto max-h-[280px] w-[315px] rounded-[24px] border border-[var(--panel-border)]"
+                />
+              </div>
+            ) : null}
+
+            {(entry.kind === "audio" || entry.kind === "voice_note") && entry.mediaUrl ? (
+              <div className="pt-4">
+                <audio src={entry.mediaUrl} controls className="w-[315px] max-w-full" />
+              </div>
+            ) : null}
+
+            {entry.kind === "file" && entry.mediaUrl ? (
+              <div className="pt-4">
+                <a
+                  href={entry.mediaUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex w-[315px] max-w-full items-center justify-between rounded-[22px] border border-[var(--panel-border)] bg-[var(--window-bg)] px-4 py-3 text-[13px] text-[var(--text-strong)]"
+                >
+                  <span className="truncate">{entry.fileName ?? "attachment"}</span>
+                  <span className="text-[var(--text-soft)]">{entry.sizeBytes ? `${Math.max(1, Math.round(entry.sizeBytes / 1024))} KB` : "Open"}</span>
+                </a>
               </div>
             ) : null}
 

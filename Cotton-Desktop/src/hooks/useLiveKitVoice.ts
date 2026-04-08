@@ -18,6 +18,12 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
   const [connected, setConnected] = useState(false);
   const [participantCount, setParticipantCount] = useState(0);
   const [mode, setMode] = useState<"idle" | "livekit" | "fallback">("idle");
+  const [connectionState, setConnectionState] = useState<"idle" | "connecting" | "connected" | "reconnecting" | "disconnected">("idle");
+  const [deviceLabel, setDeviceLabel] = useState<string | null>(null);
+  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedInputDeviceId, setSelectedInputDeviceId] = useState<string | null>(null);
+  const [selectedOutputDeviceId, setSelectedOutputDeviceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const roomRef = useRef<LiveKitRoom | null>(null);
   const audioElementsRef = useRef<Map<string, HTMLMediaElement>>(new Map());
@@ -39,7 +45,15 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
     setConnected(false);
     setParticipantCount(0);
     setMode("idle");
+    setConnectionState("idle");
+    setDeviceLabel(null);
     setError(null);
+  }
+
+  async function syncDevices() {
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+    setInputDevices(devices.filter((device) => device.kind === "audioinput"));
+    setOutputDevices(devices.filter((device) => device.kind === "audiooutput"));
   }
 
   useEffect(() => {
@@ -53,6 +67,7 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
     async function connect() {
       try {
         setError(null);
+        setConnectionState("connecting");
         if (!token) throw new Error("Missing auth token");
         if (!roomId) throw new Error("Missing room id");
         const credentials = await backend.createLiveKitToken(token, roomId);
@@ -93,16 +108,38 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
           })
           .on(livekit.RoomEvent.Disconnected, () => {
             setConnected(false);
+            setConnectionState("disconnected");
             syncParticipantCount(null);
+          })
+          .on(livekit.RoomEvent.Reconnecting, () => {
+            setConnectionState("reconnecting");
+            setError("Reconnecting voice call...");
+          })
+          .on(livekit.RoomEvent.Reconnected, () => {
+            setConnectionState("connected");
+            setError(null);
+          })
+          .on(livekit.RoomEvent.MediaDevicesError, () => {
+            setError("Audio device error. Check microphone permissions and selected device.");
           });
 
         await room.connect(credentials.url, credentials.token);
         await room.localParticipant.setMicrophoneEnabled(!muted);
+        await syncDevices();
+        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+        const preferredInput = devices.find((device) => device.kind === "audioinput" && device.label);
+        const preferredOutput = devices.find((device) => device.kind === "audiooutput" && device.label);
+        setSelectedInputDeviceId(preferredInput?.deviceId ?? null);
+        setSelectedOutputDeviceId(preferredOutput?.deviceId ?? null);
+        setDeviceLabel(preferredInput?.label ?? "Default microphone");
         setConnected(true);
+        setConnectionState("connected");
         syncParticipantCount(room);
-      } catch {
-        setError("Unable to start voice call");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unable to start voice call";
+        setError(message.includes("Permission") ? "Microphone access was denied" : "Unable to start voice call");
         setMode("fallback");
+        setConnectionState("disconnected");
       }
     }
 
@@ -126,10 +163,53 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
     });
   }, [deafened]);
 
+  useEffect(() => {
+    void syncDevices();
+  }, []);
+
+  async function switchInputDevice(deviceId: string) {
+    setSelectedInputDeviceId(deviceId);
+    const room = roomRef.current as unknown as { switchActiveDevice?: (kind: string, id: string) => Promise<void> } | null;
+    const input = inputDevices.find((device) => device.deviceId === deviceId);
+    setDeviceLabel(input?.label ?? "Selected microphone");
+    if (room?.switchActiveDevice) {
+      try {
+        await room.switchActiveDevice("audioinput", deviceId);
+        setError(null);
+      } catch {
+        setError("Unable to switch microphone");
+      }
+    }
+  }
+
+  async function switchOutputDevice(deviceId: string) {
+    setSelectedOutputDeviceId(deviceId);
+    const targetLabel = outputDevices.find((device) => device.deviceId === deviceId)?.label ?? null;
+    audioElementsRef.current.forEach((element) => {
+      const sinkCapable = element as HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> };
+      if (sinkCapable.setSinkId) {
+        void sinkCapable.setSinkId(deviceId).catch(() => {
+          setError("Unable to switch speaker output");
+        });
+      }
+    });
+    if (targetLabel) {
+      setError(null);
+    }
+  }
+
   return {
     connected,
     participantCount,
     mode,
+    connectionState,
+    deviceLabel,
+    inputDevices,
+    outputDevices,
+    selectedInputDeviceId,
+    selectedOutputDeviceId,
+    switchInputDevice,
+    switchOutputDevice,
     error,
     disconnect,
     audioHostRef,

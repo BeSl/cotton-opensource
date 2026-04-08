@@ -3,7 +3,7 @@ import { Camera, LogOut, MoonStar, Palette, Settings2, SunMedium, UserRound, X }
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
-import type { CurrentUser, ThemeMode } from "../types/chat";
+import type { CurrentUser, ProfileUser, ThemeMode } from "../types/chat";
 
 type Section = "profile" | "appearance" | "account";
 
@@ -128,6 +128,8 @@ function ProfileEditor({
 export function ProfilePanel({
   isOpen,
   currentUser,
+  profileUser,
+  profileMode,
   theme,
   isSaving,
   error,
@@ -139,6 +141,8 @@ export function ProfilePanel({
 }: {
   isOpen: boolean;
   currentUser: CurrentUser;
+  profileUser: ProfileUser | null;
+  profileMode: "self" | "user";
   theme: ThemeMode;
   isSaving: boolean;
   error: string | null;
@@ -150,6 +154,16 @@ export function ProfilePanel({
 }) {
   const [activeSection, setActiveSection] = useState<Section>("profile");
   const { t } = useI18n();
+  const viewedUser = profileUser ?? {
+    id: currentUser.id,
+    username: currentUser.username,
+    email: currentUser.email,
+    displayName: currentUser.displayName,
+    avatarUrl: currentUser.avatarUrl,
+    avatarPreviewUrl: currentUser.avatarPreviewUrl,
+    bio: currentUser.bio,
+    accentColor: currentUser.accentColor,
+  };
 
   return (
     <AnimatePresence>
@@ -182,12 +196,14 @@ export function ProfilePanel({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 border-b border-[var(--panel-border)] px-4 py-3">
-              {[
+            <div className={`grid gap-2 border-b border-[var(--panel-border)] px-4 py-3 ${profileMode === "self" ? "grid-cols-3" : "grid-cols-1"}`}>
+              {(profileMode === "self"
+                ? [
                 { id: "profile", label: t("profile.profile"), icon: UserRound },
                 { id: "appearance", label: t("profile.theme"), icon: Palette },
                 { id: "account", label: t("profile.account"), icon: Settings2 },
-              ].map((item) => {
+                ]
+                : [{ id: "profile", label: t("profile.profile"), icon: UserRound }]).map((item) => {
                 const Icon = item.icon;
                 const active = activeSection === item.id;
                 return (
@@ -206,7 +222,7 @@ export function ProfilePanel({
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto p-5">
-              {activeSection === "profile" ? (
+              {activeSection === "profile" && profileMode === "self" ? (
                 <ProfileEditor
                   key={`${currentUser.id}:${currentUser.displayName ?? ""}:${currentUser.bio ?? ""}:${currentUser.accentColor ?? ""}:${currentUser.avatarUrl ?? ""}`}
                   currentUser={currentUser}
@@ -217,12 +233,44 @@ export function ProfilePanel({
                 />
               ) : null}
 
-              {activeSection === "appearance" ? (
+              {activeSection === "profile" && profileMode === "user" ? (
+                <div className="space-y-4">
+                  <div className="rounded-[28px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-5">
+                    <div className="flex items-center gap-4">
+                      <Avatar
+                        from="#50637d"
+                        to="#c7d4ea"
+                        size="h-20 w-20"
+                        imageUrl={viewedUser.avatarPreviewUrl || viewedUser.avatarUrl}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-[18px] font-semibold text-[var(--text-strong)]">
+                          {viewedUser.displayName || viewedUser.username}
+                        </div>
+                        <div className="truncate pt-1 text-sm text-[var(--text-muted)]">@{viewedUser.username}</div>
+                        {viewedUser.email ? <div className="truncate pt-1 text-sm text-[var(--text-soft)]">{viewedUser.email}</div> : null}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-5">
+                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-soft)]">{t("profile.bio")}</div>
+                    <div className="pt-3 text-sm leading-7 text-[var(--text-strong)]">{viewedUser.bio || "No bio yet."}</div>
+                  </div>
+                </div>
+              ) : null}
+
+              {activeSection === "appearance" && profileMode === "self" ? (
                 <div className="space-y-4">
                   <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-5">
                     <div className="text-base font-semibold text-[var(--text-strong)]">{t("profile.appearanceTitle")}</div>
                     <div className="pt-1 text-sm text-[var(--text-muted)]">
                       {t("profile.appearanceBody")}
+                    </div>
+                  </div>
+                  <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-5">
+                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-soft)]">{t("profile.theme")}</div>
+                    <div className="pt-3 text-sm text-[var(--text-strong)]">
+                      {theme === "light" ? "Light mode is active" : "Dark mode is active"}
                     </div>
                   </div>
                   <button
@@ -241,7 +289,7 @@ export function ProfilePanel({
                 </div>
               ) : null}
 
-              {activeSection === "account" ? (
+              {activeSection === "account" && profileMode === "self" ? (
                 <div className="space-y-4">
                   <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-5">
                     <div className="text-base font-semibold text-[var(--text-strong)]">{t("profile.accountTitle")}</div>
@@ -249,6 +297,12 @@ export function ProfilePanel({
                       {t("profile.signedInAs")} @{currentUser.username}
                     </div>
                     <div className="pt-3 text-sm text-[var(--text-soft)]">{currentUser.email}</div>
+                  </div>
+                  <div className="rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-5">
+                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-soft)]">Profile status</div>
+                    <div className="pt-3 text-sm text-[var(--text-strong)]">
+                      {(currentUser.displayName || currentUser.bio) ? "Profile is ready for contacts" : "Add a display name and bio to complete your profile"}
+                    </div>
                   </div>
                   <button
                     onClick={onLogout}

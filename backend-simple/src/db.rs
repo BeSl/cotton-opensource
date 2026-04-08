@@ -56,10 +56,15 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             sender_id UUID NOT NULL REFERENCES users(id),
             content TEXT NOT NULL,
             message_type VARCHAR(50) NOT NULL DEFAULT 'text',
+            attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
             reply_to_message_id UUID REFERENCES messages(id) ON DELETE SET NULL,
             thread_root_message_id UUID REFERENCES messages(id) ON DELETE SET NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
+        "#,
+        r#"
+        ALTER TABLE messages
+        ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb
         "#,
         r#"
         ALTER TABLE messages

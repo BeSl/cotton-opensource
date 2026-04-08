@@ -2,7 +2,7 @@ import { API_BASE_URL } from "../api/client";
 
 export function resolveMediaUrl(value?: string | null) {
   if (!value) return null;
-  if (/^https?:\/\//i.test(value)) return value;
+  if (/^(https?:|blob:|data:)/i.test(value)) return value;
   return new URL(value.startsWith("/") ? value : `/${value}`, API_BASE_URL).toString();
 }
 

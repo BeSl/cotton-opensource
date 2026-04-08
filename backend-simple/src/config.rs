@@ -26,9 +26,31 @@ impl Config {
         let jwt_secret =
             std::env::var("JWT_SECRET").unwrap_or_else(|_| "change-me-in-production".to_string());
         let app_env = std::env::var("APP_ENV").unwrap_or_else(|_| "development".to_string());
+        let mut ws_allowed_origins: Vec<String> = std::env::var("WS_ALLOWED_ORIGINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
 
         if app_env != "development" && jwt_secret == "change-me-in-production" {
             anyhow::bail!("JWT_SECRET must be set to a strong value outside development");
+        }
+
+        if app_env == "development" {
+            for origin in [
+                "http://localhost:1420",
+                "http://127.0.0.1:1420",
+                "http://localhost:4173",
+                "http://127.0.0.1:4173",
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+            ] {
+                if !ws_allowed_origins.iter().any(|allowed| allowed == origin) {
+                    ws_allowed_origins.push(origin.to_string());
+                }
+            }
         }
 
         Ok(Self {
@@ -54,13 +76,7 @@ impl Config {
             ws_heartbeat_interval_secs: std::env::var("WS_HEARTBEAT_INTERVAL_SECS")
                 .unwrap_or_else(|_| "20".to_string())
                 .parse()?,
-            ws_allowed_origins: std::env::var("WS_ALLOWED_ORIGINS")
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(ToOwned::to_owned)
-                .collect(),
+            ws_allowed_origins,
             event_stream_name: std::env::var("EVENT_STREAM_NAME")
                 .unwrap_or_else(|_| "cotton:events".to_string()),
             ws_presence_ttl_secs: std::env::var("WS_PRESENCE_TTL_SECS")

@@ -53,12 +53,22 @@ export interface MessageSender {
   avatar_url: string | null;
 }
 
+export interface MessageAttachment {
+  id: string;
+  kind: "image" | "video" | "audio" | "voice_note" | "file";
+  url: string;
+  mime_type: string;
+  file_name: string;
+  size_bytes: number;
+}
+
 export interface Message {
   id: string;
   room_id: string;
   sender_id: string;
   content: string;
   message_type: string;
+  attachments?: MessageAttachment[];
   created_at: string;
   sender: MessageSender;
   receipts: MessageReceiptSummary;
