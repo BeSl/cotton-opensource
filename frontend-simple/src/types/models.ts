@@ -146,6 +146,7 @@ export interface LiveKitTokenResponse {
 }
 
 export interface ApiErrorPayload {
+  code?: string;
   error?: string;
   message?: string;
 }

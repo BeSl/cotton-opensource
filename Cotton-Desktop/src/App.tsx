@@ -5,6 +5,7 @@ import { ChatWorkspace } from "./components/ChatWorkspace";
 import { ProfilePanel } from "./components/ProfilePanel";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
+import { useLiveKitVoice } from "./hooks/useLiveKitVoice";
 import { useChatStore } from "./store/useChatStore";
 
 export default function App() {
@@ -13,6 +14,8 @@ export default function App() {
     chats,
     composerValue,
     currentUser,
+    token,
+    typingByChatId,
     closeProfile,
     initialize,
     isAuthLoading,
@@ -21,6 +24,8 @@ export default function App() {
     isReady,
     isSending,
     chatError,
+    voiceRoomId,
+    isVoiceMuted,
     language,
     login,
     logout,
@@ -30,13 +35,16 @@ export default function App() {
     selectedChatId,
     selectChat,
     sendMessage,
+    startCall,
     setComposerValue,
     setLanguage,
     setSearchQuery,
+    setTyping,
     theme,
     toggleTheme,
     toggleProfile,
-    startCall,
+    leaveVoice,
+    toggleVoiceMute,
     updateProfile,
     uploadAvatar,
   } = useChatStore();
@@ -49,6 +57,15 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
+  const selectedChat = chats.find((chat) => chat.id === selectedChatId) ?? chats[0];
+  const selectedMessages = selectedChat ? messagesByChatId[selectedChat.id] ?? [] : [];
+  const liveKitVoice = useLiveKitVoice({
+    token,
+    roomId: voiceRoomId,
+    enabled: Boolean(voiceRoomId),
+    muted: isVoiceMuted,
+  });
+
   if (!currentUser) {
     return (
       <AuthScreen
@@ -60,61 +77,72 @@ export default function App() {
     );
   }
 
-  const selectedChat = chats.find((chat) => chat.id === selectedChatId) ?? chats[0];
-  const selectedMessages = selectedChat ? messagesByChatId[selectedChat.id] ?? [] : [];
-
-  if (!isReady || !selectedChat) {
-    return <main className="min-h-screen bg-[var(--app-bg)]" />;
-  }
-
   return (
     <main className="min-h-screen bg-[var(--app-bg)] text-[var(--text-base)]">
-      <motion.section
-        initial={{ opacity: 0, scale: 0.992 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-        className="flex min-h-screen flex-col overflow-hidden bg-[var(--window-bg)]"
-      >
-        <TitleBar
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          language={language}
-          onChangeLanguage={setLanguage}
-        />
-        <div className="relative grid min-h-0 flex-1 grid-cols-[338px_1fr]">
-          <Sidebar
-            chats={chats}
-            selectedChatId={selectedChat.id}
-            searchQuery={searchQuery}
-            currentUser={currentUser}
-            onSearchChange={setSearchQuery}
-            onSelectChat={selectChat}
-            onOpenProfile={toggleProfile}
+      {!isReady || !selectedChat ? <div className="min-h-screen bg-[var(--app-bg)]" /> : null}
+      {isReady && selectedChat ? (
+        <motion.section
+          initial={{ opacity: 0, scale: 0.992 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+          className="flex min-h-screen flex-col overflow-hidden bg-[var(--window-bg)]"
+        >
+          <TitleBar
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            language={language}
+            onChangeLanguage={setLanguage}
           />
-          <ChatWorkspace
-            chat={selectedChat}
-            messages={selectedMessages}
-            composerValue={composerValue}
-            onComposerChange={setComposerValue}
+          <div className="relative grid min-h-0 flex-1 grid-cols-[338px_1fr]">
+            <Sidebar
+              chats={chats}
+              selectedChatId={selectedChat.id}
+              searchQuery={searchQuery}
+              currentUser={currentUser}
+              onSearchChange={setSearchQuery}
+              onSelectChat={selectChat}
+              onOpenProfile={toggleProfile}
+            />
+            <ChatWorkspace
+              chat={selectedChat}
+              messages={selectedMessages}
+              composerValue={composerValue}
+              onComposerChange={setComposerValue}
             onSend={() => void sendMessage()}
+            onTypingChange={(isTyping) => selectedChat?.id && setTyping(selectedChat.id, isTyping)}
             onStartCall={() => void startCall()}
+            onLeaveCall={leaveVoice}
+            onToggleMute={toggleVoiceMute}
             isSending={isSending}
             chatError={chatError}
+            voiceError={liveKitVoice.error}
+            isInCall={Boolean(voiceRoomId)}
+            isMuted={isVoiceMuted}
+            participantCount={liveKitVoice.participantCount}
+            voiceAudioHostRef={liveKitVoice.audioHostRef}
+            typingLabel={
+              selectedChat?.id
+                ? (typingByChatId[selectedChat.id] ?? []).filter((id) => id !== currentUser.id).length > 0
+                  ? `${(typingByChatId[selectedChat.id] ?? []).filter((id) => id !== currentUser.id).length} typing`
+                  : null
+                : null
+            }
           />
-          <ProfilePanel
-            isOpen={isProfileOpen}
-            currentUser={currentUser}
-            theme={theme}
-            isSaving={isProfileSaving}
-            error={authError}
-            onClose={closeProfile}
-            onLogout={logout}
-            onToggleTheme={toggleTheme}
-            onSaveProfile={(payload) => void updateProfile(payload)}
-            onUploadAvatar={(file) => void uploadAvatar(file)}
-          />
-        </div>
-      </motion.section>
+            <ProfilePanel
+              isOpen={isProfileOpen}
+              currentUser={currentUser}
+              theme={theme}
+              isSaving={isProfileSaving}
+              error={authError}
+              onClose={closeProfile}
+              onLogout={logout}
+              onToggleTheme={toggleTheme}
+              onSaveProfile={(payload) => void updateProfile(payload)}
+              onUploadAvatar={(file) => void uploadAvatar(file)}
+            />
+          </div>
+        </motion.section>
+      ) : null}
     </main>
   );
 }

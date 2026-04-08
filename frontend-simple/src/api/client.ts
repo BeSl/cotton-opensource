@@ -5,16 +5,21 @@ const API_BASE_URL =
 
 export class ApiError extends Error {
   status: number;
+  code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
 export function toFriendlyError(error: unknown, fallback = "Request failed"): string {
   if (error instanceof ApiError) {
+    if (error.code === "auth_error") return error.message;
+    if (error.code === "bad_request") return error.message;
+    if (error.code === "not_found") return error.message;
     if (error.status === 401) return "Session expired. Please sign in again.";
     if (error.status === 403) return "You do not have permission to do that.";
     if (error.status >= 500) return "Server error. Please try again later.";
@@ -55,8 +60,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     }
 
     throw new ApiError(
-      payload?.error || payload?.message || `Request failed with status ${response.status}`,
+      payload?.message || payload?.error || `Request failed with status ${response.status}`,
       response.status,
+      payload?.code,
     );
   }
 

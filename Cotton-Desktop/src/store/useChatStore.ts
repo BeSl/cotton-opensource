@@ -91,6 +91,7 @@ type ChatState = {
   currentUser: CurrentUser | null;
   chats: ChatPreview[];
   messagesByChatId: Record<string, Message[]>;
+  typingByChatId: Record<string, string[]>;
   selectedChatId: string | null;
   searchQuery: string;
   composerValue: string;
@@ -102,6 +103,9 @@ type ChatState = {
   chatError: string | null;
   isProfileOpen: boolean;
   isProfileSaving: boolean;
+  isVoiceMuted: boolean;
+  voiceRoomId: string | null;
+  voiceError: string | null;
   authError: string | null;
   ws: WebSocket | null;
   initialize: () => Promise<void>;
@@ -111,8 +115,11 @@ type ChatState = {
   selectChat: (chatId: string) => void;
   setSearchQuery: (value: string) => void;
   setComposerValue: (value: string) => void;
+  setTyping: (chatId: string, isTyping: boolean) => void;
   sendMessage: () => Promise<void>;
   startCall: () => Promise<void>;
+  leaveVoice: () => void;
+  toggleVoiceMute: () => void;
   toggleTheme: () => void;
   setLanguage: (language: Language) => void;
   toggleProfile: () => void;
@@ -130,6 +137,7 @@ export const useChatStore = create<ChatState>()(
       currentUser: null,
       chats: [],
       messagesByChatId: {},
+      typingByChatId: {},
       selectedChatId: null,
       searchQuery: "",
       composerValue: "",
@@ -141,6 +149,9 @@ export const useChatStore = create<ChatState>()(
       chatError: null,
       isProfileOpen: false,
       isProfileSaving: false,
+      isVoiceMuted: false,
+      voiceRoomId: null,
+      voiceError: null,
       authError: null,
       ws: null,
 
@@ -188,6 +199,7 @@ export const useChatStore = create<ChatState>()(
             currentUser: toCurrentUser(response.user),
             chats: [],
             messagesByChatId: {},
+            typingByChatId: {},
             selectedChatId: null,
             isReady: false,
             isAuthLoading: false,
@@ -220,6 +232,7 @@ export const useChatStore = create<ChatState>()(
             currentUser: toCurrentUser(response.user),
             chats: [],
             messagesByChatId: {},
+            typingByChatId: {},
             selectedChatId: null,
             isReady: false,
             isAuthLoading: false,
@@ -244,10 +257,14 @@ export const useChatStore = create<ChatState>()(
           currentUser: null,
           chats: [],
           messagesByChatId: {},
+          typingByChatId: {},
           selectedChatId: null,
           composerValue: "",
           searchQuery: "",
           chatError: null,
+          isVoiceMuted: false,
+          voiceRoomId: null,
+          voiceError: null,
           isReady: true,
           isProfileOpen: false,
           authError: null,
@@ -274,6 +291,17 @@ export const useChatStore = create<ChatState>()(
 
       setSearchQuery: (value) => set({ searchQuery: value }),
       setComposerValue: (value) => set({ composerValue: value }),
+      setTyping: (chatId, isTyping) => {
+        const { ws } = get();
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        ws.send(JSON.stringify({
+          kind: "typing",
+          typing: {
+            room_id: chatId,
+            is_typing: isTyping,
+          },
+        }));
+      },
 
       setLanguage: (language) =>
         set((state) => ({
@@ -319,25 +347,21 @@ export const useChatStore = create<ChatState>()(
       },
 
       startCall: async () => {
-        const { selectedChatId, token, language } = get();
-        if (!selectedChatId || !token) return;
-
-        set({ chatError: null });
-        try {
-          const session = await backend.createLiveKitToken(token, selectedChatId);
-          set({
-            chatError: `${translate(language, "profile.accountTitle")}: ${session.room_name}`,
-          });
-          window.open(session.url, "_blank", "noopener,noreferrer");
-        } catch (error) {
-          set({
-            chatError:
-              error instanceof Error
-                ? translateError(language, error.message)
-                : translate(language, "errors.requestFailed"),
-          });
-        }
+        const { selectedChatId } = get();
+        if (!selectedChatId) return;
+        set({ voiceRoomId: selectedChatId, voiceError: null, chatError: null });
       },
+
+      leaveVoice: () =>
+        set({
+          voiceRoomId: null,
+          voiceError: null,
+        }),
+
+      toggleVoiceMute: () =>
+        set((state) => ({
+          isVoiceMuted: !state.isVoiceMuted,
+        })),
 
       toggleTheme: () =>
         set((state) => ({
@@ -466,6 +490,38 @@ export const useChatStore = create<ChatState>()(
             messagesByChatId: {
               ...state.messagesByChatId,
               [mapped.chatId]: [...(state.messagesByChatId[mapped.chatId] ?? []), mapped],
+            },
+          }));
+        }
+
+        if (event.kind === "typing.updated" && event.typing) {
+          set((state) => ({
+            typingByChatId: {
+              ...state.typingByChatId,
+              [event.typing!.room_id]: event.typing!.is_typing
+                ? [...new Set([...(state.typingByChatId[event.typing!.room_id] ?? []), event.typing!.user_id])]
+                : (state.typingByChatId[event.typing!.room_id] ?? []).filter((id) => id !== event.typing!.user_id),
+            },
+          }));
+        }
+
+        if (event.kind === "message.receipt" && event.receipt && event.room_id) {
+          set((state) => ({
+            messagesByChatId: {
+              ...state.messagesByChatId,
+              [event.room_id!]: (state.messagesByChatId[event.room_id!] ?? []).map((message) =>
+                message.id === event.receipt?.message_id
+                  ? {
+                      ...message,
+                      status:
+                        event.receipt.read_count > 0
+                          ? "read"
+                          : event.receipt.delivered_count > 0
+                            ? "delivered"
+                            : "sent",
+                    }
+                  : message,
+              ),
             },
           }));
         }

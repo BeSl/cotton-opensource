@@ -12,6 +12,28 @@ const ORIGIN_BASE_URL = API_BASE_URL.replace(/\/api\/v1$/, "");
 
 type HttpMethod = "GET" | "POST" | "PATCH";
 
+type ApiErrorPayload = {
+  code?: string;
+  error?: string;
+  message?: string;
+};
+
+class BackendError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+  ) {
+    super(message);
+    this.name = "BackendError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function request<T>(
   path: string,
   options: {
@@ -29,18 +51,19 @@ async function request<T>(
     body: options.body ? JSON.stringify(options.body) : undefined,
   }).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : "Network request failed";
-    throw new Error(`Failed to fetch: ${message}`);
+    throw new BackendError(`Failed to fetch: ${message}`, 0);
   });
 
   if (!response.ok) {
-    let message = "Request failed";
+    let payload: ApiErrorPayload | null = null;
     try {
-      const payload = (await response.json()) as { error?: string; message?: string };
-      message = payload.error ?? payload.message ?? message;
+      payload = (await response.json()) as ApiErrorPayload;
     } catch {
-      message = `${response.status} ${response.statusText}`;
+      payload = null;
     }
-    throw new Error(message);
+
+    const message = payload?.message ?? payload?.error ?? `${response.status} ${response.statusText}`;
+    throw new BackendError(message, response.status, payload?.code);
   }
 
   return response.json() as Promise<T>;
@@ -100,11 +123,11 @@ export const backend = {
       body: formData,
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "Network request failed";
-      throw new Error(`Failed to fetch: ${message}`);
+      throw new BackendError(`Failed to fetch: ${message}`, 0);
     });
 
     if (!response.ok) {
-      throw new Error(`${response.status} ${response.statusText}`);
+      throw new BackendError(`${response.status} ${response.statusText}`, response.status);
     }
 
     return response.json() as Promise<BackendUser>;

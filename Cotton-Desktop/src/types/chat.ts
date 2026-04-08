@@ -133,6 +133,11 @@ export interface BackendWsEvent {
   room: BackendRoomSummary | null;
   message: BackendMessage | null;
   receipt: BackendMessageReceiptSummary | null;
+  typing?: {
+    user_id: string;
+    room_id: string;
+    is_typing: boolean;
+  } | null;
   call?: {
     room_id: string;
     user_id: string;
@@ -151,4 +156,10 @@ export interface BackendWsEvent {
     muted: boolean;
     preferred_input_id: string | null;
   } | null;
+}
+
+export interface LiveKitTokenResponse {
+  url: string;
+  token: string;
+  room_name: string;
 }

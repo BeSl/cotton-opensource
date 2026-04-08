@@ -5,11 +5,13 @@ export function MessageComposer({
   value,
   onChange,
   onSend,
+  onTypingChange,
   isSending,
 }: {
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
+  onTypingChange?: (isTyping: boolean) => void;
   isSending: boolean;
 }) {
   const { t } = useI18n();
@@ -30,7 +32,10 @@ export function MessageComposer({
           <SmilePlus size={18} className="text-[var(--text-muted)]" strokeWidth={2} />
           <input
             value={value}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              onChange(event.target.value);
+              onTypingChange?.(event.target.value.trim().length > 0);
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
@@ -39,6 +44,7 @@ export function MessageComposer({
             }}
             placeholder={t("composer.placeholder")}
             className="w-full bg-transparent text-sm text-[var(--text-strong)] outline-none placeholder:text-[var(--text-soft)]"
+            onBlur={() => onTypingChange?.(false)}
           />
         </div>
 
