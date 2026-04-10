@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { MoreHorizontal, Search, Settings2, ShieldCheck } from "lucide-react";
+import { MoreHorizontal, Plus, Search, Settings2, ShieldCheck } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
@@ -18,6 +18,7 @@ export function Sidebar({
   onSelectChat,
   onOpenProfile,
   onOpenChatProfile,
+  onOpenNewRoom,
 }: {
   chats: ChatPreview[];
   selectedChatId: string | null;
@@ -27,6 +28,7 @@ export function Sidebar({
   onSelectChat: (chatId: string) => void;
   onOpenProfile: () => void;
   onOpenChatProfile: (userId: string) => void;
+  onOpenNewRoom: () => void;
 }) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -75,6 +77,14 @@ export function Sidebar({
             className="w-full bg-transparent outline-none placeholder:text-[var(--text-soft)]"
           />
         </label>
+        <button
+          type="button"
+          onClick={onOpenNewRoom}
+          className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-full border border-[var(--panel-border)] text-sm font-medium text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]"
+        >
+          <Plus size={14} />
+          New chat
+        </button>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-1 px-4 pb-4 pt-4">

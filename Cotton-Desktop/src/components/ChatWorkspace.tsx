@@ -18,6 +18,8 @@ export function ChatWorkspace({
   onToggleMute,
   onToggleDeafen,
   onOpenProfile,
+  onEditRoom,
+  onRetryConnection,
   isSending,
   chatError,
   voiceError,
@@ -52,6 +54,8 @@ export function ChatWorkspace({
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onOpenProfile: () => void;
+  onEditRoom?: () => void;
+  onRetryConnection?: () => void;
   isSending: boolean;
   chatError: string | null;
   voiceError: string | null;
@@ -106,8 +110,17 @@ export function ChatWorkspace({
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--chat-surface-bg)]">
         {networkTone ? (
-          <div className="border-b border-[var(--panel-border)] px-7 py-2 text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">
-            {networkTone}
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--panel-border)] px-7 py-2 text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">
+            <span>{networkTone}</span>
+            {onRetryConnection && networkStatus !== "connected" ? (
+              <button
+                type="button"
+                onClick={onRetryConnection}
+                className="rounded-full border border-[var(--panel-border)] px-3 py-1 text-[10px] font-semibold text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]"
+              >
+                Retry
+              </button>
+            ) : null}
           </div>
         ) : null}
         {showQuickActions ? (
@@ -116,6 +129,11 @@ export function ChatWorkspace({
               <button type="button" onClick={onOpenProfile} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
                 Open profile
               </button>
+              {onEditRoom ? (
+                <button type="button" onClick={onEditRoom} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
+                  Edit room
+                </button>
+              ) : null}
               <button type="button" onClick={isInCall ? onLeaveCall : onStartCall} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
                 {isInCall ? "Leave call" : "Start call"}
               </button>
@@ -211,6 +229,11 @@ export function ChatWorkspace({
         <MessageList messages={messages} />
         {chatError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{chatError}</div> : null}
         {voiceError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{voiceError}</div> : null}
+        {networkStatus === "offline" ? (
+          <div className="px-7 pb-3 text-sm text-[var(--text-muted)]">
+            Messages will send again after reconnect. Keep writing locally.
+          </div>
+        ) : null}
         {isInCall && !voiceError && !isVoiceConnected ? (
           <div className="px-7 pb-3 text-sm text-[var(--text-muted)]">
             {voiceConnectionState === "reconnecting" ? "Reconnecting to the room..." : "Connecting voice session..."}

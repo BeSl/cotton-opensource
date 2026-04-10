@@ -1,4 +1,12 @@
 import type {
+  ChatPreviewContactModel as SharedChatPreviewContactModel,
+  ChatPreviewModel as SharedChatPreviewModel,
+  CurrentUserModel as SharedCurrentUserModel,
+  Presence as SharedPresence,
+  ProfileUserModel as SharedProfileUserModel,
+  UiMessageModel as SharedUiMessageModel,
+} from "@cotton/chat-core/presenters";
+import type {
   AuthResponse as SharedAuthResponse,
   LiveKitTokenResponse as SharedLiveKitTokenResponse,
   Message as SharedMessage,
@@ -12,71 +20,18 @@ import type {
   WsEvent as SharedWsEvent,
 } from "@cotton/chat-core/types";
 
-export type Presence = "online" | "away";
+export type Presence = SharedPresence;
 
 export type MessageKind = "text" | "image" | "video" | "audio" | "voice_note" | "file";
 
 export type ThemeMode = "light" | "dark";
 export type Language = "en" | "ru";
 
-export interface CurrentUser {
-  id: string;
-  username: string;
-  email: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  avatarPreviewUrl: string | null;
-  bio: string | null;
-  accentColor: string | null;
-}
-
-export interface ProfileUser {
-  id: string;
-  username: string;
-  email: string | null;
-  displayName: string | null;
-  avatarUrl: string | null;
-  avatarPreviewUrl: string | null;
-  bio: string | null;
-  accentColor: string | null;
-}
-
-export interface Contact {
-  id: string;
-  name: string;
-  username?: string | null;
-  avatarUrl?: string | null;
-  bio?: string | null;
-  accent: Presence;
-  avatarFrom: string;
-  avatarTo: string;
-  verified?: boolean;
-}
-
-export interface ChatPreview {
-  id: string;
-  title: string;
-  subtitle: string;
-  unreadCount: number;
-  hasActions?: boolean;
-  contact: Contact;
-}
-
-export interface Message {
-  id: string;
-  chatId: string;
-  author: "me" | "contact";
-  senderName: string;
-  text: string;
-  kind: MessageKind;
-  mediaUrl?: string | null;
-  fileName?: string | null;
-  mimeType?: string | null;
-  sizeBytes?: number | null;
-  imageVariant?: "beach" | "fruit";
-  sentAt: string;
-  status: "sent" | "delivered" | "read";
-}
+export type CurrentUser = SharedCurrentUserModel;
+export type ProfileUser = SharedProfileUserModel;
+export type Contact = SharedChatPreviewContactModel;
+export type ChatPreview = SharedChatPreviewModel;
+export type Message = SharedUiMessageModel;
 
 export interface AuthFormState {
   username: string;

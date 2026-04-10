@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { AuthScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
 import { ProfilePanel } from "./components/ProfilePanel";
+import { RoomCreateModal } from "./components/RoomCreateModal";
+import { RoomEditModal } from "./components/RoomEditModal";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { useLiveKitVoice } from "./hooks/useLiveKitVoice";
@@ -10,6 +12,11 @@ import { backend } from "./services/backend";
 import { useChatStore } from "./store/useChatStore";
 
 export default function App() {
+  const [isCreateRoomOpen, setCreateRoomOpen] = useState(false);
+  const [isEditRoomOpen, setEditRoomOpen] = useState(false);
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(
+    typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+  );
   const {
     authError,
     chats,
@@ -36,11 +43,14 @@ export default function App() {
     login,
     logout,
     messagesByChatId,
+    roomsById,
     register,
     searchQuery,
     selectedChatId,
     selectChat,
     sendMessage,
+    createDirectChat,
+    createGroupChat,
     setComposerAttachments,
     startCall,
     setComposerValue,
@@ -54,8 +64,11 @@ export default function App() {
     leaveVoice,
     toggleVoiceMute,
     toggleVoiceDeafen,
+    updateChatRoom,
     updateProfile,
     uploadAvatar,
+    addChatMembers,
+    connectRealtime,
   } = useChatStore();
 
   useEffect(() => {
@@ -67,6 +80,7 @@ export default function App() {
   }, [theme]);
 
   const selectedChat = chats.find((chat) => chat.id === selectedChatId) ?? chats[0];
+  const selectedRoom = selectedChat ? roomsById[selectedChat.id] ?? null : null;
   const selectedMessages = selectedChat ? messagesByChatId[selectedChat.id] ?? [] : [];
   const liveKitVoice = useLiveKitVoice({
     token,
@@ -102,6 +116,53 @@ export default function App() {
       window.clearInterval(interval);
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof Notification === "undefined") return;
+    if (Notification.permission === "default") {
+      void Notification.requestPermission().then((permission) => {
+        setNotificationPermission(permission);
+      });
+      return;
+    }
+    setNotificationPermission(Notification.permission);
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser || notificationPermission !== "granted") return;
+
+    const latestContactEntry = Object.entries(messagesByChatId)
+      .flatMap(([chatId, messages]) =>
+        messages
+          .filter((message) => message.author === "contact")
+          .map((message) => ({ chatId, message })),
+      )
+      .at(-1);
+
+    if (!latestContactEntry) return;
+
+    const windowWithMarker = window as typeof window & { __cottonLastDesktopNotification?: string };
+    const notificationKey = `${latestContactEntry.chatId}:${latestContactEntry.message.id}`;
+    if (windowWithMarker.__cottonLastDesktopNotification === notificationKey) return;
+    windowWithMarker.__cottonLastDesktopNotification = notificationKey;
+
+    if (selectedChatId === latestContactEntry.chatId && document.hasFocus()) return;
+
+    const chat = chats.find((entry) => entry.id === latestContactEntry.chatId);
+    const body =
+      latestContactEntry.message.text ||
+      latestContactEntry.message.fileName ||
+      "New attachment";
+    const notification = new Notification(chat?.title || latestContactEntry.message.senderName, {
+      body,
+      tag: notificationKey,
+    });
+    notification.onclick = () => {
+      window.focus();
+      void selectChat(latestContactEntry.chatId);
+      notification.close();
+    };
+  }, [chats, currentUser, messagesByChatId, notificationPermission, selectedChatId, selectChat]);
 
   if (!currentUser) {
     return (
@@ -139,6 +200,7 @@ export default function App() {
               onSelectChat={selectChat}
               onOpenProfile={toggleProfile}
               onOpenChatProfile={(userId) => void openUserProfile(userId)}
+              onOpenNewRoom={() => setCreateRoomOpen(true)}
             />
             <ChatWorkspace
               chat={selectedChat}
@@ -173,6 +235,8 @@ export default function App() {
               voiceAudioHostRef={liveKitVoice.audioHostRef}
               onToggleDeafen={toggleVoiceDeafen}
               onOpenProfile={() => void openUserProfile(selectedChat.contact.id)}
+              onEditRoom={!selectedRoom?.is_direct ? () => setEditRoomOpen(true) : undefined}
+              onRetryConnection={connectRealtime}
               typingLabel={
                 selectedChat?.id
                   ? (typingByChatId[selectedChat.id] ?? []).filter((id) => id !== currentUser.id).length > 0
@@ -197,6 +261,38 @@ export default function App() {
               onSaveProfile={(payload) => void updateProfile(payload)}
               onUploadAvatar={(file) => void uploadAvatar(file)}
             />
+            {token ? (
+              <RoomCreateModal
+                open={isCreateRoomOpen}
+                token={token}
+                currentUserId={currentUser.id}
+                onClose={() => setCreateRoomOpen(false)}
+                onCreateDirect={async (userId) => {
+                  await createDirectChat(userId);
+                  setCreateRoomOpen(false);
+                }}
+                onCreateGroup={async (payload) => {
+                  await createGroupChat(payload);
+                  setCreateRoomOpen(false);
+                }}
+              />
+            ) : null}
+            {token && selectedRoom && !selectedRoom.is_direct ? (
+              <RoomEditModal
+                open={isEditRoomOpen}
+                token={token}
+                room={selectedRoom}
+                onClose={() => setEditRoomOpen(false)}
+                onSave={async (payload) => {
+                  await updateChatRoom(selectedRoom.id, payload);
+                  setEditRoomOpen(false);
+                }}
+                onAddMembers={async (memberIds) => {
+                  await addChatMembers(selectedRoom.id, memberIds);
+                  setEditRoomOpen(false);
+                }}
+              />
+            ) : null}
           </div>
         </motion.section>
       ) : null}

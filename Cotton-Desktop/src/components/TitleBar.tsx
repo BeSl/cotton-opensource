@@ -89,10 +89,12 @@ export function TitleBar({
           className={`rounded-full px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] ${
             backendStatus === "ready"
               ? "bg-emerald-500/12 text-emerald-500"
-              : "bg-rose-500/12 text-rose-500"
+              : backendStatus === "checking"
+                ? "bg-amber-500/12 text-amber-500"
+                : "bg-rose-500/12 text-rose-500"
           }`}
         >
-          {backendStatus === "ready" ? "Online" : "Degraded"}
+          {backendStatus === "ready" ? "Online" : backendStatus === "checking" ? "Checking" : "Degraded"}
         </div>
         <div className="flex items-center gap-1">
           <button
