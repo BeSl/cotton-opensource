@@ -1,0 +1,73 @@
+.shell { display: flex; width: 100vw; height: 100vh; overflow: hidden; background: transparent; color: var(--text-primary); }
+.themeDusk { --accent: #d97706; --accent-soft: rgba(249, 115, 22, 0.18); }
+.densityComfortable .timeline { padding: 20px; }
+.densityComfortable .chatHeader { padding: 22px 24px; }
+.workspace { display: flex; flex: 1; min-width: 0; background: linear-gradient(180deg, rgba(20, 24, 31, 0.72), rgba(15, 19, 26, 0.78)); backdrop-filter: blur(24px) saturate(130%); }
+.main { display: flex; flex: 1; min-width: 0; }
+.chat { display: flex; flex: 1; min-width: 0; flex-direction: column; background: linear-gradient(180deg, rgba(21, 24, 30, 0.72), rgba(16, 20, 26, 0.82)); }
+.threadPanel { width: 320px; border-left: 1px solid var(--glass-border); background: rgba(16, 20, 27, 0.82); backdrop-filter: blur(18px) saturate(130%); display: flex; flex-direction: column; }
+.threadHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: 1px solid var(--glass-border); }
+.threadTitle { font-size: 14px; font-weight: 700; color: var(--text-primary); }
+.threadMeta { font-size: 12px; color: var(--text-secondary); }
+.threadBody { flex: 1; overflow: auto; padding: 12px; }
+.chatHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 18px 20px; border-bottom: 1px solid var(--glass-border); background: linear-gradient(180deg, rgba(34, 40, 54, 0.72), rgba(22, 27, 35, 0.78)); backdrop-filter: blur(22px) saturate(135%); }
+.chatIdentity { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
+.chatHeroAvatar { position: relative; width: 54px; height: 54px; border-radius: 18px; display: grid; place-items: center; background: linear-gradient(135deg, rgba(90, 109, 181, 0.55), rgba(47, 55, 76, 0.82)); color: var(--text-primary); font-size: 14px; font-weight: 700; overflow: hidden; flex-shrink: 0; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+.chatAvatarImage { width: 100%; height: 100%; object-fit: cover; }
+.chatPresenceDot { position: absolute; right: 3px; bottom: 3px; width: 10px; height: 10px; border: 2px solid rgba(17, 22, 29, 0.92); border-radius: 50%; }
+.chatPresenceOnline { background: #34d399; }
+.chatPresenceOffline { background: #64748b; }
+.chatHeroContent { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.chatHeroTopline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.chatTitle { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.chatStatus { color: var(--text-secondary); font-size: 13px; }
+.chatPill { display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08); color: #d9e0ff; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+.chatMetaRow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.chatMetaText { color: var(--text-secondary); font-size: 12px; }
+.chatParticipants { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.participantChip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); color: var(--text-primary); font-size: 12px; max-width: 220px; }
+.participantChip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.participantAvatar { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; background: rgba(94, 112, 170, 0.45); color: #eff2ff; font-size: 10px; font-weight: 700; overflow: hidden; }
+.chatActions { display: flex; gap: 8px; }
+.iconButton { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--glass-border); border-radius: 10px; background: var(--glass-surface); color: var(--text-secondary); backdrop-filter: blur(16px) saturate(135%); }
+.socketStatus { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--glass-border); font-size: 12px; text-transform: capitalize; }
+.socketStatusConnecting, .socketStatusReconnecting { color: #fbbf24; background: rgba(251, 191, 36, 0.1); }
+.socketStatusConnected { color: #4ade80; background: rgba(74, 222, 128, 0.1); }
+.socketStatusOffline { color: #f87171; background: rgba(248, 113, 113, 0.1); }
+.timelineWrap { position: relative; flex: 1; min-height: 0; }
+.timeline { position: relative; flex: 1; height: 100%; overflow: auto; padding: 16px; }
+.virtualRow { content-visibility: auto; contain-intrinsic-size: 96px; }
+.timelineEmpty { display: grid; place-items: center; min-height: 100%; color: var(--text-secondary); font-size: 13px; }
+.dateDivider { display: flex; justify-content: center; margin: 18px 0 14px; }
+.dateDivider span { padding: 6px 10px; border: 1px solid var(--glass-border); border-radius: 999px; background: rgba(255, 255, 255, 0.03); color: var(--text-secondary); font-size: 11px; }
+.unreadDivider { display: flex; justify-content: center; margin: 18px 0 14px; }
+.unreadDivider span { padding: 6px 12px; border-radius: 999px; background: var(--accent-soft, rgba(139, 92, 246, 0.18)); color: var(--text-primary); font-size: 11px; font-weight: 700; }
+.highlightedMessage { border-radius: 18px; background: rgba(147, 197, 253, 0.08); box-shadow: 0 0 0 1px rgba(147, 197, 253, 0.18); }
+.paginationHint { display: flex; justify-content: center; margin-bottom: 12px; color: var(--text-secondary); font-size: 12px; }
+.jumpToLatest { position: absolute; right: 20px; bottom: 92px; z-index: 3; border: 1px solid rgba(139, 92, 246, 0.32); border-radius: 999px; background: rgba(21, 25, 33, 0.92); color: var(--text-primary); padding: 10px 12px; font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22); }
+.composerError { margin: 0 20px 14px; color: var(--danger); font-size: 13px; line-height: 1.4; }
+.emptyState { display: grid; place-items: center; height: 100%; color: var(--text-secondary); }
+.emptyCard { width: min(420px, 100%); padding: 20px; border: 1px solid var(--glass-border); border-radius: 16px; background: var(--glass-panel); backdrop-filter: blur(22px) saturate(130%); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24); }
+.emptyTitle { margin: 0 0 8px; color: var(--text-primary); font-size: 16px; font-weight: 600; }
+.emptyText { margin: 0; font-size: 13px; line-height: 1.5; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.voiceBanner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--glass-border); background: rgba(54, 162, 105, 0.1); }
+.voiceBannerText { color: var(--text-primary); font-size: 12px; font-weight: 600; }
+.voiceBannerMeta { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+.voiceStage { display: grid; place-items: center; flex: 1; padding: 24px; }
+.voiceCard { width: min(560px, 100%); padding: 28px; border-radius: 24px; border: 1px solid var(--glass-border); background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.03)); }
+.voiceCardTitle { font-size: 28px; font-weight: 800; color: var(--text-primary); }
+.voiceCardText { margin-top: 10px; color: var(--text-secondary); font-size: 14px; }
+.voiceAudience { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+.voiceUser { display: inline-flex; align-items: center; padding: 8px 12px; border-radius: 999px; background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border); color: var(--text-primary); font-size: 12px; }
+.voiceControls { display: flex; gap: 10px; margin-top: 22px; }
+.primaryAction, .secondaryAction { height: 40px; padding: 0 14px; border-radius: 12px; font: inherit; cursor: pointer; }
+.primaryAction { border: 0; background: var(--accent); color: white; }
+.secondaryAction { border: 1px solid var(--glass-border); background: rgba(255,255,255,0.04); color: var(--text-primary); }
+.hiddenAudioHost { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+
+@media (max-width: 900px) {
+  .chatHeader { flex-direction: column; align-items: stretch; }
+  .chatActions { justify-content: space-between; }
+  .threadPanel { display: none; }
+}

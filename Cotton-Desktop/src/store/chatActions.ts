@@ -1,0 +1,281 @@
+import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
+import { createIdempotencyKey, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
+import { translate, translateError } from "../i18n/translate";
+import { backend } from "../services/backend";
+import { buildChats, mergeRoom } from "./state";
+import type { ChatActionContext, ChatActionSlice } from "./types";
+
+function makeTypingCommand(chatId: string, isTyping: boolean) {
+  return {
+    kind: "typing" as const,
+    typing: {
+      room_id: chatId,
+      is_typing: isTyping,
+    },
+  };
+}
+
+export function createChatActions({ set, get }: ChatActionContext): ChatActionSlice<
+  | "selectChat"
+  | "setSearchQuery"
+  | "setComposerValue"
+  | "setComposerAttachments"
+  | "setTyping"
+  | "sendMessage"
+  | "createDirectChat"
+  | "createGroupChat"
+  | "updateChatRoom"
+  | "addChatMembers"
+  | "startCall"
+  | "leaveVoice"
+  | "toggleVoiceMute"
+  | "toggleVoiceDeafen"
+  | "toggleTheme"
+  | "setLanguage"
+> {
+  return {
+    selectChat: async (chatId) => {
+      const { token, currentUser } = get();
+      set((state) => ({
+        selectedChatId: chatId,
+        chats: state.chats.map((chat) => (chat.id === chatId ? { ...chat, unreadCount: 0 } : chat)),
+      }));
+
+      if (!token || !currentUser) return;
+
+      const messages = await backend.getMessages(token, chatId);
+      set((state) => ({
+        messagesByChatId: {
+          ...state.messagesByChatId,
+          [chatId]: messages.reverse().map((message) => mapMessageToUiMessage(message, currentUser.id, backend.resolveMediaUrl)),
+        },
+      }));
+
+      const pendingIds = getPendingReceiptMessageIds(messages, currentUser.id);
+      if (pendingIds.length > 0) {
+        void backend.markMessagesDelivered(token, chatId, pendingIds).catch(() => undefined);
+        void backend.markMessagesRead(token, chatId, pendingIds).catch(() => undefined);
+      }
+    },
+
+    setSearchQuery: (value) => set({ searchQuery: value }),
+    setComposerValue: (value) => set({ composerValue: value }),
+    setComposerAttachments: (files) => set({ composerAttachments: files.slice(0, 4) }),
+
+    setTyping: (chatId, isTyping) => {
+      const { ws } = get();
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify(makeTypingCommand(chatId, isTyping)));
+    },
+
+    sendMessage: async () => {
+      const { composerValue, composerAttachments, selectedChatId, token, currentUser, language, isSending } = get();
+      const text = composerValue.trim();
+      if (isSending || (!text && composerAttachments.length === 0) || !selectedChatId || !token || !currentUser) return;
+
+      const payloadSignature = JSON.stringify({
+        chatId: selectedChatId,
+        text,
+        attachments: composerAttachments.map((file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+          lastModified: file.lastModified,
+        })),
+      });
+      const existingPending = get().pendingSendIdempotencyByChatId[selectedChatId];
+      const idempotencyKey =
+        existingPending?.signature === payloadSignature
+          ? existingPending.key
+          : createIdempotencyKey(`msg:${selectedChatId}`);
+
+      set({ isSending: true, composerValue: "", composerAttachments: [], chatError: null });
+      try {
+        set((state) => ({
+          pendingSendIdempotencyByChatId: {
+            ...state.pendingSendIdempotencyByChatId,
+            [selectedChatId]: { key: idempotencyKey, signature: payloadSignature },
+          },
+        }));
+
+        const uploadedAttachments = composerAttachments.length
+          ? await Promise.all(
+              composerAttachments.map(async (file) => (await backend.uploadAttachment(token, selectedChatId, file)).attachment),
+            )
+          : [];
+        const inferredType =
+          uploadedAttachments[0]?.kind ??
+          (composerAttachments[0]?.name.startsWith("voice-note-") ? "voice_note" : "text");
+        const nextMessage = await backend.sendMessage(
+          token,
+          selectedChatId,
+          {
+            content: text,
+            message_type: uploadedAttachments.length ? inferredType : "text",
+            attachments: uploadedAttachments,
+          },
+          { idempotencyKey },
+        );
+
+        set((state) => ({
+          isSending: false,
+          pendingSendIdempotencyByChatId: Object.fromEntries(
+            Object.entries(state.pendingSendIdempotencyByChatId).filter(([chatId]) => chatId !== selectedChatId),
+          ),
+          messagesByChatId: {
+            ...state.messagesByChatId,
+            [selectedChatId]: (state.messagesByChatId[selectedChatId] ?? []).some((message) => message.id === nextMessage.id)
+              ? state.messagesByChatId[selectedChatId] ?? []
+              : [...(state.messagesByChatId[selectedChatId] ?? []), mapMessageToUiMessage(nextMessage, currentUser.id, backend.resolveMediaUrl)],
+          },
+        }));
+      } catch (error) {
+        set({
+          isSending: false,
+          composerValue: text,
+          composerAttachments,
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+      }
+    },
+
+    createDirectChat: async (userId) => {
+      const { token, language } = get();
+      if (!token) return;
+
+      try {
+        const room = await backend.createDirectRoom(token, userId, {
+          idempotencyKey: createIdempotencyKey(`room:direct:${userId}`),
+        });
+        const roomsById = mergeRoom(get().roomsById, room);
+        set({
+          roomsById,
+          chats: buildChats(roomsById, language),
+          selectedChatId: room.id,
+          chatError: null,
+        });
+        await get().selectChat(room.id);
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
+    createGroupChat: async ({ name, topic, memberIds, iconUrl }) => {
+      const { token, language } = get();
+      if (!token) return;
+
+      try {
+        const room = await backend.createRoom(
+          token,
+          {
+            name: name.trim(),
+            topic: topic.trim() || undefined,
+            is_direct: false,
+            member_ids: memberIds,
+            room_kind: "group",
+            icon_url: iconUrl?.trim() || undefined,
+          },
+          { idempotencyKey: createIdempotencyKey(`room:create:group:${name.trim()}`) },
+        );
+        const roomsById = mergeRoom(get().roomsById, room);
+        set({
+          roomsById,
+          chats: buildChats(roomsById, language),
+          selectedChatId: room.id,
+          chatError: null,
+        });
+        await get().selectChat(room.id);
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
+    updateChatRoom: async (roomId, payload) => {
+      const { token, language } = get();
+      if (!token) return;
+
+      try {
+        const room = await backend.updateRoom(
+          token,
+          roomId,
+          {
+            name: payload.name.trim(),
+            topic: payload.topic.trim() || undefined,
+          },
+          { idempotencyKey: createIdempotencyKey(`room:update:${roomId}`) },
+        );
+        const roomsById = mergeRoom(get().roomsById, room);
+        set({
+          roomsById,
+          chats: buildChats(roomsById, language),
+          chatError: null,
+        });
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
+    addChatMembers: async (roomId, memberIds) => {
+      const { token, language } = get();
+      if (!token) return;
+
+      try {
+        const room = await backend.addRoomMembers(token, roomId, memberIds, {
+          idempotencyKey: createIdempotencyKey(`room:add-members:${roomId}`),
+        });
+        const roomsById = mergeRoom(get().roomsById, room);
+        set({
+          roomsById,
+          chats: buildChats(roomsById, language),
+          chatError: null,
+        });
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
+    startCall: async () => {
+      const { selectedChatId } = get();
+      if (!selectedChatId) return;
+      set({ voiceRoomId: selectedChatId, voiceError: null, chatError: null });
+    },
+
+    leaveVoice: () => set({ voiceRoomId: null, voiceError: null }),
+    toggleVoiceMute: () => set((state) => ({ isVoiceMuted: !state.isVoiceMuted })),
+    toggleVoiceDeafen: () => set((state) => ({ isVoiceDeafened: !state.isVoiceDeafened })),
+    toggleTheme: () => set((state) => ({ theme: state.theme === "light" ? "dark" : "light" })),
+    setLanguage: (language) =>
+      set((state) => ({
+        language,
+        chats: buildChats(state.roomsById, language),
+        authError: state.authError ? translateError(language, state.authError) : state.authError,
+      })),
+  };
+}

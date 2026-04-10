@@ -1,0 +1,4 @@
+packages:
+  - "frontend-simple"
+  - "Cotton-Desktop"
+  - "packages/*"

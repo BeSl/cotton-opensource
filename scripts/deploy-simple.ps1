@@ -1,0 +1,262 @@
+param(
+  [string]$ServerHost = "45.131.214.96",
+  [int]$ServerPort = 22,
+  [string]$ServerUser = "root",
+  [string]$ServerPassword = "mzN3QBj8jeB3",
+  [string]$BackendDeployPath = "/opt/cotton-backend-simple",
+  [string]$FrontendDeployPath = "/opt/cotton-frontend-simple"
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$backendArchive = Join-Path $repoRoot "backend-simple-upload.tar.gz"
+$frontendArchive = Join-Path $repoRoot "frontend-simple-dist-upload.tar.gz"
+
+Write-Host "==> Building frontend-simple"
+pnpm --dir (Join-Path $repoRoot "frontend-simple") build
+
+Write-Host "==> Checking backend-simple"
+cargo check --manifest-path (Join-Path $repoRoot "backend-simple\Cargo.toml")
+
+Write-Host "==> Creating deployment archives"
+tar -czf $backendArchive --exclude=backend-simple/target --exclude=backend-simple/.git --exclude=backend-simple/.idea -C $repoRoot backend-simple
+tar -czf $frontendArchive -C (Join-Path $repoRoot "frontend-simple") dist
+
+Write-Host "==> Ensuring Paramiko is available"
+python -c "import paramiko" 2>$null
+if ($LASTEXITCODE -ne 0) {
+  python -m pip install --user paramiko
+}
+
+$pythonScript = @"
+import paramiko
+import secrets
+from textwrap import dedent
+
+HOST = r"$ServerHost"
+PORT = int($ServerPort)
+USER = r"$ServerUser"
+PASSWORD = r"$ServerPassword"
+BACKEND_ARCHIVE = r"$backendArchive"
+FRONTEND_ARCHIVE = r"$frontendArchive"
+BACKEND_PATH = r"$BackendDeployPath"
+FRONTEND_PATH = r"$FrontendDeployPath"
+
+client = paramiko.SSHClient()
+client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+client.connect(HOST, port=PORT, username=USER, password=PASSWORD, timeout=20)
+
+sftp = client.open_sftp()
+sftp.put(BACKEND_ARCHIVE, "/root/backend-simple-upload.tar.gz")
+sftp.put(FRONTEND_ARCHIVE, "/root/frontend-simple-dist-upload.tar.gz")
+sftp.close()
+
+livekit_api_key = "cotton_" + secrets.token_hex(12)
+livekit_api_secret = secrets.token_urlsafe(36)
+livekit_url = f"ws://{HOST}:7880"
+dockerfile_contents = dedent('''
+FROM rust:bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    pkg-config libssl-dev build-essential ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY source/backend-simple/ /app/
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=build /app/target/release/cotton-backend /usr/local/bin/cotton-backend
+EXPOSE 8008
+CMD ["/usr/local/bin/cotton-backend"]
+''').strip() + "\n"
+frontend_server_script = dedent('''
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+import os
+
+DIST_DIR = Path("/opt/cotton-frontend-simple/dist")
+PORT = 4174
+
+class SpaHandler(SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        parsed = urlparse(path)
+        clean = unquote(parsed.path.lstrip("/"))
+        return str(DIST_DIR / clean)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        target = DIST_DIR / parsed.path.lstrip("/")
+        if parsed.path in ("/", ""):
+            self.path = "/index.html"
+            return super().do_GET()
+        if target.exists() and target.is_file():
+            return super().do_GET()
+        if "." not in Path(parsed.path).name:
+            self.path = "/index.html"
+            return super().do_GET()
+        return super().do_GET()
+
+    def do_HEAD(self):
+        parsed = urlparse(self.path)
+        target = DIST_DIR / parsed.path.lstrip("/")
+        if parsed.path in ("/", ""):
+            self.path = "/index.html"
+            return super().do_HEAD()
+        if target.exists() and target.is_file():
+            return super().do_HEAD()
+        if "." not in Path(parsed.path).name:
+            self.path = "/index.html"
+            return super().do_HEAD()
+        return super().do_HEAD()
+
+if __name__ == "__main__":
+    os.chdir(DIST_DIR)
+    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), SpaHandler)
+    httpd.serve_forever()
+''').strip() + "\n"
+frontend_service_contents = dedent('''
+[Unit]
+Description=Cotton Simple Frontend Static Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/cotton-frontend-simple
+ExecStart=/usr/bin/python3 /opt/cotton-frontend-simple/serve.py
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target
+''').strip() + "\n"
+livekit_config = f'''
+port: 7880
+log_level: info
+rtc:
+  tcp_port: 7881
+  port_range_start: 50100
+  port_range_end: 50200
+  use_external_ip: true
+keys:
+  {livekit_api_key}: {livekit_api_secret}
+webhook:
+  api_key: "{livekit_api_key}"
+  urls:
+    - "http://backend:8008/api/v1/livekit/webhook"
+'''.strip()
+compose_override = f'''
+services:
+  backend:
+    environment:
+      LIVEKIT_URL: "{livekit_url}"
+      LIVEKIT_HEALTH_URL: "http://livekit:7880"
+      LIVEKIT_API_KEY: "{livekit_api_key}"
+      LIVEKIT_API_SECRET: "{livekit_api_secret}"
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: cotton-simple-livekit
+    restart: unless-stopped
+    environment:
+      LIVEKIT_CONFIG: |
+{chr(10).join("        " + line for line in livekit_config.splitlines())}
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "50100-50200:50100-50200/udp"
+''' 
+
+compose_storage_override = '''
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: cotton-simple-redis
+    restart: unless-stopped
+  backend:
+    environment:
+      REDIS_URL: redis://redis:6379/
+      UPLOAD_DIR: /data/uploads
+      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://localhost:1420"
+    volumes:
+      - /opt/cotton-backend-simple/uploads:/data/uploads
+'''.strip()
+
+commands = [
+    "set -e",
+    f"mkdir -p {BACKEND_PATH}/source",
+    f"mkdir -p {BACKEND_PATH}/uploads",
+    f"rm -rf {BACKEND_PATH}/source/backend-simple",
+    f"cd {BACKEND_PATH}/source",
+    "tar -xzf /root/backend-simple-upload.tar.gz",
+    f"mkdir -p {FRONTEND_PATH}",
+    f"rm -rf {FRONTEND_PATH}/dist",
+    f"cd {FRONTEND_PATH}",
+    "tar -xzf /root/frontend-simple-dist-upload.tar.gz",
+    "systemctl restart cotton-frontend-simple.service",
+]
+
+stdin, stdout, stderr = client.exec_command("bash -lc " + repr("; ".join(commands)), timeout=1800)
+print(stdout.read().decode("utf-8", errors="ignore"))
+err = stderr.read().decode("utf-8", errors="ignore")
+if err:
+    print(err)
+
+sftp = client.open_sftp()
+with sftp.file(f"{BACKEND_PATH}/Dockerfile", "w") as remote_file:
+    remote_file.write(dockerfile_contents)
+with sftp.file(f"{BACKEND_PATH}/compose.livekit.generated.yml", "w") as remote_file:
+    remote_file.write(compose_override)
+with sftp.file(f"{BACKEND_PATH}/compose.storage.generated.yml", "w") as remote_file:
+    remote_file.write(compose_storage_override)
+with sftp.file(f"{FRONTEND_PATH}/serve.py", "w") as remote_file:
+    remote_file.write(frontend_server_script)
+with sftp.file("/etc/systemd/system/cotton-frontend-simple.service", "w") as remote_file:
+    remote_file.write(frontend_service_contents)
+sftp.close()
+
+deploy_commands = [
+    "set -e",
+    f"cd {BACKEND_PATH}",
+    "systemctl daemon-reload",
+    "systemctl restart cotton-frontend-simple.service",
+    "docker compose -f compose.yml -f compose.storage.generated.yml -f compose.livekit.generated.yml up -d --build",
+    "echo === Services ===",
+    "docker ps -a --format 'table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}' | grep cotton || true",
+    "echo",
+    "echo === Health ===",
+    "curl -sS http://127.0.0.1:8008/health",
+    "echo",
+    "echo === Upload Dir ===",
+    f"ls -la {BACKEND_PATH}/uploads || true",
+    "echo",
+    "echo === LiveKit ===",
+    "docker ps --filter name=cotton-simple-livekit --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}' || true",
+    "echo",
+    "curl -I http://127.0.0.1:7880/ || true",
+    "echo",
+    "echo === Frontend ===",
+    "curl -I http://127.0.0.1:4174/ || true",
+    "rm -f /root/backend-simple-upload.tar.gz /root/frontend-simple-dist-upload.tar.gz",
+]
+
+stdin, stdout, stderr = client.exec_command("bash -lc " + repr("; ".join(deploy_commands)), timeout=1800)
+print(stdout.read().decode("utf-8", errors="ignore"))
+err = stderr.read().decode("utf-8", errors="ignore")
+if err:
+    print(err)
+client.close()
+"@
+
+Write-Host "==> Uploading and deploying on server"
+$pythonScript | python -
+
+Write-Host "==> Cleaning local archives"
+Remove-Item -LiteralPath $backendArchive -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $frontendArchive -ErrorAction SilentlyContinue
+
+Write-Host "==> Deploy finished"

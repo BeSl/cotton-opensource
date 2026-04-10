@@ -53,6 +53,13 @@ async fn register(
 
     // Generate token
     let token = create_token(user.id, &state.config.jwt_secret)?;
+    tracing::info!(
+        audit_event = "register",
+        user_id = %user.id,
+        username = %user.username,
+        email = %user.email,
+        "audit"
+    );
 
     Ok(Json(AuthResponse { token, user }))
 }
@@ -75,6 +82,12 @@ async fn login(
 
     // Generate token
     let token = create_token(user.id, &state.config.jwt_secret)?;
+    tracing::info!(
+        audit_event = "login",
+        user_id = %user.id,
+        username = %user.username,
+        "audit"
+    );
 
     Ok(Json(AuthResponse { token, user }))
 }

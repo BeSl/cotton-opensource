@@ -1,0 +1,14 @@
+{
+  "name": "@cotton/chat-core",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    "./client": "./src/client.ts",
+    "./domain": "./src/domain.ts",
+    "./presenters": "./src/presenters.ts",
+    "./realtime": "./src/realtime.ts",
+    "./types": "./src/types.ts",
+    ".": "./src/index.ts"
+  }
+}

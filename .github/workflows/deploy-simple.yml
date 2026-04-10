@@ -1,0 +1,198 @@
+name: Deploy Simple Stack
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - nsvl
+    paths:
+      - "backend-simple/**"
+      - "frontend-simple/**"
+      - ".github/workflows/deploy-simple.yml"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        working-directory: frontend-simple
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        working-directory: frontend-simple
+        run: pnpm build
+
+      - name: Check backend
+        working-directory: backend-simple
+        run: cargo check
+
+      - name: Create deployment archives
+        run: |
+          tar -czf backend-simple-upload.tar.gz \
+            --exclude=backend-simple/target \
+            --exclude=backend-simple/.git \
+            --exclude=backend-simple/.idea \
+            backend-simple
+          tar -czf frontend-simple-dist-upload.tar.gz -C frontend-simple dist
+
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass
+
+      - name: Upload archives to server
+        env:
+          SERVER_HOST: ${{ secrets.COTTON_SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.COTTON_SERVER_PORT }}
+          SERVER_USER: ${{ secrets.COTTON_SERVER_USER }}
+          SERVER_PASSWORD: ${{ secrets.COTTON_SERVER_PASSWORD }}
+        run: |
+          sshpass -p "$SERVER_PASSWORD" scp -P "$SERVER_PORT" -o StrictHostKeyChecking=no \
+            backend-simple-upload.tar.gz frontend-simple-dist-upload.tar.gz \
+            "$SERVER_USER@$SERVER_HOST:/root/"
+
+      - name: Deploy on server
+        env:
+          SERVER_HOST: ${{ secrets.COTTON_SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.COTTON_SERVER_PORT }}
+          SERVER_USER: ${{ secrets.COTTON_SERVER_USER }}
+          SERVER_PASSWORD: ${{ secrets.COTTON_SERVER_PASSWORD }}
+        run: |
+          sshpass -p "$SERVER_PASSWORD" ssh -p "$SERVER_PORT" -o StrictHostKeyChecking=no "$SERVER_USER@$SERVER_HOST" <<'EOF'
+          set -e
+          mkdir -p /opt/cotton-backend-simple/source
+          rm -rf /opt/cotton-backend-simple/source/backend-simple
+          cd /opt/cotton-backend-simple/source
+          tar -xzf /root/backend-simple-upload.tar.gz
+
+          cd /opt/cotton-backend-simple
+          docker compose -f compose.yml up -d --build
+
+          mkdir -p /opt/cotton-frontend-simple
+          rm -rf /opt/cotton-frontend-simple/dist
+          cd /opt/cotton-frontend-simple
+          tar -xzf /root/frontend-simple-dist-upload.tar.gz
+
+          systemctl restart cotton-frontend-simple.service
+          rm -f /root/backend-simple-upload.tar.gz /root/frontend-simple-dist-upload.tar.gz
+          EOF
+
+      - name: Verify deployment and print logs
+        env:
+          SERVER_HOST: ${{ secrets.COTTON_SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.COTTON_SERVER_PORT }}
+          SERVER_USER: ${{ secrets.COTTON_SERVER_USER }}
+          SERVER_PASSWORD: ${{ secrets.COTTON_SERVER_PASSWORD }}
+        run: |
+          sshpass -p "$SERVER_PASSWORD" ssh -p "$SERVER_PORT" -o StrictHostKeyChecking=no "$SERVER_USER@$SERVER_HOST" <<'EOF'
+          set -e
+          echo "=== Services ==="
+          docker ps -a --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}" | grep cotton || true
+          echo
+          echo "=== Frontend Service ==="
+          systemctl status cotton-frontend-simple.service --no-pager || true
+          echo
+          echo "=== Ports ==="
+          ss -tulpn | grep -E ":4174 |:8008 " || true
+          echo
+          echo "=== HTTP Health ==="
+          curl -I http://45.131.214.96/health || true
+          echo
+          echo "=== HTTP Frontend ==="
+          curl -I http://45.131.214.96/ || true
+          echo
+          echo "=== Backend Logs ==="
+          docker logs --tail 50 cotton-simple-backend || true
+          EOF
+
+      - name: Smoke test receipts API
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+          import uuid
+
+          base = "http://45.131.214.96"
+          suffix = uuid.uuid4().hex[:8]
+
+          user1 = {
+              "username": f"gha_receipt_a_{suffix}",
+              "email": f"gha_receipt_a_{suffix}@example.com",
+              "password": "SmokePass123!",
+              "display_name": "GHA Receipt A",
+          }
+          user2 = {
+              "username": f"gha_receipt_b_{suffix}",
+              "email": f"gha_receipt_b_{suffix}@example.com",
+              "password": "SmokePass123!",
+              "display_name": "GHA Receipt B",
+          }
+
+          def req(path, method="GET", body=None, token=None):
+              data = json.dumps(body).encode() if body is not None else None
+              request = urllib.request.Request(f"{base}{path}", data=data, method=method)
+              request.add_header("Content-Type", "application/json")
+              if token:
+                  request.add_header("Authorization", f"Bearer {token}")
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  raw = response.read().decode()
+                  return response.status, json.loads(raw) if raw else {}
+
+          _, auth1 = req("/api/v1/auth/register", "POST", user1)
+          _, auth2 = req("/api/v1/auth/register", "POST", user2)
+          _, room = req("/api/v1/rooms/direct", "POST", {"user_id": auth2["user"]["id"]}, auth1["token"])
+          _, message = req(
+              f"/api/v1/messages/{room['id']}",
+              "POST",
+              {"content": "workflow smoke receipt", "message_type": "text"},
+              auth1["token"],
+          )
+
+          message_id = message["id"]
+          _, _ = req(
+              f"/api/v1/messages/{room['id']}/receipts/delivered",
+              "POST",
+              {"message_ids": [message_id]},
+              auth2["token"],
+          )
+          _, after_delivered = req(f"/api/v1/messages/{room['id']}", "GET", token=auth1["token"])
+          delivered_receipt = next(item for item in after_delivered if item["id"] == message_id)["receipts"]
+
+          if delivered_receipt["delivered_count"] < 1:
+              raise SystemExit(f"Delivered receipt not updated: {delivered_receipt}")
+
+          _, _ = req(
+              f"/api/v1/messages/{room['id']}/receipts/read",
+              "POST",
+              {"message_ids": [message_id]},
+              auth2["token"],
+          )
+          _, after_read = req(f"/api/v1/messages/{room['id']}", "GET", token=auth1["token"])
+          read_receipt = next(item for item in after_read if item["id"] == message_id)["receipts"]
+
+          if read_receipt["read_count"] < 1:
+              raise SystemExit(f"Read receipt not updated: {read_receipt}")
+
+          print(json.dumps({
+              "room_id": room["id"],
+              "message_id": message_id,
+              "delivered_receipt": delivered_receipt,
+              "read_receipt": read_receipt,
+          }, ensure_ascii=False, indent=2))
+          PY

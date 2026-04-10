@@ -1,0 +1,13 @@
+.sidebar { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 56px; height: 100%; padding: 12px 8px; background: linear-gradient(180deg, rgba(12, 15, 20, 0.76), rgba(16, 19, 25, 0.84)); border-right: 1px solid var(--glass-border); backdrop-filter: blur(26px) saturate(145%); box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.03); }
+.brand { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: rgba(42, 49, 64, 0.72); color: var(--text-primary); font-size: 14px; font-weight: 700; backdrop-filter: blur(18px) saturate(135%); }
+.brandImage { width: 24px; height: 24px; object-fit: contain; }
+.serverRail { display: flex; flex-direction: column; gap: 8px; width: 100%; align-items: center; }
+.serverItem { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--glass-border); border-radius: 14px; background: rgba(255, 255, 255, 0.04); color: var(--text-secondary); cursor: pointer; overflow: hidden; }
+.serverItemActive { background: var(--accent-soft); color: var(--text-primary); border-color: rgba(255, 255, 255, 0.12); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04); }
+.serverImage { width: 100%; height: 100%; object-fit: cover; }
+.nav { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.item { display: grid; place-items: center; width: 100%; height: 40px; border: 0; border-radius: 12px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.item:hover { background: rgba(139, 92, 246, 0.08); color: var(--text-primary); }
+.itemActive { background: rgba(139, 92, 246, 0.16); color: var(--accent); }
+.spacer { flex: 1; }
+.profile { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--glass-border); background: var(--glass-panel); color: var(--text-primary); font-size: 12px; font-weight: 700; backdrop-filter: blur(16px) saturate(130%); }

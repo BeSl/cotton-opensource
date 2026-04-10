@@ -1,16 +1,11 @@
-use crate::{error::AppError, models::User};
+use crate::error::AppError;
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
 };
 use axum::{
     extract::FromRequestParts,
-    http::{request::Parts, StatusCode},
-    RequestPartsExt,
-};
-use axum_extra::{
-    headers::{authorization::Bearer, Authorization},
-    TypedHeader,
+    http::{header, request::Parts},
 };
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -70,33 +65,24 @@ pub fn verify_token(token: &str, secret: &str) -> Result<Claims, AppError> {
 
 pub struct AuthUser(pub Uuid);
 
-#[axum::async_trait]
-impl<S> FromRequestParts<S> for AuthUser
-where
-    S: Send + Sync,
-{
-    type Rejection = (StatusCode, String);
+impl FromRequestParts<crate::AppState> for AuthUser {
+    type Rejection = AppError;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let TypedHeader(Authorization(bearer)) = parts
-            .extract::<TypedHeader<Authorization<Bearer>>>()
-            .await
-            .map_err(|_| {
-                (
-                    StatusCode::UNAUTHORIZED,
-                    "Missing authorization header".to_string(),
-                )
-            })?;
+    async fn from_request_parts(parts: &mut Parts, state: &crate::AppState) -> Result<Self, Self::Rejection> {
+        let auth_header = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| AppError::Auth("Missing authorization header".to_string()))?;
 
-        let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "change-me-in-production".to_string());
-        
-        let claims = verify_token(bearer.token(), &secret).map_err(|e| {
-            (StatusCode::UNAUTHORIZED, e.to_string())
-        })?;
+        let bearer = auth_header
+            .strip_prefix("Bearer ")
+            .ok_or_else(|| AppError::Auth("Invalid authorization header".to_string()))?;
 
-        let user_id = Uuid::parse_str(&claims.sub).map_err(|_| {
-            (StatusCode::UNAUTHORIZED, "Invalid user ID".to_string())
-        })?;
+        let claims = verify_token(bearer, &state.config.jwt_secret)?;
+
+        let user_id =
+            Uuid::parse_str(&claims.sub).map_err(|_| AppError::Auth("Invalid user ID".to_string()))?;
 
         Ok(AuthUser(user_id))
     }
