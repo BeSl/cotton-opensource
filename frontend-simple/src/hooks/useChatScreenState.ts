@@ -1,8 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createDirectRoom, getRoom, getRooms } from "../api/rooms";
-import { getMessagesPage, markMessagesDelivered, markMessagesRead, sendMessage, uploadAttachment } from "../api/messages";
-import { getUserById } from "../api/users";
-import { toFriendlyError } from "../api/client";
+import { backend, toFriendlyError } from "../services/backend";
 import type { Message, PresenceState, Room, User } from "../types/models";
 
 const PAGE_SIZE = 40;
@@ -90,7 +87,7 @@ export function useChatScreenState({
     async function loadChats() {
       setRoomsLoading(true);
       try {
-        const nextRooms = await getRooms(currentToken);
+        const nextRooms = await backend.getRooms(currentToken);
         setRooms(sortChats(nextRooms));
         const firstServer = nextRooms.find((room) => room.room_kind === "server") ?? null;
         const firstRoom = nextRooms.find((room) => room.room_kind !== "server") ?? null;
@@ -105,7 +102,7 @@ export function useChatScreenState({
 
   useEffect(() => {
     if (!selectedRoomId) return;
-    void getRoom(currentToken, selectedRoomId)
+    void backend.getRoom(currentToken, selectedRoomId)
       .then((room) => {
         setRooms((current) => sortChats(current.map((entry) => (entry.id === room.id ? { ...entry, ...room } : entry))));
       })
@@ -150,7 +147,7 @@ export function useChatScreenState({
     else setPagingRoomId(roomId);
     try {
       const oldest = (messages[roomId] ?? [])[0];
-      const page = await getMessagesPage(currentToken, roomId, {
+      const page = await backend.getMessagesPage(currentToken, roomId, {
         limit: PAGE_SIZE,
         before_created_at: mode === "prepend" ? oldest?.created_at : undefined,
         before_id: mode === "prepend" ? oldest?.id : undefined,
@@ -160,8 +157,8 @@ export function useChatScreenState({
       setRoomHasMore((current) => ({ ...current, [roomId]: page.length >= PAGE_SIZE }));
       if (mode === "replace") {
         const incomingIds = ordered.filter((message) => message.sender_id !== currentUser.id).map((message) => message.id);
-        await markMessagesDelivered(currentToken, roomId, incomingIds);
-        await markMessagesRead(currentToken, roomId, incomingIds);
+        await backend.markMessagesDelivered(currentToken, roomId, incomingIds);
+        await backend.markMessagesRead(currentToken, roomId, incomingIds);
         const now = new Date().toISOString();
         setLocalLastReadAt(roomId, now);
         setRooms((current) => current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now } : room));
@@ -260,9 +257,9 @@ export function useChatScreenState({
 
     try {
       const uploadedAttachments = hasAttachments
-        ? await Promise.all(payload.attachments.map(async (file) => (await uploadAttachment(currentToken, roomId, file)).attachment))
+        ? await Promise.all(payload.attachments.map(async (file) => (await backend.uploadAttachment(currentToken, roomId, file)).attachment))
         : [];
-      const message = await sendMessage(currentToken, roomId, {
+      const message = await backend.sendMessage(currentToken, roomId, {
         content: text,
         message_type: hasAttachments ? payload.messageType : "text",
         attachments: uploadedAttachments,
@@ -299,7 +296,7 @@ export function useChatScreenState({
     setRooms((current) => current.map((entry) => entry.id === roomId ? { ...entry, unread_count: 0, last_read_at: now } : entry));
     if (room?.room_kind !== "server_voice") {
       const incomingIds = (messages[roomId] ?? []).filter((message) => message.sender_id !== currentUser.id).map((message) => message.id);
-      await markMessagesRead(currentToken, roomId, incomingIds);
+      await backend.markMessagesRead(currentToken, roomId, incomingIds);
     }
   }
 
@@ -307,7 +304,7 @@ export function useChatScreenState({
     setSelectedProfileUser(targetUser);
     const existingRoom = rooms.find((room) => room.is_direct && room.direct_user?.id === targetUser.id);
     if (existingRoom) return void handleSelectChat(existingRoom.id);
-    const created = await createDirectRoom(currentToken, targetUser.id);
+    const created = await backend.createDirectRoom(currentToken, targetUser.id);
     setRooms((current) => sortChats([created, ...current.filter((entry) => entry.id !== created.id)]));
     await handleSelectChat(created.id);
   }
@@ -323,7 +320,7 @@ export function useChatScreenState({
       return;
     }
     try {
-      const nextUser = await getUserById(currentToken, userId);
+      const nextUser = await backend.getUserById(currentToken, userId);
       userDirectoryRef.current.set(userId, nextUser);
       setSelectedProfileUser(nextUser);
     } catch {

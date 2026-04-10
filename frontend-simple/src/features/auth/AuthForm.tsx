@@ -1,8 +1,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import styles from "./AuthForm.module.scss";
-import { login, register } from "../../api/auth";
-import { toFriendlyError } from "../../api/client";
+import { backend, toFriendlyError } from "../../services/backend";
 import { useAppStore } from "../../store/useAppStore";
 
 type AuthMode = "login" | "register";
@@ -31,8 +30,8 @@ export function AuthForm() {
     try {
       const auth =
         mode === "login"
-          ? await login({ username: username.trim(), password })
-          : await register({
+          ? await backend.login(username.trim(), password)
+          : await backend.register({
               username: username.trim(),
               email: email.trim(),
               password,

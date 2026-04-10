@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import styles from "./NewChatModal.module.scss";
-import { createDirectRoom, createRoom } from "../../api/rooms";
-import { getUsers } from "../../api/users";
+import { backend } from "../../services/backend";
 import type { Room, User } from "../../types/models";
 
 interface NewChatModalProps {
@@ -53,7 +52,7 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
     async function searchUsers() {
       setLoading(true);
       try {
-        const users = await getUsers(token, query);
+        const users = await backend.getUsers(token, query);
         if (!cancelled) setResults(users);
       } catch (error) {
         if (!cancelled) setStatus(error instanceof Error ? error.message : "Failed to search users");
@@ -96,7 +95,7 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
     setLoading(true);
     setStatus(null);
     try {
-      const room = await createRoom(token, {
+      const room = await backend.createRoom(token, {
         name: chatName.trim(),
         topic: chatTopic.trim(),
         is_direct: false,
@@ -117,7 +116,7 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
     setLoading(true);
     setStatus(null);
     try {
-      const room = await createDirectRoom(token, user.id);
+      const room = await backend.createDirectRoom(token, user.id);
       onCreated(ensureRoomShape(room));
       onClose();
     } catch (error) {

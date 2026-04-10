@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getLiveKitRoomToken } from "../api/livekit";
+import { backend } from "../services/backend";
 
 type LiveKitModule = typeof import("livekit-client");
 type LiveKitRoom = import("livekit-client").Room;
@@ -57,7 +57,7 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, inputDeviceId }
 
     async function connect() {
       try {
-        const credentials = await getLiveKitRoomToken(token, currentRoomId);
+        const credentials = await backend.createLiveKitToken(token, currentRoomId);
         if (cancelled) return;
         const livekit = (await import("livekit-client")) as LiveKitModule;
         if (cancelled) return;

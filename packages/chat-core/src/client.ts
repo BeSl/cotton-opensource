@@ -21,12 +21,54 @@ export class ChatApiError extends Error {
   }
 }
 
+export interface RegisterPayload {
+  username: string;
+  email: string;
+  password: string;
+  display_name?: string | null;
+}
+
+export interface UpdateProfilePayload {
+  display_name?: string | null;
+  bio?: string | null;
+  accent_color?: string | null;
+}
+
+export interface CreateRoomPayload {
+  name: string;
+  topic?: string;
+  is_direct: boolean;
+  member_ids?: string[];
+  room_kind?: "group" | "server" | "server_text" | "server_voice" | "dm";
+  server_id?: string;
+  icon_url?: string;
+}
+
+export interface UpdateRoomPayload {
+  name?: string;
+  topic?: string;
+  icon_url?: string;
+}
+
+export interface SendMessagePayload {
+  content: string;
+  message_type?: string;
+  attachments?: MessageAttachment[];
+  reply_to_message_id?: string;
+}
+
+export interface PaginatedMessagesQuery {
+  limit?: number;
+  before_created_at?: string;
+  before_id?: string;
+}
+
 type HttpMethod = "GET" | "POST" | "PATCH";
 
 type RequestOptions = {
   method?: HttpMethod;
   token?: string | null;
-  body?: BodyInit | Record<string, unknown> | null;
+  body?: BodyInit | object | null;
 };
 
 function normalizeBody(body: RequestOptions["body"]) {
@@ -187,10 +229,53 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       request<Room[]>("/rooms", {
         token,
       }),
+    searchRooms: (token: string, query?: string) =>
+      request<Room[]>(`/rooms${query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : ""}`, {
+        token,
+      }),
+    getRoom: (token: string, roomId: string) =>
+      request<Room>(`/rooms/${roomId}`, {
+        token,
+      }),
+    createRoom: (token: string, payload: CreateRoomPayload) =>
+      request<Room>("/rooms", {
+        method: "POST",
+        token,
+        body: payload,
+      }),
+    createDirectRoom: (token: string, userId: string) =>
+      request<Room>("/rooms/direct", {
+        method: "POST",
+        token,
+        body: { user_id: userId },
+      }),
+    updateRoom: (token: string, roomId: string, payload: UpdateRoomPayload) =>
+      request<Room>(`/rooms/${roomId}`, {
+        method: "PATCH",
+        token,
+        body: payload,
+      }),
+    addRoomMembers: (token: string, roomId: string, memberIds: string[]) =>
+      request<Room>(`/rooms/${roomId}/members`, {
+        method: "POST",
+        token,
+        body: { member_ids: memberIds },
+      }),
     getMessages: (token: string, roomId: string) =>
       request<Message[]>(`/messages/${roomId}`, {
         token,
       }),
+    getMessagesPage: (token: string, roomId: string, query: PaginatedMessagesQuery = {}) => {
+      const params = new URLSearchParams();
+      if (query.limit) params.set("limit", String(query.limit));
+      if (query.before_created_at) params.set("before_created_at", query.before_created_at);
+      if (query.before_id) params.set("before_id", query.before_id);
+      const suffix = params.size ? `?${params.toString()}` : "";
+
+      return request<Message[]>(`/messages/${roomId}${suffix}`, {
+        token,
+      });
+    },
     markMessagesDelivered: (token: string, roomId: string, messageIds: string[]) =>
       request<{ ok: boolean }>(`/messages/${roomId}/receipts/delivered`, {
         method: "POST",
@@ -230,6 +315,14 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
     createLiveKitToken: (token: string, roomId: string) =>
       request<LiveKitTokenResponse>(`/livekit/rooms/${roomId}/token`, {
         method: "POST",
+        token,
+      }),
+    getUsers: (token: string, query?: string) =>
+      request<User[]>(`/users${query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : ""}`, {
+        token,
+      }),
+    getUserById: (token: string, userId: string) =>
+      request<User>(`/users/${userId}`, {
         token,
       }),
   };

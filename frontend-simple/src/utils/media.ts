@@ -1,4 +1,4 @@
-import { API_BASE_URL, resolveBackendMediaUrl } from "../api/client";
+import { API_BASE_URL, resolveBackendMediaUrl } from "../services/backend";
 
 export function resolveMediaUrl(value?: string | null) {
   if (!value) return null;

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import styles from "./NewChatModal.module.scss";
-import { addRoomMembers, updateRoom } from "../../api/rooms";
-import { getUsers } from "../../api/users";
+import { backend } from "../../services/backend";
 import type { Room, User } from "../../types/models";
 
 interface EditChatModalProps {
@@ -44,7 +43,7 @@ export function EditChatModal({ token, room, open, onClose, onUpdated }: EditCha
     async function searchUsers() {
       setAdding(true);
       try {
-        const users = await getUsers(token, query);
+        const users = await backend.getUsers(token, query);
         if (!cancelled) setResults(users);
       } catch (error) {
         if (!cancelled) setStatus(error instanceof Error ? error.message : "Failed to search users");
@@ -88,7 +87,7 @@ export function EditChatModal({ token, room, open, onClose, onUpdated }: EditCha
               setSaving(true);
               setStatus(null);
               try {
-                const updated = await updateRoom(token, room.id, { name: name.trim(), topic: topic.trim() || "" });
+                const updated = await backend.updateRoom(token, room.id, { name: name.trim(), topic: topic.trim() || "" });
                 onUpdated(updated);
                 onClose();
               } catch (error) {
@@ -145,7 +144,7 @@ export function EditChatModal({ token, room, open, onClose, onUpdated }: EditCha
               setSaving(true);
               setStatus(null);
               try {
-                const updated = await addRoomMembers(token, room.id, selectedMembers.map((member) => member.id));
+                const updated = await backend.addRoomMembers(token, room.id, selectedMembers.map((member) => member.id));
                 onUpdated(updated);
                 setSelectedMembers([]);
                 setQuery("");

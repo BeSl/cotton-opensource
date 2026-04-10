@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { checkBackendReady } from "../api/client";
+import { checkBackendReady } from "../services/backend";
 
 export function useBackendStatus() {
   const [backendStatus, setBackendStatus] = useState<"checking" | "ready" | "offline">("checking");

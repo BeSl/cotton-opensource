@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getUsers } from "../api/users";
+import { backend } from "../services/backend";
 import type { User } from "../types/models";
 
 interface UseUserSearchOptions {
@@ -29,7 +29,7 @@ export function useUserSearch({ query, token, currentUserId, onUsersLoaded }: Us
     const timer = window.setTimeout(async () => {
       setSearchUsersLoading(true);
       try {
-        const foundUsers = await getUsers(token, trimmedQuery);
+        const foundUsers = await backend.getUsers(token, trimmedQuery);
         onUsersLoadedRef.current?.(foundUsers);
         setSearchUsers(foundUsers.filter((candidate) => candidate.id !== currentUserId));
       } finally {

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./SettingsPanel.module.scss";
-import { updateProfile, uploadAvatar } from "../../api/auth";
-import { toFriendlyError } from "../../api/client";
+import { backend, toFriendlyError } from "../../services/backend";
 import type { AppDensity, AppTheme, User } from "../../types/models";
 import { prepareAvatarFile } from "../../utils/images";
 import { useAppStore } from "../../store/useAppStore";
@@ -118,7 +117,7 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
     onUserChange(optimisticUser);
 
     try {
-      const nextUser = await updateProfile(token, {
+      const nextUser = await backend.updateCurrentUser(token, {
         display_name: displayName.trim() || null,
         bio: bio.trim() || null,
         accent_color: accentColor.trim() || null,
@@ -145,7 +144,7 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
     setStatus(null);
     try {
       const processed = await prepareAvatarFile(file);
-      const nextUser = await uploadAvatar(token, processed);
+      const nextUser = await backend.uploadAvatar(token, processed);
       setLocalPreviewUrl((current) => {
         if (current) URL.revokeObjectURL(current);
         return null;

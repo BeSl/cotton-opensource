@@ -1,6 +1,5 @@
 import { useMemo } from "react";
-import { API_BASE_URL } from "../api/client";
-import { markMessagesDelivered, markMessagesRead } from "../api/messages";
+import { backend, WS_BASE_URL } from "../services/backend";
 import { useWebSocket } from "./useWebSocket";
 import type { CallEvent, Message, MessageReceiptSummary, PresenceEvent, PresenceState, Room, VoiceEvent, WsEvent } from "../types/models";
 
@@ -51,7 +50,7 @@ export function useChatRealtime({
   onCallEvent,
 }: UseChatRealtimeOptions) {
   const { isConnected, reconnectCount, send } = useWebSocket({
-    url: `${API_BASE_URL}/ws`,
+    url: WS_BASE_URL,
     token: currentToken,
     onMessage: (data) => {
       const payload = data as WsEvent;
@@ -61,9 +60,9 @@ export function useChatRealtime({
         setRooms((current) => sortChats(current.map((room) => room.id === incoming.room_id ? { ...room, updated_at: incoming.created_at, unread_count: selectedRoomIdRef.current === incoming.room_id || incoming.sender_id === currentUser.id ? 0 : room.unread_count + 1, last_message: { id: incoming.id, content: incoming.content, created_at: incoming.created_at, sender_id: incoming.sender_id, sender_display_name: incoming.sender.display_name } } : room)));
         if (incoming.sender_id !== currentUser.id) {
           setLiveAnnouncement(`${incoming.sender.display_name || incoming.sender.username}: ${messagePreviews ? incoming.content : "New message"}`);
-          void markMessagesDelivered(currentToken, incoming.room_id, [incoming.id]);
+          void backend.markMessagesDelivered(currentToken, incoming.room_id, [incoming.id]);
           if (selectedRoomIdRef.current === incoming.room_id) {
-            void markMessagesRead(currentToken, incoming.room_id, [incoming.id]);
+            void backend.markMessagesRead(currentToken, incoming.room_id, [incoming.id]);
             const now = new Date().toISOString();
             setLocalLastReadAt(incoming.room_id, now);
             setRooms((current) => current.map((room) => room.id === incoming.room_id ? { ...room, last_read_at: now } : room));

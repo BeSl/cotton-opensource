@@ -15,7 +15,7 @@ import { useChatViewModel } from "../hooks/useChatViewModel";
 import { useUserSearch } from "../hooks/useUserSearch";
 import { useLiveKitVoice } from "../hooks/useLiveKitVoice";
 import { useVoiceOrchestration } from "../hooks/useVoiceOrchestration";
-import { getRooms } from "../api/rooms";
+import { backend } from "../services/backend";
 import { useAppStore } from "../store/useAppStore";
 import type { CallEvent, VoiceEvent } from "../types/models";
 
@@ -289,7 +289,7 @@ export function AppLayout() {
       </div>
       <NewChatModal token={currentToken} open={newChatOpen} initialMode={newChatMode} onClose={() => setNewChatOpen(false)} onCreated={(room) => {
         if (room.room_kind === "server") {
-          void getRooms(currentToken).then((nextRooms) => {
+          void backend.getRooms(currentToken).then((nextRooms) => {
             replaceRooms(nextRooms);
             setSelectedServerId(room.id);
             const firstChannel = nextRooms.find((entry) => entry.server_id === room.id && entry.room_kind !== "server_voice") ?? nextRooms.find((entry) => entry.server_id === room.id) ?? null;
