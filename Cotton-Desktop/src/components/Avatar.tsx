@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+const brokenAvatarUrls = new Set<string>();
+
 function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
@@ -15,9 +17,9 @@ export function Avatar({
   size?: string;
   imageUrl?: string | null;
 }) {
-  const [hasError, setHasError] = useState(false);
+  const [hasError, setHasError] = useState(() => (imageUrl ? brokenAvatarUrls.has(imageUrl) : false));
   useEffect(() => {
-    setHasError(false);
+    setHasError(imageUrl ? brokenAvatarUrls.has(imageUrl) : false);
   }, [imageUrl]);
   const resolvedImage = hasError ? null : imageUrl;
 
@@ -31,7 +33,10 @@ export function Avatar({
           src={resolvedImage}
           alt=""
           className="h-full w-full object-cover"
-          onError={() => setHasError(true)}
+          onError={() => {
+            if (resolvedImage) brokenAvatarUrls.add(resolvedImage);
+            setHasError(true);
+          }}
         />
       ) : (
         <>
