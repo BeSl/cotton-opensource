@@ -13,6 +13,8 @@ interface SettingsPanelProps {
   onUserChange: (user: User) => void;
 }
 
+const APP_VERSION = "v1.0.0";
+
 function getProfileLabel(user: User) {
   return user.display_name || user.username;
 }
@@ -364,6 +366,9 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
             enabled={preferences.enterToSend}
             onChange={setEnterToSend}
           />
+        </div>
+        <div className={styles.helper} style={{ marginTop: 20, textAlign: "center", letterSpacing: "0.18em", textTransform: "uppercase" }}>
+          Cotton {APP_VERSION}
         </div>
       </div>
     </section>

@@ -62,6 +62,11 @@ export interface UiMessageModel {
   status: "sent" | "delivered" | "read";
   isEdited?: boolean;
   isDeleted?: boolean;
+  replyTo?: {
+    id: string;
+    text: string;
+    senderName: string;
+  } | null;
 }
 
 const attachmentSubtitleByKind = {
@@ -87,6 +92,14 @@ export function createIdempotencyKey(prefix: string) {
   return `${prefix}:${crypto.randomUUID()}`;
 }
 
+function withVersionedUrl(path: string | null | undefined, version: string | null | undefined) {
+  if (!path) return null;
+  const resolved = path;
+  if (!version) return resolved;
+  const separator = resolved.includes("?") ? "&" : "?";
+  return `${resolved}${separator}v=${encodeURIComponent(version)}`;
+}
+
 export function mapUserToCurrentUser(
   user: User,
   resolveMediaUrl: (path: string | null | undefined) => string | null,
@@ -96,7 +109,7 @@ export function mapUserToCurrentUser(
     username: user.username,
     email: user.email,
     displayName: user.display_name,
-    avatarUrl: resolveMediaUrl(user.avatar_url),
+    avatarUrl: withVersionedUrl(resolveMediaUrl(user.avatar_url), user.updated_at ?? null),
     avatarPreviewUrl: null,
     bio: user.bio ?? null,
     accentColor: user.accent_color ?? null,
@@ -112,7 +125,7 @@ export function mapUserToProfileUser(
     username: user.username,
     email: user.email ?? null,
     displayName: user.display_name,
-    avatarUrl: resolveMediaUrl(user.avatar_url),
+    avatarUrl: withVersionedUrl(resolveMediaUrl(user.avatar_url), user.updated_at ?? null),
     avatarPreviewUrl: null,
     bio: user.bio ?? null,
     accentColor: user.accent_color ?? null,
@@ -139,7 +152,7 @@ export function mapRoomToChatPreview(
       id: room.direct_user?.id || room.id,
       name: contactName,
       username: room.direct_user?.username ?? null,
-      avatarUrl: resolveMediaUrl(room.direct_user?.avatar_url ?? null),
+      avatarUrl: withVersionedUrl(resolveMediaUrl(room.direct_user?.avatar_url ?? null), room.updated_at),
       bio: null,
       accent: room.unread_count > 0 ? "online" : "away",
       avatarFrom,
@@ -224,6 +237,13 @@ export function mapMessageToUiMessage(
     sentAt: formatTime(message.created_at),
     isEdited: Boolean(message.updated_at && message.updated_at !== message.created_at),
     isDeleted: Boolean(message.deleted_at),
+    replyTo: message.reply_to
+      ? {
+          id: message.reply_to.id,
+          text: message.reply_to.content,
+          senderName: message.reply_to.sender_display_name || "Reply",
+        }
+      : null,
     status:
       message.receipts.read_count > 0
         ? "read"

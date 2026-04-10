@@ -186,6 +186,20 @@ export function MessageList({
                   </div>
                 ) : null}
 
+                {entry.replyTo ? (
+                  <div
+                    className={cn(
+                      "mb-2 rounded-[16px] border px-4 py-3 text-[12px] leading-5 backdrop-blur-md",
+                      entry.author === "contact"
+                        ? "border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.04)] text-[var(--text-muted)]"
+                        : "border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.08)] text-[rgba(255,255,255,0.76)]",
+                    )}
+                  >
+                    <div className="font-semibold text-[var(--text-strong)]">{entry.replyTo.senderName}</div>
+                    <div className="truncate">{entry.replyTo.text || "Attachment"}</div>
+                  </div>
+                ) : null}
+
                 {entry.text ? (
                   <div
                     className={cn(
@@ -303,7 +317,7 @@ export function MessageList({
             <Copy size={14} />
             Copy text
           </button>
-          {onReplyToMessage ? (
+          {onReplyToMessage && !contextMenu.message.isDeleted ? (
             <button
               type="button"
               onClick={() => {

@@ -106,7 +106,7 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    void appWindow.setDecorations(!isFramelessWindow);
+    void appWindow.setDecorations(!isFramelessWindow).catch(() => undefined);
   }, [isFramelessWindow]);
 
   const liveKitVoice = useLiveKitVoice({

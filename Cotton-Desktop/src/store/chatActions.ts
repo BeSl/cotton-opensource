@@ -417,6 +417,21 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       const { token, language } = get();
       if (!token) return;
 
+      const previousRoom = get().roomsById[roomId];
+      if (previousRoom) {
+        const optimisticRoom = {
+          ...previousRoom,
+          is_pinned: pinned,
+          pinned_at: pinned ? new Date().toISOString() : null,
+        };
+        const optimisticRoomsById = mergeRoom(get().roomsById, optimisticRoom);
+        set({
+          roomsById: optimisticRoomsById,
+          chats: buildChats(optimisticRoomsById, language),
+          chatError: null,
+        });
+      }
+
       try {
         const room = await backend.setRoomPinned(token, roomId, pinned);
         const roomsById = mergeRoom(get().roomsById, room);
@@ -426,6 +441,13 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           chatError: null,
         });
       } catch (error) {
+        if (previousRoom) {
+          const revertedRoomsById = mergeRoom(get().roomsById, previousRoom);
+          set({
+            roomsById: revertedRoomsById,
+            chats: buildChats(revertedRoomsById, language),
+          });
+        }
         set({
           chatError:
             error instanceof Error

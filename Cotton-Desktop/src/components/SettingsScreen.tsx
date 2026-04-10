@@ -21,6 +21,7 @@ import { Avatar } from "./Avatar";
 import type { CurrentUser, Language, ThemeMode } from "../types/chat";
 
 type Section = "profile" | "appearance" | "account";
+const APP_VERSION = "v1.0.0";
 
 function ProfileEditor({
   currentUser,
@@ -541,6 +542,10 @@ export function SettingsScreen({
               </motion.button>
             </motion.div>
           )}
+
+          <div className="mx-auto mt-10 max-w-2xl pb-4 text-center text-xs uppercase tracking-[0.18em] text-[var(--text-soft)]">
+            Cotton Desktop {APP_VERSION}
+          </div>
         </div>
       </div>
     </motion.div>

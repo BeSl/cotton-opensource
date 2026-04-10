@@ -554,8 +554,8 @@ async fn fetch_room_messages(
     .bind(room_id)
     .bind(before_created_at)
     .bind(before_id)
-    .bind(thread_root_message_id)
     .bind(limit.clamp(1, MAX_PAGE_SIZE))
+    .bind(thread_root_message_id)
     .fetch_all(&state.db)
     .await?;
 

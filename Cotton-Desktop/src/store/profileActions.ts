@@ -113,15 +113,20 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
           accent_color: payload.accentColor.trim() || null,
         });
         const currentPreviewUrl = get().currentUser?.avatarPreviewUrl ?? null;
+        const previousAvatarUrl = get().currentUser?.avatarUrl ?? null;
+        const mappedCurrentUser = mapUserToCurrentUser(user, backend.resolveMediaUrl);
+        const mappedProfileUser = mapUserToProfileUser(user, backend.resolveMediaUrl);
         set({
           currentUser: {
-            ...mapUserToCurrentUser(user, backend.resolveMediaUrl),
+            ...mappedCurrentUser,
+            avatarUrl: mappedCurrentUser.avatarUrl ?? previousAvatarUrl,
             avatarPreviewUrl: currentPreviewUrl,
           },
           selectedProfile:
             get().profileMode === "self"
               ? {
-                  ...mapUserToProfileUser(user, backend.resolveMediaUrl),
+                  ...mappedProfileUser,
+                  avatarUrl: mappedProfileUser.avatarUrl ?? previousAvatarUrl,
                   avatarPreviewUrl: currentPreviewUrl,
                 }
               : get().selectedProfile,

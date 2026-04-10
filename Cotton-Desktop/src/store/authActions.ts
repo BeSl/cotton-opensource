@@ -25,9 +25,13 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
       const initialMessages = selectedChatId ? await backend.getMessages(token, selectedChatId) : [];
       const unreadMessageIds =
         selectedChatId && currentUser ? getPendingReceiptMessageIds(initialMessages, currentUser.id) : [];
+      const nextCurrentUser = mapUserToCurrentUser(user, backend.resolveMediaUrl);
 
       set({
-        currentUser: mapUserToCurrentUser(user, backend.resolveMediaUrl),
+        currentUser: {
+          ...nextCurrentUser,
+          avatarUrl: nextCurrentUser.avatarUrl ?? currentUser.avatarUrl ?? null,
+        },
         roomsById,
         chats,
         selectedChatId,
