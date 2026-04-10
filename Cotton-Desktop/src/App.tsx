@@ -1,8 +1,10 @@
 import { motion } from "framer-motion";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { AuthScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
 import { ProfilePanel } from "./components/ProfilePanel";
+import { SettingsScreen } from "./components/SettingsScreen";
 import { RoomCreateModal } from "./components/RoomCreateModal";
 import { RoomEditModal } from "./components/RoomEditModal";
 import { Sidebar } from "./components/Sidebar";
@@ -11,6 +13,8 @@ import { Logo } from "./components/Logo";
 import { useLiveKitVoice } from "./hooks/useLiveKitVoice";
 import { backend } from "./services/backend";
 import { useChatStore } from "./store/useChatStore";
+
+const appWindow = getCurrentWindow();
 
 export default function App() {
   const [isCreateRoomOpen, setCreateRoomOpen] = useState(false);
@@ -31,6 +35,8 @@ export default function App() {
     token,
     typingByChatId,
     closeProfile,
+    openSettings,
+    closeSettings,
     initialize,
     isAuthLoading,
     isProfileOpen,
@@ -65,8 +71,11 @@ export default function App() {
     setTyping,
     theme,
     toggleTheme,
-    toggleProfile,
+    isFramelessWindow,
+    setFramelessWindow,
     openUserProfile,
+    openUserProfileByUsername,
+    isSettingsOpen,
     leaveVoice,
     toggleVoiceMute,
     toggleVoiceDeafen,
@@ -95,6 +104,10 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    void appWindow.setDecorations(!isFramelessWindow);
+  }, [isFramelessWindow]);
 
   const liveKitVoice = useLiveKitVoice({
     token,
@@ -257,7 +270,7 @@ export default function App() {
               currentUser={currentUser}
               onSearchChange={setSearchQuery}
               onSelectChat={selectChat}
-              onOpenProfile={toggleProfile}
+              onOpenProfile={openSettings}
               onOpenChatProfile={(userId) => void openUserProfile(userId)}
               onOpenNewRoom={() => setCreateRoomOpen(true)}
               onTogglePinned={(chatId, pinned) => void setChatPinned(chatId, pinned)}
@@ -308,11 +321,11 @@ export default function App() {
               isDeafened={isVoiceDeafened}
               networkStatus={networkStatus}
               participantCount={liveKitVoice.participantCount}
-              voiceMode={liveKitVoice.mode}
               isVoiceConnected={liveKitVoice.connected}
               voiceAudioHostRef={liveKitVoice.audioHostRef}
               onToggleDeafen={toggleVoiceDeafen}
               onOpenProfile={() => void openUserProfile(selectedChat.contact.id)}
+              onOpenUserProfile={(username) => void openUserProfileByUsername(username)}
               onEditRoom={!selectedRoom?.is_direct ? () => setEditRoomOpen(true) : undefined}
               onPinRoom={selectedRoom ? () => void setChatPinned(selectedRoom.id, !(selectedRoom.is_pinned ?? false)) : undefined}
               onDeleteRoom={
@@ -333,22 +346,40 @@ export default function App() {
                   : null
               }
             />
-            <ProfilePanel
-              isOpen={isProfileOpen}
+            <SettingsScreen
+              isOpen={isSettingsOpen}
               currentUser={currentUser}
-              profileUser={selectedProfile}
-              profileMode={profileMode}
               theme={theme}
               language={language}
+              isFramelessWindow={isFramelessWindow}
               isSaving={isProfileSaving}
               error={authError}
-              onClose={closeProfile}
+              onClose={closeSettings}
               onLogout={logout}
               onToggleTheme={toggleTheme}
               onChangeLanguage={setLanguage}
+              onToggleFramelessWindow={setFramelessWindow}
               onSaveProfile={(payload) => void updateProfile(payload)}
               onUploadAvatar={(file) => void uploadAvatar(file)}
             />
+            {profileMode === "user" ? (
+              <ProfilePanel
+                isOpen={isProfileOpen}
+                currentUser={currentUser}
+                profileUser={selectedProfile}
+                profileMode={profileMode}
+                theme={theme}
+                language={language}
+                isSaving={isProfileSaving}
+                error={authError}
+                onClose={closeProfile}
+                onLogout={logout}
+                onToggleTheme={toggleTheme}
+                onChangeLanguage={setLanguage}
+                onSaveProfile={(payload) => void updateProfile(payload)}
+                onUploadAvatar={(file) => void uploadAvatar(file)}
+              />
+            ) : null}
             {token ? (
               <RoomCreateModal
                 open={isCreateRoomOpen}

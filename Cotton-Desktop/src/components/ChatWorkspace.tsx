@@ -25,6 +25,7 @@ export function ChatWorkspace({
   onToggleMute,
   onToggleDeafen,
   onOpenProfile,
+  onOpenUserProfile,
   onEditRoom,
   onPinRoom,
   onDeleteRoom,
@@ -46,7 +47,6 @@ export function ChatWorkspace({
   isDeafened,
   networkStatus,
   participantCount,
-  voiceMode,
   isVoiceConnected,
   voiceAudioHostRef,
   typingLabel,
@@ -70,6 +70,7 @@ export function ChatWorkspace({
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onOpenProfile: () => void;
+  onOpenUserProfile?: (username: string) => void;
   onEditRoom?: () => void;
   onPinRoom?: () => void;
   onDeleteRoom?: () => void;
@@ -91,7 +92,6 @@ export function ChatWorkspace({
   isDeafened: boolean;
   networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
   participantCount: number;
-  voiceMode: "idle" | "livekit" | "fallback";
   isVoiceConnected: boolean;
   voiceAudioHostRef: RefObject<HTMLDivElement | null>;
   typingLabel: string | null;
@@ -118,7 +118,7 @@ export function ChatWorkspace({
       {isInCall && !isCallMinimized ? (
         <CallScreen
           contactName={chat.contact.name || chat.title}
-          contactAvatar={chat.contact.avatarUrl}
+          contactAvatar={chat.contact.avatarUrl ?? undefined}
           avatarFrom={chat.contact.avatarFrom}
           avatarTo={chat.contact.avatarTo}
           callStatus={callTone}
@@ -229,6 +229,7 @@ export function ChatWorkspace({
           onReplyToMessage={onReplyToMessage}
           onEditMessage={onEditMessage}
           onDeleteMessage={onDeleteMessage}
+          onOpenUserProfile={onOpenUserProfile}
         />
         {chatError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{chatError}</div> : null}
         {voiceError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{voiceError}</div> : null}

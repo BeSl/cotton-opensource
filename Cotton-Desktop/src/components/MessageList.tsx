@@ -12,6 +12,44 @@ function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
 
+function parseMessageText(text: string, onMentionClick?: (username: string) => void) {
+  const mentionRegex = /@(\w+)/g;
+  const parts: Array<{ type: "text" | "mention"; content: string }> = [];
+  let lastIndex = 0;
+  let match;
+
+  while ((match = mentionRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push({ type: "text", content: text.slice(lastIndex, match.index) });
+    }
+    parts.push({ type: "mention", content: match[1] });
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push({ type: "text", content: text.slice(lastIndex) });
+  }
+
+  return parts.map((part, index) => {
+    if (part.type === "mention") {
+      return (
+        <button
+          key={index}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMentionClick?.(part.content);
+          }}
+          className="font-semibold text-[#8fb0ff] hover:underline cursor-pointer transition-colors"
+        >
+          @{part.content}
+        </button>
+      );
+    }
+    return <span key={index}>{part.content}</span>;
+  });
+}
+
 export function MessageList({
   chatId,
   messages,
@@ -20,6 +58,7 @@ export function MessageList({
   onEditMessage,
   onDeleteMessage,
   onReplyToMessage,
+  onOpenUserProfile,
 }: {
   chatId: string;
   messages: Message[];
@@ -28,6 +67,7 @@ export function MessageList({
   onEditMessage?: (messageId: string, currentText: string) => void;
   onDeleteMessage?: (messageId: string) => void;
   onReplyToMessage?: (messageId: string, text: string, senderName: string) => void;
+  onOpenUserProfile?: (username: string) => void;
 }) {
   const { t } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -40,7 +80,7 @@ export function MessageList({
         .map((entry) => ({
           id: entry.id,
           src: entry.mediaUrl ?? "",
-          alt: entry.fileName ?? "image attachment",
+          alt: entry.fileName || "image attachment",
         })),
     [messages],
   );
@@ -155,7 +195,7 @@ export function MessageList({
                         : "rounded-tr-[10px] bg-[var(--bubble-right)] text-[var(--text-strong)]",
                     )}
                   >
-                    {entry.text}
+                    {parseMessageText(entry.text, onOpenUserProfile)}
                     {entry.isEdited && !entry.isDeleted ? (
                       <span className="ml-2 text-[11px] font-medium text-[var(--text-soft)]">(edited)</span>
                     ) : null}
@@ -207,7 +247,7 @@ export function MessageList({
 
                 {entry.kind === "audio" && !entry.fileName?.startsWith("voice-note-") && entry.mediaUrl ? (
                   <div className="pt-4">
-                    <AudioPlayer src={entry.mediaUrl} fileName={entry.fileName} isOwn={entry.author === "me"} />
+                    <AudioPlayer src={entry.mediaUrl} fileName={entry.fileName ?? undefined} isOwn={entry.author === "me"} />
                   </div>
                 ) : null}
 
@@ -347,7 +387,7 @@ export function MessageList({
               exit={{ opacity: 0, scale: 0.96 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               src={imageEntries[expandedImageIndex].src}
-              alt={imageEntries[expandedImageIndex].alt}
+              alt={imageEntries[expandedImageIndex].alt || "image attachment"}
               className="max-h-[88vh] max-w-[88vw] rounded-[28px] shadow-[0_24px_80px_rgba(0,0,0,0.4)]"
               onClick={(event) => event.stopPropagation()}
             />

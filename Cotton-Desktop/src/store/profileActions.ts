@@ -4,51 +4,72 @@ import { backend } from "../services/backend";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 
 export function createProfileActions({ set, get }: ChatActionContext): ChatActionSlice<
-  "toggleProfile" | "closeProfile" | "openUserProfile" | "updateProfile" | "uploadAvatar"
+  "openSettings" | "closeSettings" | "closeProfile" | "openUserProfile" | "openUserProfileByUsername" | "updateProfile" | "uploadAvatar"
 > {
   return {
-    toggleProfile: () =>
-      set((state) => ({
-        isProfileOpen: !state.isProfileOpen,
-        selectedProfile: state.currentUser
-          ? {
-              id: state.currentUser.id,
-              username: state.currentUser.username,
-              email: state.currentUser.email,
-              displayName: state.currentUser.displayName,
-              avatarUrl: state.currentUser.avatarUrl,
-              avatarPreviewUrl: state.currentUser.avatarPreviewUrl,
-              bio: state.currentUser.bio,
-              accentColor: state.currentUser.accentColor,
-            }
-          : state.selectedProfile,
-        profileMode: "self",
-      })),
-    closeProfile: () => set({ isProfileOpen: false, profileMode: "self" }),
+    openSettings: () => set({ isSettingsOpen: true, isProfileOpen: false, profileMode: "self" }),
+    closeSettings: () => set({ isSettingsOpen: false }),
+    closeProfile: () => set({ isProfileOpen: false, profileMode: "self", selectedProfile: null }),
+    openUserProfileByUsername: async (username: string) => {
+      const { token, currentUser, chats, language } = get();
+      if (!token) return;
+
+      // Check if it's current user
+      if (currentUser && username.toLowerCase() === currentUser.username.toLowerCase()) {
+        set({ isSettingsOpen: true, isProfileOpen: false, profileMode: "self" });
+        return;
+      }
+
+      // Try to find in existing chats
+      const chatContact = chats.find((chat) => chat.contact.username?.toLowerCase() === username.toLowerCase())?.contact;
+      
+      if (chatContact) {
+        set({
+          isSettingsOpen: false,
+          isProfileOpen: true,
+          profileMode: "user",
+          selectedProfile: {
+            id: chatContact.id,
+            username: chatContact.username ?? username,
+            email: null,
+            displayName: chatContact.name ?? null,
+            avatarUrl: chatContact.avatarUrl ?? null,
+            avatarPreviewUrl: null,
+            bio: chatContact.bio ?? null,
+            accentColor: null,
+          },
+        });
+
+        try {
+          const user = await backend.getUserById(token, chatContact.id);
+          set({
+            isSettingsOpen: false,
+            isProfileOpen: true,
+            profileMode: "user",
+            selectedProfile: mapUserToProfileUser(user, backend.resolveMediaUrl),
+          });
+        } catch (error) {
+          // Keep the contact info if API fails
+        }
+      } else {
+        // User not found in chats, show error or search
+        set({
+          authError: translate(language, "errors.userNotFound"),
+        });
+      }
+    },
     openUserProfile: async (userId) => {
       const { token, currentUser, chats, language } = get();
       if (!token) return;
 
       if (currentUser && userId === currentUser.id) {
-        set({
-          isProfileOpen: true,
-          profileMode: "self",
-          selectedProfile: {
-            id: currentUser.id,
-            username: currentUser.username,
-            email: currentUser.email,
-            displayName: currentUser.displayName,
-            avatarUrl: currentUser.avatarUrl,
-            avatarPreviewUrl: currentUser.avatarPreviewUrl,
-            bio: currentUser.bio,
-            accentColor: currentUser.accentColor,
-          },
-        });
+        set({ isSettingsOpen: true, isProfileOpen: false, profileMode: "self" });
         return;
       }
 
       const chatContact = chats.find((chat) => chat.contact.id === userId)?.contact;
       set({
+        isSettingsOpen: false,
         isProfileOpen: true,
         profileMode: "user",
         selectedProfile: {
@@ -66,6 +87,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
       try {
         const user = await backend.getUserById(token, userId);
         set({
+          isSettingsOpen: false,
           isProfileOpen: true,
           profileMode: "user",
           selectedProfile: mapUserToProfileUser(user, backend.resolveMediaUrl),

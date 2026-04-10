@@ -27,10 +27,12 @@ export interface ChatState {
   pendingSendIdempotencyByChatId: Record<string, { key: string; signature: string }>;
   theme: ThemeMode;
   language: Language;
+  isFramelessWindow: boolean;
   isReady: boolean;
   isAuthLoading: boolean;
   isSending: boolean;
   chatError: string | null;
+  isSettingsOpen: boolean;
   isProfileOpen: boolean;
   selectedProfile: ProfileUser | null;
   profileMode: "self" | "user";
@@ -70,9 +72,12 @@ export interface ChatActions {
   toggleVoiceDeafen: () => void;
   toggleTheme: () => void;
   setLanguage: (language: Language) => void;
-  toggleProfile: () => void;
+  setFramelessWindow: (value: boolean) => void;
+  openSettings: () => void;
+  closeSettings: () => void;
   closeProfile: () => void;
   openUserProfile: (userId: string) => Promise<void>;
+  openUserProfileByUsername: (username: string) => Promise<void>;
   updateProfile: (payload: { displayName: string; bio: string; accentColor: string }) => Promise<void>;
   uploadAvatar: (file: File) => Promise<void>;
   connectRealtime: () => void;

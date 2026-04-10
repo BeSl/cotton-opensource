@@ -37,6 +37,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "toggleVoiceDeafen"
   | "toggleTheme"
   | "setLanguage"
+  | "setFramelessWindow"
 > {
   return {
     selectChat: async (chatId) => {
@@ -436,6 +437,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     toggleVoiceMute: () => set((state) => ({ isVoiceMuted: !state.isVoiceMuted })),
     toggleVoiceDeafen: () => set((state) => ({ isVoiceDeafened: !state.isVoiceDeafened })),
     toggleTheme: () => set((state) => ({ theme: state.theme === "light" ? "dark" : "light" })),
+    setFramelessWindow: (value) => set({ isFramelessWindow: value }),
     setLanguage: (language) =>
       set((state) => ({
         language,

@@ -29,6 +29,7 @@ export const useChatStore = create<ChatStore>()(
         selectedChatId: state.selectedChatId,
         theme: state.theme,
         language: state.language,
+        isFramelessWindow: state.isFramelessWindow,
       }),
     },
   ),
