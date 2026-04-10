@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronLeft, ChevronRight, Pencil, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerUpLeft, Pencil, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
@@ -17,6 +17,7 @@ export function MessageList({
   bottomInsetClassName = "pb-6",
   onEditMessage,
   onDeleteMessage,
+  onReplyToMessage,
 }: {
   chatId: string;
   messages: Message[];
@@ -24,6 +25,7 @@ export function MessageList({
   bottomInsetClassName?: string;
   onEditMessage?: (messageId: string, currentText: string) => void;
   onDeleteMessage?: (messageId: string) => void;
+  onReplyToMessage?: (messageId: string, text: string, senderName: string) => void;
 }) {
   const { t } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -41,6 +43,14 @@ export function MessageList({
     [messages],
   );
   const [expandedImageIndex, setExpandedImageIndex] = useState<number | null>(null);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message } | null>(null);
+  const contextMenuPosition = contextMenu
+    ? {
+        left: Math.max(12, Math.min(contextMenu.x - 10, window.innerWidth - 200)),
+        top: Math.max(12, Math.min(contextMenu.y - 10, window.innerHeight - 220)),
+      }
+    : null;
 
   useEffect(() => {
     if (expandedImageIndex === null) return;
@@ -83,6 +93,32 @@ export function MessageList({
     previousLastMessageIdRef.current = latestMessage?.id ?? null;
   }, [chatId, messages]);
 
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const handleScroll = () => {
+      const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      setShowJumpToLatest(distanceFromBottom > 180);
+    };
+
+    handleScroll();
+    container.addEventListener("scroll", handleScroll);
+    return () => container.removeEventListener("scroll", handleScroll);
+  }, [chatId, messages]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+
+    const close = () => setContextMenu(null);
+    window.addEventListener("click", close);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("blur", close);
+    };
+  }, [contextMenu]);
+
   return (
     <>
       <div ref={scrollContainerRef} className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto">
@@ -94,6 +130,10 @@ export function MessageList({
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.05 + index * 0.03, duration: 0.22 }}
               className={cn("flex gap-4", entry.author === "me" && "justify-end")}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setContextMenu({ x: event.clientX, y: event.clientY, message: entry });
+              }}
             >
               {entry.author === "contact" ? <Avatar from="#6b4b37" to="#dbad91" size="h-11 w-11" /> : null}
 
@@ -183,35 +223,79 @@ export function MessageList({
                   {entry.sentAt} · {t(`chat.${entry.status}`)}
                 </div>
 
-                {entry.author === "me" && onDeleteMessage ? (
-                  <div className="flex items-center gap-2 pt-2">
-                    {onEditMessage && !entry.isDeleted && entry.kind === "text" ? (
-                      <button
-                        type="button"
-                        onClick={() => onEditMessage(entry.id, entry.text)}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--panel-border)] px-2.5 py-1 text-[11px] text-[var(--text-soft)] transition hover:bg-[var(--surface-hover)]"
-                      >
-                        <Pencil size={11} />
-                        Edit
-                      </button>
-                    ) : null}
-                    {!entry.isDeleted ? (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteMessage(entry.id)}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--panel-border)] px-2.5 py-1 text-[11px] text-[var(--text-soft)] transition hover:bg-[var(--surface-hover)]"
-                      >
-                        <Trash2 size={11} />
-                        Delete for all
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
               </div>
             </motion.div>
           ))}
         </div>
       </div>
+      {showJumpToLatest ? (
+        <button
+          type="button"
+          onClick={() => scrollContainerRef.current?.scrollTo({ top: scrollContainerRef.current.scrollHeight, behavior: "smooth" })}
+          className="absolute bottom-40 left-1/2 z-20 grid h-10 w-10 -translate-x-1/2 place-items-center rounded-full border border-[rgba(255,255,255,0.12)] bg-[rgba(20,29,44,0.4)] text-[var(--text-strong)] shadow-[0_14px_32px_rgba(0,0,0,0.18)] backdrop-blur-[24px] transition hover:bg-[rgba(28,40,61,0.52)]"
+          aria-label="Jump to latest"
+        >
+          <ChevronDown size={16} />
+        </button>
+      ) : null}
+      {contextMenu && contextMenuPosition ? (
+        <div
+          className="fixed z-40 min-w-[188px] overflow-hidden rounded-[20px] border border-[rgba(255,255,255,0.1)] bg-[linear-gradient(180deg,rgba(255,255,255,0.08),rgba(255,255,255,0.02)),rgba(17,25,38,0.36)] p-1.5 shadow-[0_22px_54px_rgba(0,0,0,0.24)] backdrop-blur-[30px] saturate-[160%]"
+          style={contextMenuPosition}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(contextMenu.message.text);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-[14px] px-3 py-2.5 text-left text-sm text-[var(--text-strong)] transition hover:bg-[rgba(255,255,255,0.08)]"
+          >
+            <Copy size={14} />
+            Copy text
+          </button>
+          {onReplyToMessage ? (
+            <button
+              type="button"
+              onClick={() => {
+                onReplyToMessage(contextMenu.message.id, contextMenu.message.text, contextMenu.message.senderName);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-[14px] px-3 py-2.5 text-left text-sm text-[var(--text-strong)] transition hover:bg-[rgba(255,255,255,0.08)]"
+            >
+              <CornerUpLeft size={14} />
+              Reply
+            </button>
+          ) : null}
+          {contextMenu.message.author === "me" && onEditMessage && !contextMenu.message.isDeleted && contextMenu.message.kind === "text" ? (
+            <button
+              type="button"
+              onClick={() => {
+                onEditMessage(contextMenu.message.id, contextMenu.message.text);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-[14px] px-3 py-2.5 text-left text-sm text-[var(--text-strong)] transition hover:bg-[rgba(255,255,255,0.08)]"
+            >
+              <Pencil size={14} />
+              Edit
+            </button>
+          ) : null}
+          {contextMenu.message.author === "me" && onDeleteMessage && !contextMenu.message.isDeleted ? (
+            <button
+              type="button"
+              onClick={() => {
+                onDeleteMessage(contextMenu.message.id);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-[14px] px-3 py-2.5 text-left text-sm text-[#f28a94] transition hover:bg-[rgba(232,106,118,0.08)]"
+            >
+              <Trash2 size={14} />
+              Delete for all
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <AnimatePresence>
         {expandedImageIndex !== null && imageEntries[expandedImageIndex] ? (
           <motion.div

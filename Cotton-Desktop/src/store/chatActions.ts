@@ -20,6 +20,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "setSearchQuery"
   | "setComposerValue"
   | "setComposerAttachments"
+  | "setReplyToMessage"
   | "setTyping"
   | "sendMessage"
   | "updateMessage"
@@ -65,6 +66,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     setSearchQuery: (value) => set({ searchQuery: value }),
     setComposerValue: (value) => set({ composerValue: value }),
     setComposerAttachments: (files) => set({ composerAttachments: files.slice(0, 4) }),
+    setReplyToMessage: (message) => set({ replyToMessage: message }),
 
     setTyping: (chatId, isTyping) => {
       const { ws } = get();
@@ -73,7 +75,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     },
 
     sendMessage: async () => {
-      const { composerValue, composerAttachments, selectedChatId, token, currentUser, language, isSending } = get();
+      const { composerValue, composerAttachments, selectedChatId, token, currentUser, language, isSending, replyToMessage } = get();
       const text = composerValue.trim();
       if (isSending || (!text && composerAttachments.length === 0) || !selectedChatId || !token || !currentUser) return;
 
@@ -93,7 +95,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           ? existingPending.key
           : createIdempotencyKey(`msg:${selectedChatId}`);
 
-      set({ isSending: true, composerValue: "", composerAttachments: [], chatError: null });
+      set({ isSending: true, composerValue: "", composerAttachments: [], composerUploadProgress: {}, chatError: null });
       try {
         set((state) => ({
           pendingSendIdempotencyByChatId: {
@@ -102,11 +104,24 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           },
         }));
 
-        const uploadedAttachments = composerAttachments.length
-          ? await Promise.all(
-              composerAttachments.map(async (file) => (await backend.uploadAttachment(token, selectedChatId, file)).attachment),
-            )
-          : [];
+        const uploadedAttachments = [];
+        for (const file of composerAttachments) {
+          const progressKey = `${file.name}:${file.size}:${file.lastModified}`;
+          set((state) => ({
+            composerUploadProgress: {
+              ...state.composerUploadProgress,
+              [progressKey]: 25,
+            },
+          }));
+          const uploaded = await backend.uploadAttachment(token, selectedChatId, file);
+          uploadedAttachments.push(uploaded.attachment);
+          set((state) => ({
+            composerUploadProgress: {
+              ...state.composerUploadProgress,
+              [progressKey]: 100,
+            },
+          }));
+        }
         const inferredType =
           uploadedAttachments[0]?.kind ??
           (composerAttachments[0]?.name.startsWith("voice-note-") ? "voice_note" : "text");
@@ -117,12 +132,15 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
             content: text,
             message_type: uploadedAttachments.length ? inferredType : "text",
             attachments: uploadedAttachments,
+            reply_to_message_id: replyToMessage?.id,
           },
           { idempotencyKey },
         );
 
         set((state) => ({
           isSending: false,
+          replyToMessage: null,
+          composerUploadProgress: {},
           pendingSendIdempotencyByChatId: Object.fromEntries(
             Object.entries(state.pendingSendIdempotencyByChatId).filter(([chatId]) => chatId !== selectedChatId),
           ),
@@ -138,6 +156,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           isSending: false,
           composerValue: text,
           composerAttachments,
+          composerUploadProgress: {},
           chatError:
             error instanceof Error
               ? translateError(language, error.message)

@@ -9,9 +9,13 @@ export function ChatWorkspace({
   messages,
   composerValue,
   composerAttachments,
+  composerUploadProgress,
+  replyToMessage,
   onComposerChange,
   onComposerAttachmentsChange,
+  onClearReply,
   onSend,
+  onReplyToMessage,
   onEditMessage,
   onDeleteMessage,
   onTypingChange,
@@ -50,9 +54,13 @@ export function ChatWorkspace({
   messages: Message[];
   composerValue: string;
   composerAttachments: File[];
+  composerUploadProgress: Record<string, number>;
+  replyToMessage: { id: string; text: string; senderName: string } | null;
   onComposerChange: (value: string) => void;
   onComposerAttachmentsChange: (files: File[]) => void;
+  onClearReply: () => void;
   onSend: () => void;
+  onReplyToMessage?: (messageId: string, text: string, senderName: string) => void;
   onEditMessage?: (messageId: string, currentText: string) => void;
   onDeleteMessage?: (messageId: string) => void;
   onTypingChange?: (isTyping: boolean) => void;
@@ -253,6 +261,7 @@ export function ChatWorkspace({
           messages={messages}
           topInsetClassName="pt-24"
           bottomInsetClassName="pb-36"
+          onReplyToMessage={onReplyToMessage}
           onEditMessage={onEditMessage}
           onDeleteMessage={onDeleteMessage}
         />
@@ -274,8 +283,11 @@ export function ChatWorkspace({
             <MessageComposer
               value={composerValue}
               attachments={composerAttachments}
+              uploadProgress={composerUploadProgress}
+              replyToMessage={replyToMessage}
               onChange={onComposerChange}
               onAttachmentsChange={onComposerAttachmentsChange}
+              onClearReply={onClearReply}
               onSend={onSend}
               onTypingChange={onTypingChange}
               isSending={isSending}

@@ -1,4 +1,4 @@
-import { Mic, MicOff, Paperclip, SendHorizontal, SmilePlus } from "lucide-react";
+import { Mic, MicOff, Paperclip, SendHorizontal, SmilePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import styles from "./MessageComposer.module.scss";
@@ -8,21 +8,28 @@ type AttachmentPreview = {
   name: string;
   isImage: boolean;
   previewUrl: string | null;
+  progressKey: string;
 };
 
 export function MessageComposer({
   value,
   attachments,
+  uploadProgress,
+  replyToMessage,
   onChange,
   onAttachmentsChange,
+  onClearReply,
   onSend,
   onTypingChange,
   isSending,
 }: {
   value: string;
   attachments: File[];
+  uploadProgress: Record<string, number>;
+  replyToMessage: { id: string; text: string; senderName: string } | null;
   onChange: (value: string) => void;
   onAttachmentsChange: (files: File[]) => void;
+  onClearReply: () => void;
   onSend: () => void;
   onTypingChange?: (isTyping: boolean) => void;
   isSending: boolean;
@@ -41,6 +48,7 @@ export function MessageComposer({
       name: file.name,
       isImage: file.type.startsWith("image/"),
       previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+      progressKey: `${file.name}:${file.size}:${file.lastModified}`,
     }));
 
     setAttachmentPreviews(nextPreviews);
@@ -94,6 +102,17 @@ export function MessageComposer({
           event.currentTarget.value = "";
         }}
       />
+      {replyToMessage ? (
+        <div className={styles.replyBar}>
+          <div className={styles.replyContent}>
+            <div className={styles.replyMeta}>Replying to {replyToMessage.senderName}</div>
+            <div className={styles.replyText}>{replyToMessage.text || "Attachment"}</div>
+          </div>
+          <button type="button" className={styles.replyClose} onClick={onClearReply} aria-label="Cancel reply">
+            <X size={14} />
+          </button>
+        </div>
+      ) : null}
       {attachmentPreviews.length > 0 ? (
         <div className={styles.attachments}>
           {attachmentPreviews.map((file, index) => (
@@ -110,6 +129,12 @@ export function MessageComposer({
               >
                 ×
               </button>
+              <div className={styles.attachmentProgress}>
+                <div
+                  className={styles.attachmentProgressBar}
+                  style={{ width: `${uploadProgress[file.progressKey] ?? 0}%` }}
+                />
+              </div>
             </div>
           ))}
         </div>

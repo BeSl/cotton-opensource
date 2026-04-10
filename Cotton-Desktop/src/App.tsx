@@ -22,6 +22,8 @@ export default function App() {
     chats,
     composerValue,
     composerAttachments,
+    composerUploadProgress,
+    replyToMessage,
     currentUser,
     selectedProfile,
     profileMode,
@@ -54,6 +56,7 @@ export default function App() {
     createDirectChat,
     createGroupChat,
     setComposerAttachments,
+    setReplyToMessage,
     startCall,
     setComposerValue,
     setLanguage,
@@ -220,15 +223,24 @@ export default function App() {
               onOpenProfile={toggleProfile}
               onOpenChatProfile={(userId) => void openUserProfile(userId)}
               onOpenNewRoom={() => setCreateRoomOpen(true)}
+              onTogglePinned={(chatId, pinned) => void setChatPinned(chatId, pinned)}
+              onDeleteChat={(chatId) => {
+                if (!window.confirm("Delete this chat?")) return;
+                void deleteChatRoom(chatId);
+              }}
             />
             <ChatWorkspace
               chat={selectedChat}
               messages={selectedMessages}
               composerValue={composerValue}
               composerAttachments={composerAttachments}
+              composerUploadProgress={composerUploadProgress}
+              replyToMessage={replyToMessage}
               onComposerChange={setComposerValue}
               onComposerAttachmentsChange={setComposerAttachments}
+              onClearReply={() => setReplyToMessage(null)}
               onSend={() => void sendMessage()}
+              onReplyToMessage={(messageId, text, senderName) => setReplyToMessage({ id: messageId, text, senderName })}
               onEditMessage={(messageId, currentText) => {
                 const nextContent = window.prompt("Edit message", currentText);
                 if (nextContent === null) return;

@@ -16,6 +16,8 @@ export const initialChatState: ChatState = {
   searchQuery: "",
   composerValue: "",
   composerAttachments: [],
+  composerUploadProgress: {},
+  replyToMessage: null,
   pendingSendIdempotencyByChatId: {},
   theme: "light",
   language: "en",

@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
-import { MoreHorizontal, Pin, Plus, Search, Settings2, ShieldCheck } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { MoreHorizontal, Pin, Plus, Search, Settings2, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
 import type { ChatPreview, CurrentUser } from "../types/chat";
@@ -19,6 +19,8 @@ export function Sidebar({
   onOpenProfile,
   onOpenChatProfile,
   onOpenNewRoom,
+  onTogglePinned,
+  onDeleteChat,
 }: {
   chats: ChatPreview[];
   selectedChatId: string | null;
@@ -29,9 +31,12 @@ export function Sidebar({
   onOpenProfile: () => void;
   onOpenChatProfile: (userId: string) => void;
   onOpenNewRoom: () => void;
+  onTogglePinned: (chatId: string, pinned: boolean) => void;
+  onDeleteChat: (chatId: string) => void;
 }) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [menuChatId, setMenuChatId] = useState<string | null>(null);
   const filteredChats = chats.filter((chat) =>
     `${chat.title} ${chat.subtitle}`.toLowerCase().includes(searchQuery.toLowerCase()),
   );
@@ -40,6 +45,16 @@ export function Sidebar({
     const handler = () => inputRef.current?.focus();
     window.addEventListener("cotton:focus-search", handler as EventListener);
     return () => window.removeEventListener("cotton:focus-search", handler as EventListener);
+  }, []);
+
+  useEffect(() => {
+    const close = () => setMenuChatId(null);
+    window.addEventListener("click", close);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("blur", close);
+    };
   }, []);
 
   return (
@@ -122,15 +137,56 @@ export function Sidebar({
               </p>
             </button>
 
-            {chat.unreadCount > 0 ? (
-              <div className="min-w-6 rounded-full bg-[#8fb0ff] px-2 py-0.5 text-center text-[11px] font-semibold text-white">
-                {chat.unreadCount}
-              </div>
-            ) : chat.hasActions ? (
-              <span className="grid h-7 w-7 place-items-center rounded-full text-[var(--text-soft)] transition hover:bg-[var(--surface-raised)]">
-                <MoreHorizontal size={18} />
-              </span>
-            ) : null}
+            <div className="relative">
+              {chat.unreadCount > 0 ? (
+                <div className="min-w-6 rounded-full bg-[#8fb0ff] px-2 py-0.5 text-center text-[11px] font-semibold text-white">
+                  {chat.unreadCount}
+                </div>
+              ) : null}
+              {chat.hasActions ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setMenuChatId((current) => (current === chat.id ? null : chat.id));
+                    }}
+                    className="grid h-7 w-7 place-items-center rounded-full text-[var(--text-soft)] transition hover:bg-[var(--surface-raised)]"
+                  >
+                    <MoreHorizontal size={18} />
+                  </button>
+                  {menuChatId === chat.id ? (
+                    <div
+                      className="absolute right-0 top-9 z-20 min-w-[170px] overflow-hidden rounded-[18px] border border-[rgba(255,255,255,0.1)] bg-[linear-gradient(180deg,rgba(255,255,255,0.08),rgba(255,255,255,0.02)),rgba(17,25,38,0.36)] p-1.5 shadow-[0_22px_54px_rgba(0,0,0,0.24)] backdrop-blur-[30px] saturate-[160%]"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTogglePinned(chat.id, !(chat.isPinned ?? false));
+                          setMenuChatId(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[14px] px-3 py-2.5 text-left text-sm text-[var(--text-strong)] transition hover:bg-[rgba(255,255,255,0.08)]"
+                      >
+                        <Pin size={14} />
+                        {chat.isPinned ? "Unpin chat" : "Pin chat"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteChat(chat.id);
+                          setMenuChatId(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[14px] px-3 py-2.5 text-left text-sm text-[#f28a94] transition hover:bg-[rgba(232,106,118,0.08)]"
+                      >
+                        <Trash2 size={14} />
+                        Delete chat
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
           </motion.div>
         ))}
       </div>

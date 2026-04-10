@@ -22,6 +22,8 @@ export interface ChatState {
   searchQuery: string;
   composerValue: string;
   composerAttachments: File[];
+  composerUploadProgress: Record<string, number>;
+  replyToMessage: { id: string; text: string; senderName: string } | null;
   pendingSendIdempotencyByChatId: Record<string, { key: string; signature: string }>;
   theme: ThemeMode;
   language: Language;
@@ -51,6 +53,7 @@ export interface ChatActions {
   setSearchQuery: (value: string) => void;
   setComposerValue: (value: string) => void;
   setComposerAttachments: (files: File[]) => void;
+  setReplyToMessage: (message: { id: string; text: string; senderName: string } | null) => void;
   setTyping: (chatId: string, isTyping: boolean) => void;
   sendMessage: () => Promise<void>;
   updateMessage: (messageId: string, content: string) => Promise<void>;
