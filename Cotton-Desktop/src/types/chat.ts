@@ -9,7 +9,7 @@ import type {
   RoomMemberProfile as SharedRoomMemberProfile,
   User as SharedUser,
   WsEvent as SharedWsEvent,
-} from "../../../shared/chat-core/types";
+} from "@cotton/chat-core/types";
 
 export type Presence = "online" | "away";
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { parseRealtimeEvent } from "../../../shared/chat-core/realtime";
+import { parseRealtimeEvent } from "@cotton/chat-core/realtime";
 
 interface UseWebSocketOptions {
   url: string;

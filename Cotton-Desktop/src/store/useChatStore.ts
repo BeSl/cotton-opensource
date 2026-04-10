@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { parseRealtimeEvent } from "../../../shared/chat-core/realtime";
+import { parseRealtimeEvent } from "@cotton/chat-core/realtime";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
 import type {

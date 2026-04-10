@@ -1,9 +1,9 @@
-import { API_BASE_URL } from "../api/client";
+import { API_BASE_URL, resolveBackendMediaUrl } from "../api/client";
 
 export function resolveMediaUrl(value?: string | null) {
   if (!value) return null;
   if (/^(https?:|blob:|data:)/i.test(value)) return value;
-  return new URL(value.startsWith("/") ? value : `/${value}`, API_BASE_URL).toString();
+  return API_BASE_URL ? new URL(value.startsWith("/") ? value : `/${value}`, API_BASE_URL).toString() : resolveBackendMediaUrl(value);
 }
 
 export function initials(label: string) {
