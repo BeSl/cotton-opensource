@@ -1,4 +1,5 @@
 import styles from "./RoomListItem.module.scss";
+import { SafeImage } from "../../components/SafeImage";
 import type { PresenceState, Room } from "../../types/models";
 import { HashtagIcon, VolumeIcon } from "../../assets/icons";
 import { initials, resolveMediaUrl } from "../../utils/media";
@@ -22,7 +23,7 @@ export function RoomListItem({ room, active, preview, timeLabel, unreadCount, ha
   return (
     <button type="button" className={`${styles.item} ${active ? styles.itemActive : ""} ${hasUnread ? styles.itemUnread : ""}`} onClick={onClick}>
       <div className={styles.avatar}>
-        {avatarUrl ? <img className={styles.avatarImage} src={avatarUrl} alt={room.name} /> : initials(room.name)}
+        <SafeImage className={styles.avatarImage} src={avatarUrl ?? undefined} alt={room.name} fallback={initials(room.name)} />
         {room.is_direct ? <span className={`${styles.presenceDot} ${presence === "online" ? styles.presenceOnline : styles.presenceOffline}`} /> : null}
       </div>
       <div className={styles.body}>

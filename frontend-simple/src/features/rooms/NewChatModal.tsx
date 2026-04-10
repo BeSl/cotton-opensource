@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import styles from "./NewChatModal.module.scss";
+import { SafeImage } from "../../components/SafeImage";
 import { backend } from "../../services/backend";
 import type { Room, User } from "../../types/models";
+import { resolveMediaUrl } from "../../utils/media";
 
 interface NewChatModalProps {
   token: string;
@@ -167,7 +169,12 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
                   onClick={() => mode === "direct" ? void handleCreateDirect(user) : setSelectedMembers((current) => [...current, user])}
                 >
                   <div className={styles.userAvatar}>
-                    {user.avatar_url ? <img className={styles.userAvatarImage} src={user.avatar_url} alt={getUserLabel(user)} /> : getUserLabel(user).slice(0, 2).toUpperCase()}
+                    <SafeImage
+                      className={styles.userAvatarImage}
+                      src={resolveMediaUrl(user.avatar_url) ?? undefined}
+                      alt={getUserLabel(user)}
+                      fallback={getUserLabel(user).slice(0, 2).toUpperCase()}
+                    />
                   </div>
                   <div className={styles.userBody}>
                     <div className={styles.userName}>{getUserLabel(user)}</div>

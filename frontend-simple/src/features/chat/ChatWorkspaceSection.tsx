@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
 import styles from "../../layouts/AppLayout.module.scss";
+import { SafeImage } from "../../components/SafeImage";
 import { MessageItem } from "../messages/MessageItem";
 import { MessageComposer } from "../messages/MessageComposer";
 import { InfoIcon, LogoutIcon, MicIcon, MicOffIcon, PhoneIcon, UsersIcon, VolumeIcon } from "../../assets/icons";
@@ -121,7 +122,12 @@ export function ChatWorkspaceSection({
         <div className={styles.chatHeader}>
           <div className={styles.chatIdentity}>
             <div className={styles.chatHeroAvatar}>
-              {roomLabel?.heroUser?.avatar_url ? <img className={styles.chatAvatarImage} src={resolveMediaUrl(roomLabel.heroUser.avatar_url) ?? undefined} alt={roomLabel.title} /> : selectedRoom?.icon_url ? <img className={styles.chatAvatarImage} src={resolveMediaUrl(selectedRoom.icon_url) ?? undefined} alt={roomLabel?.title || selectedRoom.name} /> : roomLabel?.title?.slice(0, 2).toUpperCase() || "CH"}
+              <SafeImage
+                className={styles.chatAvatarImage}
+                src={resolveMediaUrl(roomLabel?.heroUser?.avatar_url || selectedRoom?.icon_url) ?? undefined}
+                alt={roomLabel?.title || selectedRoom?.name || "Chat"}
+                fallback={roomLabel?.title?.slice(0, 2).toUpperCase() || "CH"}
+              />
               {preferences.presenceVisibility && selectedRoom?.direct_user ? <span className={`${styles.chatPresenceDot} ${roomLabel?.meta === "Online" ? styles.chatPresenceOnline : styles.chatPresenceOffline}`} /> : null}
             </div>
             <div className={styles.chatHeroContent}>
@@ -135,7 +141,14 @@ export function ChatWorkspaceSection({
                 <div className={styles.chatParticipants}>
                   {chatMembers.slice(0, 5).map((participant) => (
                     <button key={participant.id} type="button" className={styles.participantChip} onClick={() => onOpenUserProfile(participant.id)}>
-                      <span className={styles.participantAvatar}>{resolveMediaUrl(participant.avatar_url) ? <img className={styles.chatAvatarImage} src={resolveMediaUrl(participant.avatar_url) ?? undefined} alt={participant.display_name || participant.username} /> : initials(participant.display_name || participant.username)}</span>
+                      <span className={styles.participantAvatar}>
+                        <SafeImage
+                          className={styles.chatAvatarImage}
+                          src={resolveMediaUrl(participant.avatar_url) ?? undefined}
+                          alt={participant.display_name || participant.username}
+                          fallback={initials(participant.display_name || participant.username)}
+                        />
+                      </span>
                       <span>{participant.display_name || participant.username}</span>
                     </button>
                   ))}

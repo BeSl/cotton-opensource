@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { motion } from "framer-motion";
 import styles from "./MessageItem.module.scss";
+import { SafeImage } from "../../components/SafeImage";
 import type { Message, MessageAttachment, RoomMemberProfile } from "../../types/models";
 import { initials, resolveMediaUrl } from "../../utils/media";
 
@@ -101,7 +102,7 @@ export function MessageItem({
     >
       {!mine ? (
         <button type="button" className={styles.avatar} onClick={() => onOpenUser?.(message.sender.id)} aria-label={senderLabel}>
-          {senderAvatarUrl ? <img className={styles.avatarImage} src={senderAvatarUrl} alt={senderLabel} /> : initials(senderLabel)}
+          <SafeImage className={styles.avatarImage} src={senderAvatarUrl ?? undefined} alt={senderLabel} fallback={initials(senderLabel)} />
         </button>
       ) : null}
       <div className={`${styles.bubble} ${mine ? styles.bubbleMine : ""}`}>

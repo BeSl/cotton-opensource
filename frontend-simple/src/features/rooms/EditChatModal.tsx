@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import styles from "./NewChatModal.module.scss";
+import { SafeImage } from "../../components/SafeImage";
 import { backend } from "../../services/backend";
 import type { Room, User } from "../../types/models";
+import { resolveMediaUrl } from "../../utils/media";
 
 interface EditChatModalProps {
   token: string;
@@ -132,7 +134,12 @@ export function EditChatModal({ token, room, open, onClose, onUpdated }: EditCha
                 onClick={() => setSelectedMembers((current) => [...current, user])}
               >
                 <div className={styles.userAvatar}>
-                  {user.avatar_url ? <img className={styles.userAvatarImage} src={user.avatar_url} alt={user.username} /> : (user.display_name || user.username).slice(0, 2).toUpperCase()}
+                  <SafeImage
+                    className={styles.userAvatarImage}
+                    src={resolveMediaUrl(user.avatar_url) ?? undefined}
+                    alt={user.username}
+                    fallback={(user.display_name || user.username).slice(0, 2).toUpperCase()}
+                  />
                 </div>
                 <div className={styles.userBody}>
                   <div className={styles.userName}>{user.display_name || user.username}</div>

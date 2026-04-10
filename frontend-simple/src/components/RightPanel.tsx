@@ -1,4 +1,5 @@
 import styles from "./RightPanel.module.scss";
+import { SafeImage } from "./SafeImage";
 import type { Room, User } from "../types/models";
 import { resolveMediaUrl } from "../utils/media";
 
@@ -37,7 +38,12 @@ export function RightPanel({ room, user, voiceLabel, onCloseUser }: RightPanelPr
           <div className={styles.card}>
             <div className={styles.profileRow}>
               <div className={styles.avatar}>
-                {avatarUrl ? <img className={styles.avatarImage} src={avatarUrl} alt={profileLabel(user)} /> : profileLabel(user).slice(0, 2).toUpperCase()}
+                <SafeImage
+                  className={styles.avatarImage}
+                  src={avatarUrl ?? undefined}
+                  alt={profileLabel(user)}
+                  fallback={profileLabel(user).slice(0, 2).toUpperCase()}
+                />
               </div>
               <div>
                 <div className={styles.primary}>{profileLabel(user)}</div>

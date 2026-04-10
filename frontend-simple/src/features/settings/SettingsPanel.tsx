@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./SettingsPanel.module.scss";
+import { SafeImage } from "../../components/SafeImage";
 import { backend, toFriendlyError } from "../../services/backend";
 import type { AppDensity, AppTheme, User } from "../../types/models";
 import { prepareAvatarFile } from "../../utils/images";
@@ -14,6 +15,15 @@ interface SettingsPanelProps {
 
 function getProfileLabel(user: User) {
   return user.display_name || user.username;
+}
+
+function getInitials(user: User) {
+  return getProfileLabel(user)
+    .split(/\s+/)
+    .map((part) => part[0] ?? "")
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 }
 
 function ToggleRow({
@@ -195,51 +205,88 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
     setStatus(`Density set to ${density}`);
   }
 
+  const profileLabel = getProfileLabel(user);
+  const initials = getInitials(user);
+
   return (
     <section className={styles.panel}>
       <div className={styles.section}>
-        <h2 className={styles.sectionTitle}>Profile</h2>
-        <div className={styles.profileRow}>
-          <div className={styles.avatar} style={{ boxShadow: `0 0 0 3px ${accentColor}22, 0 20px 40px ${accentColor}26` }}>
-            {previewUrl ? <img className={styles.avatarImage} src={previewUrl} alt={getProfileLabel(user)} /> : getProfileLabel(user).slice(0, 2).toUpperCase()}
+        <div className={styles.sectionHeader}>
+          <div>
+            <h2 className={styles.sectionTitle}>Profile</h2>
+            <p className={styles.sectionLead}>Shape how your identity appears across rooms, mentions, and voice sessions.</p>
           </div>
-          <div className={styles.profileMeta}>
-            <div className={styles.profileName}>{getProfileLabel(user)}</div>
-            <div className={styles.value}>@{user.username}</div>
-            {localPreviewUrl ? <div className={styles.previewHint}>Preview before upload</div> : null}
+          {status ? <div className={styles.statusBadge}>{status}</div> : null}
+        </div>
+        <div className={styles.profileHero}>
+          <div className={styles.profileHeroMain}>
+            <div className={styles.avatar} style={{ boxShadow: `0 0 0 3px ${accentColor}22, 0 20px 40px ${accentColor}26` }}>
+              <SafeImage className={styles.avatarImage} src={previewUrl ?? undefined} alt={profileLabel} fallback={initials} />
+            </div>
+            <div className={styles.profileMeta}>
+              <div className={styles.profileName}>{profileLabel}</div>
+              <div className={styles.value}>@{user.username}</div>
+              <div className={styles.heroMetaRow}>
+                <span className={styles.metaPill}>{user.email}</span>
+                <span className={styles.metaPill}>Accent {accentColor.toUpperCase()}</span>
+                {localPreviewUrl ? <span className={styles.previewHint}>Preview before upload</span> : null}
+              </div>
+            </div>
           </div>
-          <button type="button" className={styles.saveButton} disabled={uploading} onClick={() => fileInputRef.current?.click()}>
-            {uploading ? "Uploading..." : "Choose photo"}
-          </button>
+          <div className={styles.heroActions}>
+            <button type="button" className={styles.saveButton} disabled={uploading} onClick={() => fileInputRef.current?.click()}>
+              {uploading ? "Uploading..." : "Choose photo"}
+            </button>
+            <span className={styles.heroHint}>PNG, JPG or WebP. Optimized automatically before upload.</span>
+          </div>
           <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void handleFileChange(event.target.files?.[0] ?? null)} />
         </div>
-        <div className={styles.row}><div className={styles.label}>Email</div><div className={styles.value}>{user.email}</div></div>
-        <label className={styles.row}>
-          <span className={styles.label}>Display name</span>
-          <input className={styles.input} value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="How people see you" />
-        </label>
-        <label className={styles.row}>
-          <span className={styles.label}>Bio</span>
-          <textarea className={styles.textarea} value={bio} onChange={(event) => setBio(event.target.value)} placeholder="A short intro for your profile card" />
-        </label>
-        <label className={styles.row}>
-          <span className={styles.label}>Accent color</span>
-          <div className={styles.colorRow}>
-            <input className={styles.colorPicker} type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} />
-            <input className={styles.input} value={accentColor} onChange={(event) => setAccentColor(event.target.value)} />
+        <div className={styles.subsection}>
+          <div className={styles.subsectionHeader}>
+            <div className={styles.optionHeader}>Identity</div>
+            <div className={styles.helper}>Basic details shown in profile cards and conversation headers.</div>
           </div>
-        </label>
+          <label className={styles.row}>
+            <span className={styles.label}>Display name</span>
+            <input className={styles.input} value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="How people see you" />
+          </label>
+          <label className={styles.row}>
+            <span className={styles.label}>Bio</span>
+            <textarea className={styles.textarea} value={bio} onChange={(event) => setBio(event.target.value)} placeholder="A short intro for your profile card" />
+          </label>
+        </div>
+        <div className={styles.subsection}>
+          <div className={styles.subsectionHeader}>
+            <div className={styles.optionHeader}>Brand tone</div>
+            <div className={styles.helper}>Accent and visual cues that tint your profile surfaces.</div>
+          </div>
+          <label className={styles.row}>
+            <span className={styles.label}>Accent color</span>
+            <div className={styles.colorRow}>
+              <input className={styles.colorPicker} type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} />
+              <input className={styles.input} value={accentColor} onChange={(event) => setAccentColor(event.target.value)} />
+            </div>
+          </label>
+        </div>
         <div className={styles.actions}>
           <button type="button" className={styles.saveButton} disabled={saving} onClick={() => void handleSave()}>
             {saving ? "Saving..." : "Save profile"}
           </button>
-          {status ? <div className={styles.status}>{status}</div> : null}
+          <div className={styles.helper}>Changes apply immediately in your current session after save.</div>
         </div>
       </div>
       <div className={styles.section}>
-        <h2 className={styles.sectionTitle}>Appearance</h2>
-        <div className={styles.optionGroup}>
-          <div className={styles.optionHeader}>Theme</div>
+        <div className={styles.sectionHeader}>
+          <div>
+            <h2 className={styles.sectionTitle}>Appearance</h2>
+            <p className={styles.sectionLead}>Tune the tone of the workspace and how dense information feels on screen.</p>
+          </div>
+        </div>
+        <div className={styles.subsection}>
+          <div className={styles.subsectionHeader}>
+            <div className={styles.optionHeader}>Theme</div>
+            <div className={styles.helper}>Switch the overall mood of the app shell.</div>
+          </div>
           <div className={styles.optionRow}>
             <OptionButton value="night" current={preferences.theme} label="Night" onSelect={applyTheme} />
             <OptionButton value="dusk" current={preferences.theme} label="Dusk" onSelect={applyTheme} />
@@ -247,8 +294,11 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
             <OptionButton value="forest" current={preferences.theme} label="Forest" onSelect={applyTheme} />
           </div>
         </div>
-        <div className={styles.optionGroup}>
-          <div className={styles.optionHeader}>Density</div>
+        <div className={styles.subsection}>
+          <div className={styles.subsectionHeader}>
+            <div className={styles.optionHeader}>Density</div>
+            <div className={styles.helper}>Control spacing and visual breathing room inside lists and panels.</div>
+          </div>
           <div className={styles.optionRow}>
             <OptionButton value="compact" current={preferences.density} label="Compact" onSelect={applyDensity} />
             <OptionButton value="comfortable" current={preferences.density} label="Comfortable" onSelect={applyDensity} />
@@ -256,47 +306,65 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
         </div>
       </div>
       <div className={styles.section}>
-        <h2 className={styles.sectionTitle}>Calls and devices</h2>
-        <label className={styles.row}>
-          <span className={styles.label}>Preferred microphone</span>
-          <select className={styles.select} value={preferences.selectedInputDeviceId ?? ""} onChange={(event) => setSelectedInputDeviceId(event.target.value || null)}>
-            <option value="">System default</option>
-            {audioInputs.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${device.deviceId.slice(0, 6)}`}</option>)}
-          </select>
-        </label>
+        <div className={styles.sectionHeader}>
+          <div>
+            <h2 className={styles.sectionTitle}>Calls and devices</h2>
+            <p className={styles.sectionLead}>Pick the input route Cotton should favor when you jump into voice.</p>
+          </div>
+        </div>
+        <div className={styles.subsection}>
+          <div className={styles.subsectionHeader}>
+            <div className={styles.optionHeader}>Capture</div>
+            <div className={styles.helper}>Choose a microphone now and keep it sticky across sessions.</div>
+          </div>
+          <label className={styles.row}>
+            <span className={styles.label}>Preferred microphone</span>
+            <select className={styles.select} value={preferences.selectedInputDeviceId ?? ""} onChange={(event) => setSelectedInputDeviceId(event.target.value || null)}>
+              <option value="">System default</option>
+              {audioInputs.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${device.deviceId.slice(0, 6)}`}</option>)}
+            </select>
+          </label>
+        </div>
       </div>
       <div className={styles.section}>
-        <h2 className={styles.sectionTitle}>Preferences</h2>
-        <ToggleRow
-          label="Desktop notifications"
-          description="Show native notifications when new messages arrive."
-          enabled={preferences.desktopNotifications}
-          onChange={(enabled) => void requestBrowserNotifications(enabled)}
-        />
-        <ToggleRow
-          label="Message previews"
-          description="Show last message text in the chat list and notifications."
-          enabled={preferences.messagePreviews}
-          onChange={setMessagePreviews}
-        />
-        <ToggleRow
-          label="Presence visibility"
-          description="Show online status and presence badges in direct chats."
-          enabled={preferences.presenceVisibility}
-          onChange={setPresenceVisibility}
-        />
-        <ToggleRow
-          label="Reduced motion"
-          description="Lower transitions and movement in the interface."
-          enabled={preferences.reducedMotion}
-          onChange={setReducedMotion}
-        />
-        <ToggleRow
-          label="Enter sends"
-          description="Send messages with Enter instead of adding a new line."
-          enabled={preferences.enterToSend}
-          onChange={setEnterToSend}
-        />
+        <div className={styles.sectionHeader}>
+          <div>
+            <h2 className={styles.sectionTitle}>Preferences</h2>
+            <p className={styles.sectionLead}>Small behavioral toggles for notifications, message composition, and motion.</p>
+          </div>
+        </div>
+        <div className={styles.preferenceGrid}>
+          <ToggleRow
+            label="Desktop notifications"
+            description="Show native notifications when new messages arrive."
+            enabled={preferences.desktopNotifications}
+            onChange={(enabled) => void requestBrowserNotifications(enabled)}
+          />
+          <ToggleRow
+            label="Message previews"
+            description="Show last message text in the chat list and notifications."
+            enabled={preferences.messagePreviews}
+            onChange={setMessagePreviews}
+          />
+          <ToggleRow
+            label="Presence visibility"
+            description="Show online status and presence badges in direct chats."
+            enabled={preferences.presenceVisibility}
+            onChange={setPresenceVisibility}
+          />
+          <ToggleRow
+            label="Reduced motion"
+            description="Lower transitions and movement in the interface."
+            enabled={preferences.reducedMotion}
+            onChange={setReducedMotion}
+          />
+          <ToggleRow
+            label="Enter sends"
+            description="Send messages with Enter instead of adding a new line."
+            enabled={preferences.enterToSend}
+            onChange={setEnterToSend}
+          />
+        </div>
       </div>
     </section>
   );

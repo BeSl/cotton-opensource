@@ -1,6 +1,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import styles from "./RoomsList.module.scss";
 import { RoomListItem } from "./RoomListItem";
+import { SafeImage } from "../../components/SafeImage";
 import { SearchIcon } from "../../assets/icons";
 import type { PresenceState, Room, User } from "../../types/models";
 import { initials, resolveMediaUrl } from "../../utils/media";
@@ -92,7 +93,12 @@ export function RoomsList({
         {activeServer ? (
           <div className={styles.serverCard}>
             <div className={styles.serverAvatar}>
-              {resolveMediaUrl(activeServer.icon_url) ? <img className={styles.serverAvatarImage} src={resolveMediaUrl(activeServer.icon_url)!} alt={activeServer.name} /> : initials(activeServer.name)}
+              <SafeImage
+                className={styles.serverAvatarImage}
+                src={resolveMediaUrl(activeServer.icon_url) ?? undefined}
+                alt={activeServer.name}
+                fallback={initials(activeServer.name)}
+              />
             </div>
             <div className={styles.serverMeta}>
               <div className={styles.serverName}>{activeServer.name}</div>
@@ -118,7 +124,12 @@ export function RoomsList({
             {!searchLoading ? searchUsers.map((user) => (
               <button key={user.id} type="button" className={styles.userResult} onClick={() => onOpenUser(user)}>
                 <div className={styles.userAvatar}>
-                  {resolveMediaUrl(user.avatar_url) ? <img className={styles.userAvatarImage} src={resolveMediaUrl(user.avatar_url)!} alt={getUserLabel(user)} /> : getUserLabel(user).slice(0, 2).toUpperCase()}
+                  <SafeImage
+                    className={styles.userAvatarImage}
+                    src={resolveMediaUrl(user.avatar_url) ?? undefined}
+                    alt={getUserLabel(user)}
+                    fallback={getUserLabel(user).slice(0, 2).toUpperCase()}
+                  />
                 </div>
                 <div className={styles.userMetaWrap}>
                   <div className={styles.userName}>{getUserLabel(user)}</div>
