@@ -1,6 +1,14 @@
-import { CheckCheck, Image as ImageIcon, Mic, MicOff, Paperclip, SendHorizontal, SmilePlus } from "lucide-react";
-import { useRef, useState } from "react";
+import { Mic, MicOff, Paperclip, SendHorizontal, SmilePlus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
+import styles from "./MessageComposer.module.scss";
+
+type AttachmentPreview = {
+  key: string;
+  name: string;
+  isImage: boolean;
+  previewUrl: string | null;
+};
 
 export function MessageComposer({
   value,
@@ -21,10 +29,28 @@ export function MessageComposer({
 }) {
   const { t } = useI18n();
   const [recording, setRecording] = useState(false);
+  const [attachmentPreviews, setAttachmentPreviews] = useState<AttachmentPreview[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    const nextPreviews = attachments.map((file, index) => ({
+      key: `${file.name}-${index}-${file.lastModified}`,
+      name: file.name,
+      isImage: file.type.startsWith("image/"),
+      previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+    }));
+
+    setAttachmentPreviews(nextPreviews);
+
+    return () => {
+      nextPreviews.forEach((entry) => {
+        if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+      });
+    };
+  }, [attachments]);
 
   async function toggleRecording() {
     if (recording) {
@@ -55,7 +81,7 @@ export function MessageComposer({
   }
 
   return (
-    <div className="mt-auto border-t border-[var(--panel-border)] bg-[var(--composer-bg)] px-7 py-4">
+    <div className={styles.shell}>
       <input
         ref={inputRef}
         type="file"
@@ -68,30 +94,32 @@ export function MessageComposer({
           event.currentTarget.value = "";
         }}
       />
-      {attachments.length > 0 ? (
-        <div className="mb-3 flex flex-wrap gap-2">
-          {attachments.map((file, index) => (
-            <div key={`${file.name}-${index}`} className="flex items-center gap-2 rounded-full border border-[var(--panel-border)] bg-[var(--window-bg)] px-3 py-1 text-xs text-[var(--text-strong)]">
-              <span className="max-w-[180px] truncate">{file.name}</span>
-              <button type="button" onClick={() => onAttachmentsChange(attachments.filter((_, currentIndex) => currentIndex !== index))}>
+      {attachmentPreviews.length > 0 ? (
+        <div className={styles.attachments}>
+          {attachmentPreviews.map((file, index) => (
+            <div key={file.key} className={file.isImage ? styles.attachmentThumb : styles.attachmentChip}>
+              {file.isImage && file.previewUrl ? (
+                <img src={file.previewUrl} alt={file.name} className={styles.attachmentImage} />
+              ) : (
+                <span className={styles.attachmentName}>{file.name}</span>
+              )}
+              <button
+                type="button"
+                className={styles.attachmentRemove}
+                onClick={() => onAttachmentsChange(attachments.filter((_, currentIndex) => currentIndex !== index))}
+              >
                 ×
               </button>
             </div>
           ))}
         </div>
       ) : null}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 text-[var(--text-muted)]">
-          <button type="button" onClick={() => inputRef.current?.click()} className="grid h-8 w-8 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
-            <ImageIcon size={18} strokeWidth={2} />
-          </button>
-          <button type="button" onClick={() => inputRef.current?.click()} className="grid h-8 w-8 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
+      <div className={styles.row}>
+        <div className={styles.field}>
+          <button type="button" onClick={() => inputRef.current?.click()} className={styles.fieldAction} aria-label="Attach file">
             <Paperclip size={18} strokeWidth={2} />
           </button>
-        </div>
-
-        <div className="flex h-12 flex-1 items-center gap-3 rounded-full border border-[var(--panel-border)] bg-[var(--search-bg)] px-4">
-          <SmilePlus size={18} className="text-[var(--text-muted)]" strokeWidth={2} />
+          <SmilePlus size={18} className={styles.smile} strokeWidth={2} />
           <input
             value={value}
             onChange={(event) => {
@@ -104,24 +132,22 @@ export function MessageComposer({
                 onSend();
               }
             }}
-            placeholder={attachments.length ? "Add a caption or send as-is" : t("composer.placeholder")}
-            className="w-full bg-transparent text-sm text-[var(--text-strong)] outline-none placeholder:text-[var(--text-soft)]"
+            placeholder={attachmentPreviews.length ? "Add a caption or send as-is" : t("composer.placeholder")}
+            className={styles.input}
             onBlur={() => onTypingChange?.(false)}
           />
         </div>
 
-        <div className="flex items-center gap-3 text-[var(--text-muted)]">
-          <button type="button" onClick={() => void toggleRecording()} className="grid h-8 w-8 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
+        <div className={styles.iconGroup}>
+          <button type="button" onClick={() => void toggleRecording()} className={styles.iconButton} aria-label="Record voice message">
             {recording ? <MicOff size={18} strokeWidth={2} /> : <Mic size={18} strokeWidth={2} />}
-          </button>
-          <button type="button" className="grid h-8 w-8 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
-            <CheckCheck size={18} strokeWidth={2} />
           </button>
           <button
             type="button"
             onClick={onSend}
             disabled={isSending || (!value.trim() && attachments.length === 0)}
-            className="grid h-10 w-10 place-items-center rounded-full bg-[#8fb0ff] text-white transition hover:bg-[#7ea2f8] disabled:cursor-not-allowed disabled:opacity-65"
+            className={styles.sendButton}
+            aria-label="Send message"
           >
             <SendHorizontal size={17} strokeWidth={2.2} />
           </button>

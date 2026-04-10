@@ -47,11 +47,11 @@ function ControlIcon({
 export function TitleBar({
   theme,
   onToggleTheme,
-  backendStatus,
+  connectionLabel,
 }: {
   theme: ThemeMode;
   onToggleTheme: () => void;
-  backendStatus: "checking" | "ready" | "degraded";
+  connectionLabel: string | null;
 }) {
   const [isMaximized, setIsMaximized] = useState(false);
   const { t } = useI18n();
@@ -73,34 +73,31 @@ export function TitleBar({
   return (
     <header
       data-tauri-drag-region
-      className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--panel-border)] bg-[var(--titlebar-bg)] pl-4 pr-2"
+      className="relative flex h-12 shrink-0 items-center justify-between overflow-hidden border-b border-white/8 bg-[rgba(14,20,31,0.18)] pl-4 pr-2 backdrop-blur-[28px] backdrop-saturate-150"
     >
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.06),transparent_34%)]" />
       <div className="flex items-center gap-3">
-        <div className="grid h-8 w-8 place-items-center rounded-full bg-[linear-gradient(135deg,#7da2ff_0%,#98bbff_100%)] text-white shadow-[0_8px_20px_rgba(125,162,255,0.22)]">
+        <div className="relative z-[1] grid h-8 w-8 place-items-center rounded-full border border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.18),rgba(255,255,255,0.04)),linear-gradient(135deg,#7da2ff_0%,#98bbff_100%)] text-white shadow-[0_6px_14px_rgba(125,162,255,0.14)]">
           <Cloud size={17} fill="currentColor" strokeWidth={1.8} />
         </div>
-        <div className="text-sm font-semibold tracking-[-0.03em] text-[var(--text-strong)]">
-          Cotton
+        <div className="relative z-[1] flex items-baseline gap-2">
+          <div className="text-sm font-semibold tracking-[-0.03em] text-[var(--text-strong)]">
+            Cotton
+          </div>
+          {connectionLabel ? (
+            <div className="text-[11px] font-medium tracking-[-0.01em] text-[var(--text-muted)]">
+              {connectionLabel}
+            </div>
+          ) : null}
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        <div
-          className={`rounded-full px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] ${
-            backendStatus === "ready"
-              ? "bg-emerald-500/12 text-emerald-500"
-              : backendStatus === "checking"
-                ? "bg-amber-500/12 text-amber-500"
-                : "bg-rose-500/12 text-rose-500"
-          }`}
-        >
-          {backendStatus === "ready" ? "Online" : backendStatus === "checking" ? "Checking" : "Degraded"}
-        </div>
+      <div className="relative z-[1] flex items-center gap-2">
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={onToggleTheme}
-            className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--window-control-hover)]"
+            className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-white/8"
             aria-label={t("titlebar.toggleTheme")}
             aria-pressed={theme === "dark"}
           >
@@ -109,7 +106,7 @@ export function TitleBar({
           <button
             type="button"
             onClick={() => void appWindow.minimize()}
-            className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--window-control-hover)]"
+            className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-white/8"
             aria-label={t("titlebar.minimize")}
           >
             <ControlIcon type="minimize" />
@@ -120,7 +117,7 @@ export function TitleBar({
               await appWindow.toggleMaximize();
               setIsMaximized(await appWindow.isMaximized());
             }}
-            className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--window-control-hover)]"
+            className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-white/8"
             aria-label={isMaximized ? t("titlebar.restore") : t("titlebar.maximize")}
           >
             <ControlIcon type="maximize" maximized={isMaximized} />

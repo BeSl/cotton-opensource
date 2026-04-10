@@ -91,6 +91,15 @@ export default function App() {
   });
   const [backendStatus, setBackendStatus] = useState<"checking" | "ready" | "degraded">("checking");
 
+  const titleConnectionLabel =
+    !navigator.onLine || networkStatus === "offline"
+      ? "Ожидание сети"
+      : backendStatus === "checking" || networkStatus === "connecting"
+        ? "Подключение"
+        : networkStatus === "reconnecting" || networkStatus === "degraded"
+          ? "Обновление"
+          : null;
+
   useEffect(() => {
     let active = true;
 
@@ -188,7 +197,7 @@ export default function App() {
           <TitleBar
             theme={theme}
             onToggleTheme={toggleTheme}
-            backendStatus={backendStatus}
+            connectionLabel={titleConnectionLabel}
           />
           <div className="relative grid min-h-0 flex-1 grid-cols-[338px_1fr]">
             <Sidebar

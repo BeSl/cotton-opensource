@@ -94,21 +94,23 @@ export function ChatWorkspace({
   }, [voiceConnectionState]);
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)]">
-      <ChatHeader
-        chat={chat}
-        onStartCall={onStartCall}
-        onLeaveCall={onLeaveCall}
-        onToggleMute={onToggleMute}
-        onOpenProfile={onOpenProfile}
-        onOpenSearch={() => {
-          window.dispatchEvent(new CustomEvent("cotton:focus-search"));
-        }}
-        onOpenActions={() => setShowQuickActions((current) => !current)}
-        isInCall={isInCall}
-        isMuted={isMuted}
-      />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--chat-surface-bg)]">
+    <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)]">
+      <div className="absolute inset-x-0 top-0 z-10">
+        <ChatHeader
+          chat={chat}
+          onStartCall={onStartCall}
+          onLeaveCall={onLeaveCall}
+          onToggleMute={onToggleMute}
+          onOpenProfile={onOpenProfile}
+          onOpenSearch={() => {
+            window.dispatchEvent(new CustomEvent("cotton:focus-search"));
+          }}
+          onOpenActions={() => setShowQuickActions((current) => !current)}
+          isInCall={isInCall}
+          isMuted={isMuted}
+        />
+      </div>
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--chat-surface-bg)]">
         {networkTone ? (
           <div className="flex items-center justify-between gap-3 border-b border-[var(--panel-border)] px-7 py-2 text-xs uppercase tracking-[0.14em] text-[var(--text-muted)]">
             <span>{networkTone}</span>
@@ -226,7 +228,7 @@ export function ChatWorkspace({
             {typingLabel}
           </div>
         ) : null}
-        <MessageList messages={messages} />
+        <MessageList messages={messages} topInsetClassName="pt-24" bottomInsetClassName="pb-36" />
         {chatError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{chatError}</div> : null}
         {voiceError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{voiceError}</div> : null}
         {networkStatus === "offline" ? (
@@ -240,15 +242,19 @@ export function ChatWorkspace({
           </div>
         ) : null}
         <div ref={voiceAudioHostRef} className="sr-only" />
-        <MessageComposer
-          value={composerValue}
-          attachments={composerAttachments}
-          onChange={onComposerChange}
-          onAttachmentsChange={onComposerAttachmentsChange}
-          onSend={onSend}
-          onTypingChange={onTypingChange}
-          isSending={isSending}
-        />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
+          <div className="pointer-events-auto">
+            <MessageComposer
+              value={composerValue}
+              attachments={composerAttachments}
+              onChange={onComposerChange}
+              onAttachmentsChange={onComposerAttachmentsChange}
+              onSend={onSend}
+              onTypingChange={onTypingChange}
+              isSending={isSending}
+            />
+          </div>
+        </div>
       </div>
     </section>
   );
