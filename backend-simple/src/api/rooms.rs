@@ -110,6 +110,15 @@ fn map_room_summary(row: RoomRow) -> RoomSummary {
     }
 }
 
+async fn fetch_server_channel_ids(state: &AppState, server_id: Uuid) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM rooms WHERE server_id = $1 ORDER BY position ASC, created_at ASC",
+    )
+    .bind(server_id)
+    .fetch_all(&state.db)
+    .await?)
+}
+
 async fn fetch_room_participants(state: &AppState, room_id: Uuid) -> Result<Vec<RoomMemberProfile>> {
     Ok(sqlx::query_as::<_, RoomMemberProfile>(
         r#"
@@ -135,7 +144,7 @@ async fn fetch_room_summary_for_user(state: &AppState, user_id: Uuid, room_id: U
     Ok(room)
 }
 
-async fn publish_room_event(
+pub(crate) async fn publish_room_event(
     state: &AppState,
     kind: &str,
     room_id: Uuid,
@@ -169,6 +178,14 @@ async fn publish_room_event(
     Ok(())
 }
 
+pub(crate) async fn publish_room_updated_event(
+    state: &AppState,
+    room_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<()> {
+    publish_room_event(state, "chat.updated", room_id, user_ids).await
+}
+
 async fn fetch_room_summaries(
     state: &AppState,
     user_id: Uuid,
@@ -181,19 +198,6 @@ async fn fetch_room_summaries(
 
     let rows = sqlx::query_as::<_, RoomRow>(
         r#"
-        WITH latest_messages AS (
-            SELECT DISTINCT ON (m.room_id)
-                m.room_id,
-                m.id,
-                m.content,
-                m.message_type,
-                m.attachments,
-                m.created_at,
-                m.sender_id
-            FROM messages m
-            WHERE m.deleted_at IS NULL OR m.deleted_at IS NOT NULL
-            ORDER BY m.room_id, m.created_at DESC, m.id DESC
-        )
         SELECT
             r.id,
             r.name,
@@ -210,7 +214,10 @@ async fn fetch_room_summaries(
                 SELECT COUNT(*)
                 FROM message_receipts mr_unread
                 INNER JOIN messages unread ON unread.id = mr_unread.message_id
-                WHERE unread.room_id = r.id
+                WHERE (
+                    unread.room_id = r.id
+                    OR (r.room_kind = 'server' AND unread.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
+                )
                   AND mr_unread.user_id = $1
                   AND unread.sender_id <> $1
                   AND mr_unread.read_at IS NULL
@@ -229,7 +236,21 @@ async fn fetch_room_summaries(
             du.avatar_url AS direct_avatar_url
         FROM rooms r
         INNER JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = $1
-        LEFT JOIN latest_messages lm ON lm.room_id = r.id
+        LEFT JOIN LATERAL (
+            SELECT
+                m.id,
+                m.content,
+                m.message_type,
+                m.attachments,
+                m.created_at,
+                m.sender_id
+            FROM messages m
+            WHERE
+                m.room_id = r.id
+                OR (r.room_kind = 'server' AND m.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT 1
+        ) lm ON TRUE
         LEFT JOIN room_members rm_other ON rm_other.room_id = r.id AND rm_other.user_id <> $1 AND r.is_direct = TRUE
         LEFT JOIN users du ON du.id = rm_other.user_id
         WHERE (
@@ -299,6 +320,28 @@ async fn create_room(
 
     let mut tx = state.db.begin().await?;
 
+    let inherited_member_ids = if let Some(parent_server_id) = server_id {
+        let parent_server = sqlx::query_as::<_, Room>("SELECT * FROM rooms WHERE id = $1")
+            .bind(parent_server_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Parent server not found".to_string()))?;
+
+        if parent_server.room_kind != "server" {
+            return Err(AppError::BadRequest("Channels can only be created inside a server".to_string()));
+        }
+        if parent_server.creator_id != user_id {
+            return Err(AppError::Auth("Only the server creator can create channels".to_string()));
+        }
+
+        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+            .bind(parent_server_id)
+            .fetch_all(&mut *tx)
+            .await?
+    } else {
+        Vec::new()
+    };
+
     sqlx::query_as::<_, Room>(
         r#"
         INSERT INTO rooms (id, name, topic, creator_id, is_direct)
@@ -348,7 +391,11 @@ async fn create_room(
     .execute(&mut *tx)
     .await?;
 
-    let mut broadcast_user_ids = vec![user_id];
+    let mut broadcast_user_ids = if !inherited_member_ids.is_empty() {
+        inherited_member_ids.clone()
+    } else {
+        vec![user_id]
+    };
     sqlx::query(
         "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NOW())",
     )
@@ -367,6 +414,22 @@ async fn create_room(
         .await?;
         broadcast_user_ids.push(member_id);
     }
+
+    for member_id in inherited_member_ids {
+        if member_id == user_id {
+            continue;
+        }
+        sqlx::query(
+            "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NULL) ON CONFLICT (room_id, user_id) DO NOTHING",
+        )
+        .bind(room_id)
+        .bind(member_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    broadcast_user_ids.sort_unstable();
+    broadcast_user_ids.dedup();
 
     if room_kind == "server" {
         let general_channel_id = Uuid::new_v4();
@@ -403,6 +466,11 @@ async fn create_room(
 
     tx.commit().await?;
     publish_room_event(&state, "chat.created", room_id, &broadcast_user_ids).await?;
+    if room_kind == "server" {
+        for child_room_id in fetch_server_channel_ids(&state, room_id).await? {
+            publish_room_event(&state, "chat.created", child_room_id, &broadcast_user_ids).await?;
+        }
+    }
     let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;
     store_idempotent_response(&state, user_id, "create_room", idempotency_key.as_deref(), &response).await?;
     Ok(Json(response))
@@ -539,13 +607,38 @@ async fn join_room(
         .await?
         .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
 
+    if room.is_direct {
+        return Err(AppError::BadRequest("Direct chats cannot be joined".to_string()));
+    }
+    if room.server_id.is_some() {
+        return Err(AppError::BadRequest(
+            "Join the parent server instead of an individual channel".to_string(),
+        ));
+    }
+
+    let mut tx = state.db.begin().await?;
+
     sqlx::query(
         "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NOW()) ON CONFLICT (room_id, user_id) DO NOTHING",
     )
     .bind(room_id)
     .bind(user_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+
+    if room.room_kind == "server" {
+        for child_room_id in fetch_server_channel_ids(&state, room_id).await? {
+            sqlx::query(
+                "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NOW()) ON CONFLICT (room_id, user_id) DO NOTHING",
+            )
+            .bind(child_room_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    tx.commit().await?;
 
     Ok(Json(room))
 }
@@ -569,7 +662,17 @@ async fn update_room(
         .await?
         .ok_or_else(|| AppError::NotFound("Chat not found".to_string()))?;
 
-    if room.creator_id != user_id {
+    if room.server_id.is_some() {
+        let parent_creator_id = sqlx::query_scalar::<_, Uuid>("SELECT creator_id FROM rooms WHERE id = $1")
+            .bind(room.server_id)
+            .fetch_one(&state.db)
+            .await?;
+        if parent_creator_id != user_id {
+            return Err(AppError::Auth(
+                "Only the server creator can edit channels".to_string(),
+            ));
+        }
+    } else if room.creator_id != user_id {
         return Err(AppError::Auth(
             "Only the chat creator can edit it".to_string(),
         ));
@@ -678,17 +781,39 @@ async fn delete_room(
         .bind(room_id)
         .fetch_all(&state.db)
         .await?;
+    let affected_room_ids = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM rooms WHERE id = $1 OR server_id = $1 ORDER BY created_at ASC",
+    )
+    .bind(room_id)
+    .fetch_all(&state.db)
+    .await?;
 
     if member_ids.is_empty() || !member_ids.contains(&user_id) {
         return Err(AppError::NotFound("Chat not found".to_string()));
     }
 
+    if room.server_id.is_some() && room.creator_id != user_id {
+        return Err(AppError::BadRequest(
+            "Channel membership is managed by the parent server".to_string(),
+        ));
+    }
+
     if room.is_direct || room.creator_id != user_id {
-        sqlx::query("DELETE FROM room_members WHERE room_id = $1 AND user_id = $2")
-            .bind(room_id)
-            .bind(user_id)
-            .execute(&state.db)
-            .await?;
+        let rooms_to_leave = if room.room_kind == "server" {
+            let mut ids = vec![room_id];
+            ids.extend(fetch_server_channel_ids(&state, room_id).await?);
+            ids
+        } else {
+            vec![room_id]
+        };
+
+        for target_room_id in &rooms_to_leave {
+            sqlx::query("DELETE FROM room_members WHERE room_id = $1 AND user_id = $2")
+                .bind(target_room_id)
+                .bind(user_id)
+                .execute(&state.db)
+                .await?;
+        }
 
         let remaining_members = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM room_members WHERE room_id = $1",
@@ -704,46 +829,50 @@ async fn delete_room(
                 .await?;
         }
 
-        state
-            .realtime_bus
-            .publish_durable(&WsEvent {
-                kind: WsEventKind::ChatDeleted,
-                room_id: Some(room_id),
-                message_id: None,
-                user_ids: vec![user_id],
-                room: None,
-                message: None,
-                receipt: None,
-                typing: None,
-                presence: None,
-                call: None,
-                voice: None,
-            })
-            .await
-            .map_err(|_| AppError::Internal)?;
+        for affected_room_id in affected_room_ids {
+            state
+                .realtime_bus
+                .publish_durable(&WsEvent {
+                    kind: WsEventKind::ChatDeleted,
+                    room_id: Some(affected_room_id),
+                    message_id: None,
+                    user_ids: vec![user_id],
+                    room: None,
+                    message: None,
+                    receipt: None,
+                    typing: None,
+                    presence: None,
+                    call: None,
+                    voice: None,
+                })
+                .await
+                .map_err(|_| AppError::Internal)?;
+        }
     } else {
         sqlx::query("DELETE FROM rooms WHERE id = $1")
             .bind(room_id)
             .execute(&state.db)
             .await?;
 
-        state
-            .realtime_bus
-            .publish_durable(&WsEvent {
-                kind: WsEventKind::ChatDeleted,
-                room_id: Some(room_id),
-                message_id: None,
-                user_ids: member_ids,
-                room: None,
-                message: None,
-                receipt: None,
-                typing: None,
-                presence: None,
-                call: None,
-                voice: None,
-            })
-            .await
-            .map_err(|_| AppError::Internal)?;
+        for affected_room_id in affected_room_ids {
+            state
+                .realtime_bus
+                .publish_durable(&WsEvent {
+                    kind: WsEventKind::ChatDeleted,
+                    room_id: Some(affected_room_id),
+                    message_id: None,
+                    user_ids: member_ids.clone(),
+                    room: None,
+                    message: None,
+                    receipt: None,
+                    typing: None,
+                    presence: None,
+                    call: None,
+                    voice: None,
+                })
+                .await
+                .map_err(|_| AppError::Internal)?;
+        }
     }
 
     Ok(Json(serde_json::json!({ "ok": true, "room_id": room_id })))
@@ -778,6 +907,11 @@ async fn add_room_members(
             "Cannot add members to a direct chat".to_string(),
         ));
     }
+    if room.server_id.is_some() {
+        return Err(AppError::BadRequest(
+            "Add members through the parent server".to_string(),
+        ));
+    }
 
     if room.creator_id != user_id {
         return Err(AppError::Auth(
@@ -797,6 +931,14 @@ async fn add_room_members(
     }
 
     let mut tx = state.db.begin().await?;
+    let child_channel_ids = if room.room_kind == "server" {
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM rooms WHERE server_id = $1")
+            .bind(room_id)
+            .fetch_all(&mut *tx)
+            .await?
+    } else {
+        Vec::new()
+    };
     for member_id in &member_ids {
         let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
             .bind(member_id)
@@ -813,6 +955,16 @@ async fn add_room_members(
         .bind(member_id)
         .execute(&mut *tx)
         .await?;
+
+        for child_room_id in &child_channel_ids {
+            sqlx::query(
+                "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NULL) ON CONFLICT (room_id, user_id) DO NOTHING",
+            )
+            .bind(child_room_id)
+            .bind(member_id)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
 
     sqlx::query("UPDATE rooms SET updated_at = NOW() WHERE id = $1")
@@ -826,6 +978,11 @@ async fn add_room_members(
         .fetch_all(&state.db)
         .await?;
     publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
+    if room.room_kind == "server" {
+        for child_room_id in fetch_server_channel_ids(&state, room_id).await? {
+            publish_room_event(&state, "chat.updated", child_room_id, &member_ids).await?;
+        }
+    }
     let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;
     store_idempotent_response(
         &state,

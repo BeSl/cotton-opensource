@@ -98,6 +98,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
       set({ isSending: true, composerValue: "", composerAttachments: [], composerUploadProgress: {}, chatError: null });
       try {
+        const isVoiceNote = composerAttachments[0]?.name.startsWith("voice-note-");
         set((state) => ({
           pendingSendIdempotencyByChatId: {
             ...state.pendingSendIdempotencyByChatId,
@@ -114,7 +115,16 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
               [progressKey]: 25,
             },
           }));
-          const uploaded = await backend.uploadAttachment(token, selectedChatId, file);
+          const uploadKind = isVoiceNote
+            ? "voice_note"
+            : file.type.startsWith("image/")
+              ? "image"
+              : file.type.startsWith("video/")
+                ? "video"
+                : file.type.startsWith("audio/")
+                  ? "audio"
+                  : "file";
+          const uploaded = await backend.uploadAttachment(token, selectedChatId, file, uploadKind);
           uploadedAttachments.push(uploaded.attachment);
           set((state) => ({
             composerUploadProgress: {
@@ -125,7 +135,6 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         }
         
         // Override type to voice_note if it's a recorded voice message
-        const isVoiceNote = composerAttachments[0]?.name.startsWith("voice-note-");
         if (isVoiceNote && uploadedAttachments[0]) {
           uploadedAttachments[0].kind = "voice_note";
         }

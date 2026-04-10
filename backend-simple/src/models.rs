@@ -243,6 +243,10 @@ pub struct VoiceEvent {
     pub joined: bool,
     pub muted: bool,
     pub preferred_input_id: Option<String>,
+    #[serde(default)]
+    pub participant_user_ids: Vec<Uuid>,
+    pub participant_count: i64,
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -324,6 +328,11 @@ pub struct SetRoomPinnedRequest {
 #[derive(Debug, Deserialize)]
 pub struct UpdateMessageRequest {
     pub content: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UploadAttachmentRequest {
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -344,9 +344,12 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         method: "DELETE",
         token,
       }),
-    uploadAttachment: (token: string, roomId: string, file: File) => {
+    uploadAttachment: (token: string, roomId: string, file: File, kind?: MessageAttachment["kind"]) => {
       const formData = new FormData();
       formData.append("file", file);
+      if (kind) {
+        formData.append("kind", kind);
+      }
       return request<UploadedAttachmentResponse>(`/messages/${roomId}/attachments`, {
         method: "POST",
         token,

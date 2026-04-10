@@ -135,6 +135,9 @@ export interface VoiceEvent {
   joined: boolean;
   muted: boolean;
   preferred_input_id?: string | null;
+  participant_user_ids?: string[];
+  participant_count?: number;
+  source?: string | null;
 }
 
 export type WsEventKind =

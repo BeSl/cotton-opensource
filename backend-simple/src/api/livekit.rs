@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     auth::AuthUser,
     error::{AppError, Result},
-    models::{LiveKitTokenResponse, Room},
+    models::{LiveKitTokenResponse, Room, WsEvent, WsEventKind},
     AppState,
 };
 
@@ -61,6 +61,11 @@ async fn create_room_token(
 
     if !is_member {
         return Err(AppError::Auth("Not a member of this room".to_string()));
+    }
+    if matches!(room.room_kind.as_str(), "server" | "server_text") {
+        return Err(AppError::BadRequest(
+            "LiveKit tokens can only be issued for direct chats, groups, or voice rooms".to_string(),
+        ));
     }
 
     let identity = user_id.to_string();
@@ -134,6 +139,59 @@ async fn livekit_webhook(
         participant = ?event.participant,
         "received LiveKit webhook"
     );
+
+    if let (Some(room), Some(participant)) = (event.room.as_ref(), event.participant.as_ref()) {
+        if let Some(room_id) = room
+            .name
+            .strip_prefix("cotton-room-")
+            .and_then(|value| Uuid::parse_str(value).ok())
+        {
+            if let Ok(user_id) = Uuid::parse_str(&participant.identity) {
+                let member_ids = sqlx::query_scalar::<_, Uuid>(
+                    "SELECT user_id FROM room_members WHERE room_id = $1 AND user_id <> $2",
+                )
+                .bind(room_id)
+                .bind(user_id)
+                .fetch_all(&state.db)
+                .await
+                .unwrap_or_default();
+
+                let event_name = event.event.as_str();
+                let voice = match event_name {
+                    "participant_joined" => state
+                        .realtime_bus
+                        .set_voice_state(room_id, user_id, false, None, Some("livekit"))
+                        .await
+                        .ok(),
+                    "participant_left" => state
+                        .realtime_bus
+                        .clear_voice_state(room_id, user_id, Some("livekit"))
+                        .await
+                        .ok(),
+                    _ => None,
+                };
+
+                if let Some(voice) = voice {
+                    let _ = state
+                        .realtime_bus
+                        .publish_ephemeral(&WsEvent {
+                            kind: WsEventKind::VoiceUpdated,
+                            room_id: Some(room_id),
+                            message_id: None,
+                            user_ids: member_ids,
+                            room: None,
+                            message: None,
+                            receipt: None,
+                            typing: None,
+                            presence: None,
+                            call: None,
+                            voice: Some(voice),
+                        })
+                        .await;
+                }
+            }
+        }
+    }
 
     Ok(Json(json!({ "ok": true })))
 }

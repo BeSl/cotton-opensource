@@ -20,8 +20,7 @@ use crate::{
     models::{
         Message, MessageAttachment, MessagePage, MessagePageCursor, MessageReceiptSummary,
         MessageSender, MessageWithSender, SendMessageRequest, UpdateMessageRequest,
-        UpdateReceiptsRequest,
-        UploadedAttachmentResponse, WsEvent, WsEventKind,
+        UpdateReceiptsRequest, UploadedAttachmentResponse, WsEvent, WsEventKind,
     },
     AppState,
 };
@@ -118,6 +117,103 @@ fn infer_kind_from_mime(mime: &str) -> &'static str {
     } else {
         "file"
     }
+}
+
+fn is_supported_media_kind(kind: &str) -> bool {
+    matches!(kind, "image" | "video" | "audio" | "voice_note" | "file")
+}
+
+fn normalize_upload_kind(kind: Option<&str>, file_name: &str, mime_type: &str) -> Result<String> {
+    let normalized = kind
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            if file_name.to_lowercase().starts_with("voice-note-") {
+                "voice_note".to_string()
+            } else {
+                infer_kind_from_mime(mime_type).to_string()
+            }
+        });
+
+    if !is_supported_media_kind(&normalized) {
+        return Err(AppError::BadRequest("Unsupported upload type".to_string()));
+    }
+
+    if normalized == "voice_note" && !mime_type.starts_with("audio/") {
+        return Err(AppError::BadRequest(
+            "Voice notes must be uploaded with an audio mime type".to_string(),
+        ));
+    }
+
+    Ok(normalized)
+}
+
+fn attachment_bucket(kind: &str) -> &'static str {
+    match kind {
+        "image" => "images",
+        "video" => "videos",
+        "audio" | "voice_note" => "audio",
+        _ => "files",
+    }
+}
+
+fn is_allowed_upload(kind: &str, mime_type: &str, extension: &str) -> bool {
+    let extension = extension.trim().to_lowercase();
+    match kind {
+        "image" => matches!(
+            (mime_type, extension.as_str()),
+            ("image/jpeg", "jpg" | "jpeg")
+                | ("image/png", "png")
+                | ("image/webp", "webp")
+                | ("image/gif", "gif")
+                | ("image/avif", "avif")
+        ),
+        "video" => matches!(
+            (mime_type, extension.as_str()),
+            ("video/mp4", "mp4")
+                | ("video/webm", "webm")
+                | ("video/quicktime", "mov")
+                | ("video/ogg", "ogv")
+        ),
+        "audio" | "voice_note" => matches!(
+            (mime_type, extension.as_str()),
+            ("audio/mpeg", "mp3")
+                | ("audio/mp4", "m4a")
+                | ("audio/aac", "aac")
+                | ("audio/wav", "wav")
+                | ("audio/x-wav", "wav")
+                | ("audio/webm", "webm")
+                | ("audio/ogg", "ogg" | "opus")
+                | ("audio/opus", "opus")
+                | ("audio/flac", "flac")
+        ),
+        "file" => matches!(
+            extension.as_str(),
+            "pdf"
+                | "txt"
+                | "md"
+                | "csv"
+                | "json"
+                | "zip"
+                | "rar"
+                | "7z"
+                | "doc"
+                | "docx"
+                | "xls"
+                | "xlsx"
+                | "ppt"
+                | "pptx"
+        ),
+        _ => false,
+    }
+}
+
+async fn publish_room_updated_for_members(state: &AppState, room_id: Uuid) -> Result<()> {
+    let member_ids = room_member_ids(state, room_id).await?;
+    if member_ids.is_empty() {
+        return Ok(());
+    }
+    crate::api::rooms::publish_room_updated_event(state, room_id, &member_ids).await
 }
 
 fn validate_attachment(attachment: &MessageAttachment) -> Result<()> {
@@ -622,6 +718,8 @@ async fn update_message(
         .await
         .map_err(|_| AppError::Internal)?;
 
+    publish_room_updated_for_members(&state, room_id).await?;
+
     Ok(Json(message))
 }
 
@@ -681,6 +779,8 @@ async fn delete_message(
         .await
         .map_err(|_| AppError::Internal)?;
 
+    publish_room_updated_for_members(&state, room_id).await?;
+
     Ok(Json(serde_json::json!({ "ok": true, "room_id": room_id, "message_id": message_id })))
 }
 
@@ -691,12 +791,23 @@ async fn upload_attachment(
     mut multipart: Multipart,
 ) -> Result<Json<UploadedAttachmentResponse>> {
     ensure_room_member(&state, room_id, user_id).await?;
+    let mut requested_kind: Option<String> = None;
 
     while let Some(field) = multipart
         .next_field()
         .await
         .map_err(|_| AppError::BadRequest("Invalid multipart payload".to_string()))?
     {
+        if field.name() == Some("kind") {
+            requested_kind = Some(
+                field
+                    .text()
+                    .await
+                    .map_err(|_| AppError::BadRequest("Invalid attachment kind".to_string()))?,
+            );
+            continue;
+        }
+
         if field.name() != Some("file") {
             continue;
         }
@@ -721,23 +832,22 @@ async fn upload_attachment(
             return Err(AppError::BadRequest("Uploaded file is too large".to_string()));
         }
 
-        let kind = infer_kind_from_mime(&mime_type).to_string();
+        let kind = normalize_upload_kind(requested_kind.as_deref(), &file_name, &mime_type)?;
         let extension = extension_from_filename(&file_name).unwrap_or_else(|| match kind.as_str() {
             "image" => "jpg".to_string(),
             "video" => "mp4".to_string(),
             "audio" => "mp3".to_string(),
+            "voice_note" => "ogg".to_string(),
             _ => "bin".to_string(),
         });
 
-        let folder = if kind == "image" {
-            "images"
-        } else if kind == "video" {
-            "videos"
-        } else if kind == "audio" {
-            "audio"
-        } else {
-            "files"
-        };
+        if !is_allowed_upload(&kind, &mime_type, &extension) {
+            return Err(AppError::BadRequest(
+                "This file type is not supported for upload".to_string(),
+            ));
+        }
+
+        let folder = attachment_bucket(&kind);
 
         let uploads_dir = FsPath::new(&state.config.upload_dir)
             .join("messages")
@@ -898,6 +1008,20 @@ mod tests {
                 before_id: Uuid::nil(),
             })
         );
+    }
+
+    #[test]
+    fn upload_kind_defaults_voice_note_from_filename() {
+        let kind = normalize_upload_kind(None, "voice-note-123.ogg", "audio/ogg")
+            .expect("normalize voice note");
+        assert_eq!(kind, "voice_note");
+    }
+
+    #[test]
+    fn upload_validation_rejects_unknown_media_combo() {
+        assert!(!is_allowed_upload("image", "image/png", "mp4"));
+        assert!(is_allowed_upload("video", "video/mp4", "mp4"));
+        assert!(is_allowed_upload("voice_note", "audio/ogg", "ogg"));
     }
 }
 

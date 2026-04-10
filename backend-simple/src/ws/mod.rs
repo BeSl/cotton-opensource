@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::{collections::HashSet, time::{Duration, Instant}};
 
 use axum::{
     extract::{
@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::{
     auth::verify_token,
     models::{
-        CallEvent, TypingEvent, VoiceEvent, WsClientCommand, WsClientCommandKind, WsEvent,
+        CallEvent, TypingEvent, WsClientCommand, WsClientCommandKind, WsEvent,
         WsEventKind,
     },
     AppState,
@@ -98,6 +98,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
 
     let mut heartbeat = tokio::time::interval(heartbeat_interval);
     let mut last_seen = Instant::now();
+    let mut active_voice_rooms = HashSet::new();
 
     loop {
         tokio::select! {
@@ -148,7 +149,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
                         if text.len() > max_message_size {
                             break;
                         }
-                        if handle_client_message(&state, user_id, &text).await.is_err() {
+                        if handle_client_message(&state, user_id, &text, &mut active_voice_rooms).await.is_err() {
                             break;
                         }
                     }
@@ -163,6 +164,40 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 }
+            }
+        }
+    }
+
+    for room_id in active_voice_rooms {
+        if let Ok(member_ids) = sqlx::query_scalar::<_, Uuid>(
+            "SELECT user_id FROM room_members WHERE room_id = $1 AND user_id <> $2",
+        )
+        .bind(room_id)
+        .bind(user_id)
+        .fetch_all(&state.db)
+        .await
+        {
+            if let Ok(voice) = state
+                .realtime_bus
+                .clear_voice_state(room_id, user_id, Some("disconnect"))
+                .await
+            {
+                let _ = state
+                    .realtime_bus
+                    .publish_ephemeral(&WsEvent {
+                        kind: WsEventKind::VoiceUpdated,
+                        room_id: Some(room_id),
+                        message_id: None,
+                        user_ids: member_ids,
+                        room: None,
+                        message: None,
+                        receipt: None,
+                        typing: None,
+                        presence: None,
+                        call: None,
+                        voice: Some(voice),
+                    })
+                    .await;
             }
         }
     }
@@ -187,7 +222,12 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
     }
 }
 
-async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> anyhow::Result<()> {
+async fn handle_client_message(
+    state: &AppState,
+    user_id: Uuid,
+    text: &str,
+    active_voice_rooms: &mut HashSet<Uuid>,
+) -> anyhow::Result<()> {
     let command: WsClientCommand = serde_json::from_str(text)?;
     command
         .validate()
@@ -311,6 +351,26 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
             .fetch_all(&state.db)
             .await?;
 
+            let voice_event = if voice.joined {
+                active_voice_rooms.insert(voice.room_id);
+                state
+                    .realtime_bus
+                    .set_voice_state(
+                        voice.room_id,
+                        user_id,
+                        voice.muted,
+                        voice.preferred_input_id.clone(),
+                        Some("ws"),
+                    )
+                    .await?
+            } else {
+                active_voice_rooms.remove(&voice.room_id);
+                state
+                    .realtime_bus
+                    .clear_voice_state(voice.room_id, user_id, Some("ws"))
+                    .await?
+            };
+
             state
                 .realtime_bus
                 .publish_ephemeral(&WsEvent {
@@ -324,13 +384,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                     typing: None,
                     presence: None,
                     call: None,
-                    voice: Some(VoiceEvent {
-                        room_id: voice.room_id,
-                        user_id,
-                        joined: voice.joined,
-                        muted: voice.muted,
-                        preferred_input_id: voice.preferred_input_id,
-                    }),
+                    voice: Some(voice_event),
                 })
                 .await?;
 

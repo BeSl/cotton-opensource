@@ -261,7 +261,19 @@ export function useChatScreenState({
         signature: payloadSignature,
       };
       const uploadedAttachments = hasAttachments
-        ? await Promise.all(payload.attachments.map(async (file) => (await backend.uploadAttachment(currentToken, roomId, file)).attachment))
+        ? await Promise.all(payload.attachments.map(async (file) => {
+            const uploadKind =
+              payload.messageType === "voice_note"
+                ? "voice_note"
+                : file.type.startsWith("image/")
+                  ? "image"
+                  : file.type.startsWith("video/")
+                    ? "video"
+                    : file.type.startsWith("audio/")
+                      ? "audio"
+                      : "file";
+            return (await backend.uploadAttachment(currentToken, roomId, file, uploadKind)).attachment;
+          }))
         : [];
       const message = await backend.sendMessage(currentToken, roomId, {
         content: text,

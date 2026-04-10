@@ -5,7 +5,7 @@ use tokio::sync::{mpsc, RwLock};
 use tokio_stream::StreamExt;
 use uuid::Uuid;
 
-use crate::{config::Config, models::{PresenceEvent, WsEvent}};
+use crate::{config::Config, models::{PresenceEvent, VoiceEvent, WsEvent}};
 
 #[derive(Default)]
 pub struct SessionRegistry {
@@ -34,6 +34,7 @@ pub struct RealtimeBus {
     stream_name: String,
     live_channel: String,
     presence_prefix: String,
+    voice_prefix: String,
     presence_ttl_secs: u64,
 }
 
@@ -45,6 +46,7 @@ impl RealtimeBus {
             stream_name: config.event_stream_name.clone(),
             live_channel: format!("{}:live", config.event_stream_name),
             presence_prefix: "cotton:presence".to_string(),
+            voice_prefix: "cotton:voice".to_string(),
             presence_ttl_secs: config.ws_presence_ttl_secs,
         })
     }
@@ -105,6 +107,78 @@ impl RealtimeBus {
         let key = format!("{}:{}", self.presence_prefix, user_id);
         let _: () = connection.del(key).await?;
         Ok(presence)
+    }
+
+    fn voice_members_key(&self, room_id: Uuid) -> String {
+        format!("{}:room:{}:members", self.voice_prefix, room_id)
+    }
+
+    fn voice_state_key(&self, room_id: Uuid, user_id: Uuid) -> String {
+        format!("{}:room:{}:user:{}", self.voice_prefix, room_id, user_id)
+    }
+
+    pub async fn set_voice_state(
+        &self,
+        room_id: Uuid,
+        user_id: Uuid,
+        muted: bool,
+        preferred_input_id: Option<String>,
+        source: Option<&str>,
+    ) -> anyhow::Result<VoiceEvent> {
+        let mut connection = self.connection().await?;
+        let members_key = self.voice_members_key(room_id);
+        let state_key = self.voice_state_key(room_id, user_id);
+        let _: usize = connection.sadd(&members_key, user_id.to_string()).await?;
+        let payload = serde_json::to_string(&serde_json::json!({
+            "muted": muted,
+            "preferred_input_id": preferred_input_id,
+        }))?;
+        let _: () = connection.set(&state_key, payload).await?;
+        self.voice_snapshot(room_id, user_id, true, muted, preferred_input_id, source)
+            .await
+    }
+
+    pub async fn clear_voice_state(
+        &self,
+        room_id: Uuid,
+        user_id: Uuid,
+        source: Option<&str>,
+    ) -> anyhow::Result<VoiceEvent> {
+        let mut connection = self.connection().await?;
+        let members_key = self.voice_members_key(room_id);
+        let state_key = self.voice_state_key(room_id, user_id);
+        let _: usize = connection.srem(&members_key, user_id.to_string()).await?;
+        let _: usize = connection.del(&state_key).await?;
+        self.voice_snapshot(room_id, user_id, false, false, None, source).await
+    }
+
+    pub async fn voice_snapshot(
+        &self,
+        room_id: Uuid,
+        user_id: Uuid,
+        joined: bool,
+        muted: bool,
+        preferred_input_id: Option<String>,
+        source: Option<&str>,
+    ) -> anyhow::Result<VoiceEvent> {
+        let mut connection = self.connection().await?;
+        let members_key = self.voice_members_key(room_id);
+        let participant_ids: Vec<String> = connection.smembers(&members_key).await.unwrap_or_default();
+        let participant_user_ids = participant_ids
+            .into_iter()
+            .filter_map(|value| Uuid::parse_str(&value).ok())
+            .collect::<Vec<_>>();
+
+        Ok(VoiceEvent {
+            room_id,
+            user_id,
+            joined,
+            muted,
+            preferred_input_id,
+            participant_count: participant_user_ids.len() as i64,
+            participant_user_ids,
+            source: source.map(str::to_string),
+        })
     }
 
     pub async fn subscribe(self: Arc<Self>, registry: Arc<SessionRegistry>) {
