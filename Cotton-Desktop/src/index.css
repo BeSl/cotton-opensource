@@ -13,29 +13,29 @@
 }
 
 :root {
-  --app-bg: #eff3fa;
-  --window-bg: #ffffff;
-  --titlebar-bg: #f8fafe;
-  --sidebar-bg: #ffffff;
-  --chat-panel-bg: #ffffff;
-  --chat-surface-bg: #fcfdff;
-  --composer-bg: #ffffff;
-  --panel-border: #eef2f7;
-  --search-bg: #f2f5fb;
-  --active-chat-bg: #f6f8fc;
-  --surface-hover: #f4f7fc;
-  --surface-raised: #ffffff;
+  --app-bg: #e5e9f0;
+  --window-bg: #f0f2f7;
+  --titlebar-bg: #ebeef5;
+  --sidebar-bg: #f0f2f7;
+  --chat-panel-bg: #f0f2f7;
+  --chat-surface-bg: #f5f6fa;
+  --composer-bg: #f0f2f7;
+  --panel-border: #dde1e8;
+  --search-bg: #e6eaf2;
+  --active-chat-bg: #e4e9f2;
+  --surface-hover: #e9edf4;
+  --surface-raised: #f0f2f7;
   --window-control-hover: rgba(148, 163, 184, 0.18);
-  --bubble-left: #e8f2ff;
-  --bubble-right: #dcebff;
-  --text-base: #2f3748;
-  --text-strong: #2f3748;
-  --text-muted: #7e8aa3;
-  --text-soft: #b7c0d1;
-  --avatar-ring: #ffffff;
+  --bubble-left: #dfe7f2;
+  --bubble-right: #d4e2f2;
+  --text-base: #424b5c;
+  --text-strong: #2f3847;
+  --text-muted: #6f7888;
+  --text-soft: #98a1b0;
+  --avatar-ring: #f0f2f7;
   font-family: var(--font-sans);
   color: var(--color-cotton-text);
-  background: #eff3fa;
+  background: #e5e9f0;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -90,4 +90,20 @@ body {
   --text-muted: #94a3b8;
   --text-soft: #66758e;
   --avatar-ring: #121c2b;
+}
+
+.logo-light {
+  display: block;
+}
+
+.logo-dark {
+  display: none;
+}
+
+:root[data-theme="dark"] .logo-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .logo-dark {
+  display: block;
 }

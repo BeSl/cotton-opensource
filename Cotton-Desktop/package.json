@@ -15,6 +15,7 @@
     "@tauri-apps/api": "^2.10.1",
     "clsx": "^2.1.1",
     "framer-motion": "^12.38.0",
+    "jsmediatags": "^3.9.7",
     "livekit-client": "^2.18.1",
     "lucide-react": "^1.7.0",
     "react": "^19.2.4",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/jsmediatags": "^3.9.6",
     "@types/node": "^25.5.2",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",

@@ -122,9 +122,15 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
             },
           }));
         }
+        
+        // Override type to voice_note if it's a recorded voice message
+        const isVoiceNote = composerAttachments[0]?.name.startsWith("voice-note-");
+        if (isVoiceNote && uploadedAttachments[0]) {
+          uploadedAttachments[0].kind = "voice_note";
+        }
+        
         const inferredType =
-          uploadedAttachments[0]?.kind ??
-          (composerAttachments[0]?.name.startsWith("voice-note-") ? "voice_note" : "text");
+          uploadedAttachments[0]?.kind ?? "text";
         const nextMessage = await backend.sendMessage(
           token,
           selectedChatId,

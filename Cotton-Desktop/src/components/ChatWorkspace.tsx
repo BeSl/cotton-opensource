@@ -2,6 +2,7 @@ import { useMemo, useState, type RefObject } from "react";
 import { ChatHeader } from "./ChatHeader";
 import { MessageComposer } from "./MessageComposer";
 import { MessageList } from "./MessageList";
+import { CallScreen } from "./CallScreen";
 import type { ChatPreview, Message } from "../types/chat";
 
 export function ChatWorkspace({
@@ -96,6 +97,7 @@ export function ChatWorkspace({
   typingLabel: string | null;
 }) {
   const [showQuickActions, setShowQuickActions] = useState(false);
+  const [isCallMinimized, setIsCallMinimized] = useState(false);
   const networkTone = useMemo(() => {
     if (networkStatus === "degraded") return "Connection is unstable";
     if (networkStatus === "reconnecting") return "Reconnecting chat session";
@@ -112,7 +114,32 @@ export function ChatWorkspace({
   }, [voiceConnectionState]);
 
   return (
-    <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)]">
+    <>
+      {isInCall && !isCallMinimized ? (
+        <CallScreen
+          contactName={chat.contact.name || chat.title}
+          contactAvatar={chat.contact.avatarUrl}
+          avatarFrom={chat.contact.avatarFrom}
+          avatarTo={chat.contact.avatarTo}
+          callStatus={callTone}
+          participantCount={participantCount}
+          voiceDeviceLabel={voiceDeviceLabel}
+          isMuted={isMuted}
+          isDeafened={isDeafened}
+          inputDevices={inputDevices}
+          outputDevices={outputDevices}
+          selectedInputDeviceId={selectedInputDeviceId}
+          selectedOutputDeviceId={selectedOutputDeviceId}
+          onSelectInputDevice={onSelectInputDevice}
+          onSelectOutputDevice={onSelectOutputDevice}
+          onToggleMute={onToggleMute}
+          onToggleDeafen={onToggleDeafen}
+          onLeaveCall={onLeaveCall}
+          onMinimize={() => setIsCallMinimized(true)}
+          voiceAudioHostRef={voiceAudioHostRef}
+        />
+      ) : null}
+      <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)]">
       <div className="absolute inset-x-0 top-0 z-10">
         <ChatHeader
           chat={chat}
@@ -173,82 +200,20 @@ export function ChatWorkspace({
             </div>
           </div>
         ) : null}
-        {isInCall ? (
-          <div className="border-b border-[var(--panel-border)] px-7 py-6">
-            <div className="overflow-hidden rounded-[32px] border border-[rgba(255,255,255,0.08)] bg-[linear-gradient(180deg,rgba(22,30,44,0.98)_0%,rgba(12,17,27,0.98)_100%)] shadow-[0_30px_70px_rgba(0,0,0,0.28)]">
-              <div className="relative px-7 pb-7 pt-8">
-                <div className="absolute inset-x-10 top-0 h-28 rounded-full bg-[radial-gradient(circle_at_center,rgba(143,176,255,0.22),transparent_72%)] blur-2xl" />
-                <div className="relative flex flex-col items-center text-center">
-                  <div className="grid h-24 w-24 place-items-center rounded-full border border-[rgba(255,255,255,0.12)] bg-[linear-gradient(135deg,rgba(143,176,255,0.22),rgba(255,255,255,0.05))] text-2xl font-semibold text-white shadow-[0_18px_40px_rgba(0,0,0,0.22)]">
-                    {(chat.contact.name || chat.title).slice(0, 2).toUpperCase()}
-                  </div>
-                  <div className="pt-5 text-[24px] font-semibold tracking-[-0.04em] text-white">
-                    {chat.contact.name || chat.title}
-                  </div>
-                  <div className="pt-2 text-sm text-white/65">
-                    {callTone} · {participantCount} participant{participantCount === 1 ? "" : "s"}
-                  </div>
-                  {voiceDeviceLabel ? <div className="pt-1 text-xs uppercase tracking-[0.14em] text-white/45">{voiceDeviceLabel}</div> : null}
-                </div>
-                <div className="relative mt-7 flex items-center justify-center gap-4">
-                  <button
-                    onClick={onToggleMute}
-                    className={`grid h-14 w-14 place-items-center rounded-full border text-sm font-medium transition ${
-                      isMuted ? "border-white/10 bg-white/10 text-white" : "border-white/12 bg-white text-slate-900"
-                    }`}
-                  >
-                    {isMuted ? "Mic" : "On"}
-                  </button>
-                  <button
-                    onClick={onLeaveCall}
-                    className="grid h-16 w-16 place-items-center rounded-full bg-[#e05b67] text-sm font-semibold text-white shadow-[0_18px_36px_rgba(224,91,103,0.35)] transition hover:bg-[#d64d5a]"
-                  >
-                    End
-                  </button>
-                  <button
-                    onClick={onToggleDeafen}
-                    className={`grid h-14 w-14 place-items-center rounded-full border text-sm font-medium transition ${
-                      isDeafened ? "border-white/10 bg-white/10 text-white" : "border-white/12 bg-white text-slate-900"
-                    }`}
-                  >
-                    {isDeafened ? "Mute" : "Spk"}
-                  </button>
-                </div>
-                <div className="relative mt-6 grid gap-3 md:grid-cols-2">
-                  <label className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/85">
-                    <div className="pb-2 text-[11px] uppercase tracking-[0.14em] text-white/45">Microphone</div>
-                    <select
-                      value={selectedInputDeviceId ?? ""}
-                      onChange={(event) => onSelectInputDevice(event.target.value)}
-                      className="w-full bg-transparent text-white outline-none"
-                    >
-                      {inputDevices.map((device) => (
-                        <option key={device.deviceId} value={device.deviceId}>
-                          {device.label || "Audio input"}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/85">
-                    <div className="pb-2 text-[11px] uppercase tracking-[0.14em] text-white/45">Speaker</div>
-                    <select
-                      value={selectedOutputDeviceId ?? ""}
-                      onChange={(event) => onSelectOutputDevice(event.target.value)}
-                      className="w-full bg-transparent text-white outline-none"
-                    >
-                      {outputDevices.map((device) => (
-                        <option key={device.deviceId} value={device.deviceId}>
-                          {device.label || "Audio output"}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <div className="relative pt-4 text-center text-xs uppercase tracking-[0.14em] text-white/45">
-                  {voiceMode === "livekit" ? "Voice route: primary" : "Voice route: fallback"}
-                </div>
+        {isInCall && isCallMinimized ? (
+          <div className="border-b border-[var(--panel-border)] px-7 py-3">
+            <button
+              onClick={() => setIsCallMinimized(false)}
+              className="flex w-full items-center justify-between rounded-2xl border border-[rgba(143,176,255,0.3)] bg-[rgba(143,176,255,0.08)] px-5 py-4 transition hover:bg-[rgba(143,176,255,0.12)]"
+            >
+              <div className="flex items-center gap-3">
+                <div className="h-3 w-3 animate-pulse rounded-full bg-[#41d89b]" />
+                <span className="text-sm font-medium text-[var(--text-strong)]">
+                  {callTone} · {participantCount} participant{participantCount === 1 ? "" : "s"}
+                </span>
               </div>
-            </div>
+              <span className="text-xs text-[var(--text-muted)]">Click to expand</span>
+            </button>
           </div>
         ) : null}
         {typingLabel ? (
@@ -277,7 +242,7 @@ export function ChatWorkspace({
             {voiceConnectionState === "reconnecting" ? "Reconnecting to the room..." : "Connecting voice session..."}
           </div>
         ) : null}
-        <div ref={voiceAudioHostRef} className="sr-only" />
+        {!isInCall || isCallMinimized ? <div ref={voiceAudioHostRef} className="sr-only" /> : null}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
           <div className="pointer-events-auto">
             <MessageComposer
@@ -296,5 +261,6 @@ export function ChatWorkspace({
         </div>
       </div>
     </section>
+    </>
   );
 }

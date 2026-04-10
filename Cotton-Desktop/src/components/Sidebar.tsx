@@ -157,7 +157,8 @@ export function Sidebar({
                   </button>
                   {menuChatId === chat.id ? (
                     <div
-                      className="absolute right-0 top-9 z-20 min-w-[170px] overflow-hidden rounded-[18px] border border-[rgba(255,255,255,0.1)] bg-[linear-gradient(180deg,rgba(255,255,255,0.08),rgba(255,255,255,0.02)),rgba(17,25,38,0.36)] p-1.5 shadow-[0_22px_54px_rgba(0,0,0,0.24)] backdrop-blur-[30px] saturate-[160%]"
+                      className="absolute right-0 top-9 z-20 min-w-[170px] overflow-hidden rounded-[18px] border border-[rgba(255,255,255,0.12)] bg-[linear-gradient(180deg,rgba(255,255,255,0.1),rgba(255,255,255,0.04)),rgba(17,25,38,0.5)] p-1.5 shadow-[0_22px_54px_rgba(0,0,0,0.32)] backdrop-blur-[50px] saturate-[180%]"
+                      style={{ WebkitBackdropFilter: 'blur(50px) saturate(180%)' }}
                       onClick={(event) => event.stopPropagation()}
                     >
                       <button

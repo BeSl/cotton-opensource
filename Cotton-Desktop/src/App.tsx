@@ -7,6 +7,7 @@ import { RoomCreateModal } from "./components/RoomCreateModal";
 import { RoomEditModal } from "./components/RoomEditModal";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
+import { Logo } from "./components/Logo";
 import { useLiveKitVoice } from "./hooks/useLiveKitVoice";
 import { backend } from "./services/backend";
 import { useChatStore } from "./store/useChatStore";
@@ -188,23 +189,59 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <AuthScreen
-        onLogin={(form) => void login(form)}
-        onRegister={(form) => void register(form)}
-        isBusy={isAuthLoading}
-        error={authError}
-      />
+      <motion.main
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.3 }}
+        className="flex h-screen flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--text-base)]"
+      >
+        <TitleBar
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          connectionLabel={null}
+        />
+        <div className="flex-1 overflow-auto">
+          <AuthScreen
+            onLogin={(form) => void login(form)}
+            onRegister={(form) => void register(form)}
+            isBusy={isAuthLoading}
+            error={authError}
+          />
+        </div>
+      </motion.main>
     );
   }
 
   return (
     <main className="h-screen overflow-hidden bg-[var(--app-bg)] text-[var(--text-base)]">
-      {!isReady || !selectedChat ? <div className="h-screen bg-[var(--app-bg)]" /> : null}
+      {!isReady || !selectedChat ? (
+        <motion.div
+          initial={{ opacity: 1 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="flex h-screen items-center justify-center bg-[var(--app-bg)]"
+        >
+          <motion.div
+            initial={{ scale: 0.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-col items-center gap-4"
+          >
+            <Logo size={64} />
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: 120 }}
+              transition={{ delay: 0.3, duration: 0.8, ease: "easeInOut" }}
+              className="h-1 rounded-full bg-gradient-to-r from-[#8fb0ff] to-[#ab47bc]"
+            />
+          </motion.div>
+        </motion.div>
+      ) : null}
       {isReady && selectedChat ? (
         <motion.section
-          initial={{ opacity: 0, scale: 0.992 }}
+          initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
           className="flex h-screen flex-col overflow-hidden bg-[var(--window-bg)]"
         >
           <TitleBar

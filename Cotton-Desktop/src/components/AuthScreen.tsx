@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Cloud, LogIn, UserPlus } from "lucide-react";
+import { LogIn, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import type { AuthFormState } from "../types/chat";
@@ -28,38 +28,56 @@ export function AuthScreen({
     setForm((state) => ({ ...state, [key]: value }));
 
   return (
-    <main className="grid min-h-screen place-items-center bg-[var(--app-bg)] px-6">
+    <motion.main
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.4 }}
+      className="grid min-h-full place-items-center px-6 py-12"
+    >
       <motion.section
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
+        initial={{ opacity: 0, y: 30, scale: 0.95 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ delay: 0.15, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
         className="w-full max-w-[440px] rounded-[28px] border border-[var(--panel-border)] bg-[var(--window-bg)] p-8 shadow-[0_24px_60px_rgba(15,23,36,0.08)]"
       >
-        <div className="mb-8 flex items-center gap-4">
-          <div className="grid h-12 w-12 place-items-center rounded-full bg-[linear-gradient(135deg,#7da2ff_0%,#98bbff_100%)] text-white">
-            <Cloud size={24} fill="currentColor" strokeWidth={1.8} />
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.3, duration: 0.4 }}
+          className="mb-8 text-center"
+        >
+          <div className="text-3xl font-semibold tracking-[-0.04em] text-[var(--text-strong)]">
+            Cotton
           </div>
-          <div>
-            <div className="text-xl font-semibold tracking-[-0.04em] text-[var(--text-strong)]">{t("app.title")}</div>
-            <div className="text-sm text-[var(--text-muted)]">{t("app.connectBackend")}</div>
-          </div>
-        </div>
+        </motion.div>
 
-        <div className="mb-6 flex rounded-full bg-[var(--search-bg)] p-1">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.4, duration: 0.3 }}
+          className="mb-6 flex rounded-full bg-[var(--search-bg)] p-1"
+        >
           <button
             onClick={() => setMode("login")}
-            className={`flex-1 rounded-full px-4 py-2 text-sm font-medium ${mode === "login" ? "bg-[var(--window-bg)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
+            className={`flex-1 rounded-full px-4 py-2 text-sm font-medium transition-all ${mode === "login" ? "bg-[var(--window-bg)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
           >
             {t("auth.signIn")}
           </button>
           <button
             onClick={() => setMode("register")}
-            className={`flex-1 rounded-full px-4 py-2 text-sm font-medium ${mode === "register" ? "bg-[var(--window-bg)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
+            className={`flex-1 rounded-full px-4 py-2 text-sm font-medium transition-all ${mode === "register" ? "bg-[var(--window-bg)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
           >
             {t("auth.register")}
           </button>
-        </div>
+        </motion.div>
 
-        <div className="space-y-4">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.5, duration: 0.4 }}
+          className="space-y-4"
+        >
           <input
             value={form.username}
             onChange={(event) => update("username", event.target.value)}
@@ -89,19 +107,32 @@ export function AuthScreen({
             placeholder={t("auth.password")}
             className="h-12 w-full rounded-2xl border border-[var(--panel-border)] bg-[var(--search-bg)] px-4 text-[var(--text-strong)] outline-none placeholder:text-[var(--text-soft)]"
           />
-        </div>
+        </motion.div>
 
-        {error ? <div className="mt-4 text-sm text-[#e25d6a]">{error}</div> : null}
+        {error ? (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            className="mt-4 text-sm text-[#e25d6a]"
+          >
+            {error}
+          </motion.div>
+        ) : null}
 
-        <button
+        <motion.button
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.6, duration: 0.4 }}
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.98 }}
           disabled={isBusy}
           onClick={() => (mode === "login" ? onLogin(form) : onRegister(form))}
           className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#8fb0ff] text-sm font-semibold text-white transition hover:bg-[#7ea2f8] disabled:opacity-60"
         >
           {mode === "login" ? <LogIn size={16} /> : <UserPlus size={16} />}
           {mode === "login" ? t("auth.signIn") : t("auth.createAccount")}
-        </button>
+        </motion.button>
       </motion.section>
-    </main>
+    </motion.main>
   );
 }

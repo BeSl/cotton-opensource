@@ -1,5 +1,6 @@
-import { Mic, MicOff, Paperclip, SendHorizontal, SmilePlus, X } from "lucide-react";
+import { Paperclip, SendHorizontal, SmilePlus, X, Mic, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { useI18n } from "../i18n/useI18n";
 import styles from "./MessageComposer.module.scss";
 
@@ -36,11 +37,14 @@ export function MessageComposer({
 }) {
   const { t } = useI18n();
   const [recording, setRecording] = useState(false);
+  const [recordingTime, setRecordingTime] = useState(0);
   const [attachmentPreviews, setAttachmentPreviews] = useState<AttachmentPreview[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const recordingIntervalRef = useRef<number | null>(null);
+  const recordingStartTimeRef = useRef<number>(0);
 
   useEffect(() => {
     const nextPreviews = attachments.map((file, index) => ({
@@ -60,32 +64,83 @@ export function MessageComposer({
     };
   }, [attachments]);
 
-  async function toggleRecording() {
-    if (recording) {
-      mediaRecorderRef.current?.stop();
-      setRecording(false);
-      return;
+  async function startRecording() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      chunksRef.current = [];
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      
+      // Remove the onstop handler from here since we'll handle it in stopRecording
+      
+      recorder.start();
+      setRecording(true);
+      recordingStartTimeRef.current = Date.now();
+      setRecordingTime(0);
+      
+      recordingIntervalRef.current = window.setInterval(() => {
+        setRecordingTime(Math.floor((Date.now() - recordingStartTimeRef.current) / 1000));
+      }, 100);
+    } catch (error) {
+      console.error("Failed to start recording:", error);
     }
+  }
 
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
-    const recorder = new MediaRecorder(stream, { mimeType });
-    chunksRef.current = [];
-    mediaStreamRef.current = stream;
-    mediaRecorderRef.current = recorder;
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunksRef.current.push(event.data);
-    };
-    recorder.onstop = () => {
-      const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+  function stopRecording() {
+    if (!mediaRecorderRef.current || mediaRecorderRef.current.state === "inactive") return;
+    
+    mediaRecorderRef.current.addEventListener("stop", () => {
+      const blob = new Blob(chunksRef.current, { type: mediaRecorderRef.current?.mimeType || "audio/webm" });
       const file = new File([blob], `voice-note-${Date.now()}.webm`, { type: blob.type || "audio/webm" });
-      onAttachmentsChange([...attachments.filter((entry) => !entry.name.startsWith("voice-note-")), file]);
-      stream.getTracks().forEach((track) => track.stop());
+      
+      // Immediately send the voice message instead of adding to attachments
+      onAttachmentsChange([file]);
+      setTimeout(() => {
+        onSend();
+      }, 100);
+      
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
       mediaRecorderRef.current = null;
-    };
-    recorder.start();
-    setRecording(true);
+      chunksRef.current = [];
+      
+      if (recordingIntervalRef.current) {
+        window.clearInterval(recordingIntervalRef.current);
+        recordingIntervalRef.current = null;
+      }
+    }, { once: true });
+    
+    mediaRecorderRef.current.stop();
+    setRecording(false);
+    setRecordingTime(0);
+  }
+
+  function cancelRecording() {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
+    chunksRef.current = [];
+    setRecording(false);
+    setRecordingTime(0);
+    if (recordingIntervalRef.current) {
+      window.clearInterval(recordingIntervalRef.current);
+      recordingIntervalRef.current = null;
+    }
+  }
+
+  function formatTime(seconds: number): string {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
   }
 
   return (
@@ -102,7 +157,51 @@ export function MessageComposer({
           event.currentTarget.value = "";
         }}
       />
-      {replyToMessage ? (
+      
+      <AnimatePresence>
+        {recording ? (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className={styles.recordingOverlay}
+          >
+            <div className={styles.recordingContent}>
+              <button
+                type="button"
+                onClick={cancelRecording}
+                className={styles.cancelButton}
+                aria-label="Cancel recording"
+              >
+                <Trash2 size={20} />
+              </button>
+              
+              <div className={styles.recordingInfo}>
+                <motion.div
+                  animate={{ scale: [1, 1.2, 1] }}
+                  transition={{ repeat: Infinity, duration: 1.5 }}
+                  className={styles.recordingDot}
+                />
+                <span className={styles.recordingTime}>{formatTime(recordingTime)}</span>
+                <span className={styles.recordingHint}>Slide to cancel</span>
+              </div>
+              
+              <button
+                type="button"
+                onClick={stopRecording}
+                className={styles.sendVoiceButton}
+                aria-label="Send voice message"
+              >
+                <SendHorizontal size={20} />
+              </button>
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+      
+      {!recording ? (
+        <>
+          {replyToMessage ? (
         <div className={styles.replyBar}>
           <div className={styles.replyContent}>
             <div className={styles.replyMeta}>Replying to {replyToMessage.senderName}</div>
@@ -164,8 +263,21 @@ export function MessageComposer({
         </div>
 
         <div className={styles.iconGroup}>
-          <button type="button" onClick={() => void toggleRecording()} className={styles.iconButton} aria-label="Record voice message">
-            {recording ? <MicOff size={18} strokeWidth={2} /> : <Mic size={18} strokeWidth={2} />}
+          <button
+            type="button"
+            onMouseDown={startRecording}
+            onMouseUp={stopRecording}
+            onMouseLeave={(e) => {
+              if (recording && e.buttons === 1) {
+                cancelRecording();
+              }
+            }}
+            onTouchStart={startRecording}
+            onTouchEnd={stopRecording}
+            className={styles.iconButton}
+            aria-label="Record voice message"
+          >
+            <Mic size={18} strokeWidth={2} />
           </button>
           <button
             type="button"
@@ -178,6 +290,8 @@ export function MessageComposer({
           </button>
         </div>
       </div>
+        </>
+      ) : null}
     </div>
   );
 }

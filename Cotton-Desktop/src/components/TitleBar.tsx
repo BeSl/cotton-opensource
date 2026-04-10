@@ -1,7 +1,8 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { MoonStar, SunMedium, Cloud, Square } from "lucide-react";
+import { MoonStar, SunMedium, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
+import { Logo } from "./Logo";
 import type { ThemeMode } from "../types/chat";
 
 const appWindow = getCurrentWindow();
@@ -77,8 +78,8 @@ export function TitleBar({
     >
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.06),transparent_34%)]" />
       <div className="flex items-center gap-3">
-        <div className="relative z-[1] grid h-8 w-8 place-items-center rounded-full border border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.18),rgba(255,255,255,0.04)),linear-gradient(135deg,#7da2ff_0%,#98bbff_100%)] text-white shadow-[0_6px_14px_rgba(125,162,255,0.14)]">
-          <Cloud size={17} fill="currentColor" strokeWidth={1.8} />
+        <div className="relative z-[1]">
+          <Logo size={32} />
         </div>
         <div className="relative z-[1] flex items-baseline gap-2">
           <div className="text-sm font-semibold tracking-[-0.03em] text-[var(--text-strong)]">

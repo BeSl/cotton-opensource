@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
 import { ScenicImage } from "./ScenicImage";
+import { VoiceMessage } from "./VoiceMessage";
+import { AudioPlayer } from "./AudioPlayer";
 import type { Message } from "../types/chat";
 
 function cn(...parts: Array<string | false | null | undefined>) {
@@ -197,9 +199,15 @@ export function MessageList({
                   </div>
                 ) : null}
 
-                {(entry.kind === "audio" || entry.kind === "voice_note") && entry.mediaUrl ? (
+                {(entry.kind === "voice_note" || (entry.kind === "audio" && entry.fileName?.startsWith("voice-note-"))) && entry.mediaUrl ? (
                   <div className="pt-4">
-                    <audio src={entry.mediaUrl} controls className="w-[315px] max-w-full" />
+                    <VoiceMessage src={entry.mediaUrl} isOwn={entry.author === "me"} />
+                  </div>
+                ) : null}
+
+                {entry.kind === "audio" && !entry.fileName?.startsWith("voice-note-") && entry.mediaUrl ? (
+                  <div className="pt-4">
+                    <AudioPlayer src={entry.mediaUrl} fileName={entry.fileName} isOwn={entry.author === "me"} />
                   </div>
                 ) : null}
 
