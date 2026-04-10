@@ -330,6 +330,14 @@ pub struct UpdateMessageRequest {
     pub content: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct DeleteMessageResponse {
+    pub ok: bool,
+    pub room_id: Uuid,
+    pub message_id: Uuid,
+    pub deleted_by_user_id: Uuid,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct UploadAttachmentRequest {
     pub kind: Option<String>,

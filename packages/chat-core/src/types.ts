@@ -93,6 +93,13 @@ export interface Message {
   thread_root_message_id?: string | null;
 }
 
+export interface DeleteMessageResponse {
+  ok: boolean;
+  room_id: string;
+  message_id: string;
+  deleted_by_user_id: string;
+}
+
 export interface MessagePageCursor {
   before_created_at: string;
   before_id: string;

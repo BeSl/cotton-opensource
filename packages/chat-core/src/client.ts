@@ -4,6 +4,7 @@ import type {
   LiveKitTokenResponse,
   Message,
   MessageAttachment,
+  DeleteMessageResponse,
   MessagePage,
   Room,
   UploadedAttachmentResponse,
@@ -287,6 +288,17 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         body: { member_ids: memberIds },
         idempotencyKey: options.idempotencyKey,
       }),
+    getThreadMessagesPage: (token: string, roomId: string, threadRootMessageId: string, query: PaginatedMessagesQuery = {}) => {
+      const params = new URLSearchParams();
+      if (query.limit) params.set("limit", String(query.limit));
+      if (query.before_created_at) params.set("before_created_at", query.before_created_at);
+      if (query.before_id) params.set("before_id", query.before_id);
+      const suffix = params.size ? `?${params.toString()}` : "";
+
+      return request<MessagePage<Message>>(`/messages/${roomId}/threads/${threadRootMessageId}${suffix}`, {
+        token,
+      });
+    },
     getMessages: (token: string, roomId: string) =>
       request<MessagePage<Message>>(`/messages/${roomId}`, {
         token,
@@ -340,7 +352,7 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         body: payload,
       }),
     deleteMessage: (token: string, roomId: string, messageId: string) =>
-      request<{ ok: boolean; room_id: string; message_id: string }>(`/messages/${roomId}/${messageId}`, {
+      request<DeleteMessageResponse>(`/messages/${roomId}/${messageId}`, {
         method: "DELETE",
         token,
       }),

@@ -18,9 +18,10 @@ use crate::{
     error::{AppError, Result},
     idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
-        Message, MessageAttachment, MessagePage, MessagePageCursor, MessageReceiptSummary,
-        MessageSender, MessageWithSender, SendMessageRequest, UpdateMessageRequest,
-        UpdateReceiptsRequest, UploadedAttachmentResponse, WsEvent, WsEventKind,
+        DeleteMessageResponse, Message, MessageAttachment, MessagePage, MessagePageCursor,
+        MessageReceiptSummary, MessageSender, MessageWithSender, SendMessageRequest,
+        UpdateMessageRequest, UpdateReceiptsRequest, UploadedAttachmentResponse, WsEvent,
+        WsEventKind,
     },
     AppState,
 };
@@ -28,6 +29,7 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/{room_id}", post(send_message).get(get_messages))
+        .route("/{room_id}/threads/{thread_root_message_id}", axum::routing::get(get_thread_messages))
         .route("/{room_id}/{message_id}", axum::routing::patch(update_message).delete(delete_message))
         .route("/{room_id}/attachments", post(upload_attachment))
         .route("/{room_id}/receipts/delivered", post(mark_messages_delivered))
@@ -42,6 +44,12 @@ struct MessageQuery {
     before_created_at: Option<DateTime<Utc>>,
     #[serde(default)]
     before_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MessagePermissions {
+    can_edit: bool,
+    can_delete_for_all: bool,
 }
 
 fn default_limit() -> i64 {
@@ -93,6 +101,14 @@ struct ReceiptRow {
     total_recipients: i64,
     delivered_count: i64,
     read_count: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct MessagePermissionRow {
+    sender_id: Uuid,
+    room_creator_id: Uuid,
+    is_direct: bool,
+    server_id: Option<Uuid>,
 }
 
 fn parse_attachments(value: serde_json::Value) -> Vec<MessageAttachment> {
@@ -299,6 +315,97 @@ async fn room_member_ids(state: &AppState, room_id: Uuid) -> Result<Vec<Uuid>> {
     .await?)
 }
 
+async fn fetch_room_parent_server_id(state: &AppState, room_id: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar::<_, Option<Uuid>>("SELECT server_id FROM rooms WHERE id = $1")
+        .bind(room_id)
+        .fetch_optional(&state.db)
+        .await?
+        .flatten())
+}
+
+async fn publish_room_updates_for_message_activity(state: &AppState, room_id: Uuid) -> Result<()> {
+    publish_room_updated_for_members(state, room_id).await?;
+    if let Some(server_id) = fetch_room_parent_server_id(state, room_id).await? {
+        publish_room_updated_for_members(state, server_id).await?;
+    }
+    Ok(())
+}
+
+async fn publish_room_updated_for_user(state: &AppState, room_id: Uuid, user_id: Uuid) -> Result<()> {
+    crate::api::rooms::publish_room_updated_event(state, room_id, &[user_id]).await
+}
+
+async fn validate_thread_root_message(
+    state: &AppState,
+    room_id: Uuid,
+    thread_root_message_id: Uuid,
+) -> Result<()> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS(
+            SELECT 1
+            FROM messages
+            WHERE id = $1
+              AND room_id = $2
+              AND COALESCE(thread_root_message_id, id) = id
+        )
+        "#,
+    )
+    .bind(thread_root_message_id)
+    .bind(room_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    if !exists {
+        return Err(AppError::NotFound("Thread root not found".to_string()));
+    }
+
+    Ok(())
+}
+
+async fn message_permissions(
+    state: &AppState,
+    room_id: Uuid,
+    message_id: Uuid,
+    user_id: Uuid,
+) -> Result<MessagePermissions> {
+    let row = sqlx::query_as::<_, MessagePermissionRow>(
+        r#"
+        SELECT
+            m.sender_id,
+            r.creator_id AS room_creator_id,
+            r.is_direct,
+            r.server_id
+        FROM messages m
+        INNER JOIN rooms r ON r.id = m.room_id
+        WHERE m.id = $1 AND m.room_id = $2
+        "#,
+    )
+    .bind(message_id)
+    .bind(room_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Message not found".to_string()))?;
+
+    let server_creator_id = if let Some(server_id) = row.server_id {
+        sqlx::query_scalar::<_, Uuid>("SELECT creator_id FROM rooms WHERE id = $1")
+            .bind(server_id)
+            .fetch_optional(&state.db)
+            .await?
+    } else {
+        None
+    };
+
+    let is_sender = row.sender_id == user_id;
+    let can_moderate = !row.is_direct
+        && (row.room_creator_id == user_id || server_creator_id == Some(user_id));
+
+    Ok(MessagePermissions {
+        can_edit: is_sender,
+        can_delete_for_all: is_sender || can_moderate,
+    })
+}
+
 async fn ensure_room_member(state: &AppState, room_id: Uuid, user_id: Uuid) -> Result<()> {
     let is_member = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
@@ -403,6 +510,7 @@ async fn fetch_room_messages(
     limit: i64,
     before_created_at: Option<DateTime<Utc>>,
     before_id: Option<Uuid>,
+    thread_root_message_id: Option<Uuid>,
 ) -> Result<Vec<MessageWithSender>> {
     let rows = sqlx::query_as::<_, MessageRow>(
         r#"
@@ -431,6 +539,11 @@ async fn fetch_room_messages(
         LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
         WHERE m.room_id = $1
           AND (
+            $5::uuid IS NULL
+            OR m.id = $5
+            OR m.thread_root_message_id = $5
+          )
+          AND (
             $2::timestamptz IS NULL
             OR (m.created_at, m.id) < ($2, COALESCE($3, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
           )
@@ -441,9 +554,10 @@ async fn fetch_room_messages(
     .bind(room_id)
     .bind(before_created_at)
     .bind(before_id)
-        .bind(limit.clamp(1, MAX_PAGE_SIZE))
-        .fetch_all(&state.db)
-        .await?;
+    .bind(thread_root_message_id)
+    .bind(limit.clamp(1, MAX_PAGE_SIZE))
+    .fetch_all(&state.db)
+    .await?;
 
     let message_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let receipts = fetch_receipt_summaries(state, &message_ids).await?;
@@ -644,6 +758,8 @@ async fn send_message(
         "audit"
     );
 
+    publish_room_updates_for_message_activity(&state, room_id).await?;
+
     store_idempotent_response(
         &state,
         user_id,
@@ -663,6 +779,10 @@ async fn update_message(
     Json(req): Json<UpdateMessageRequest>,
 ) -> Result<Json<MessageWithSender>> {
     ensure_room_member(&state, room_id, user_id).await?;
+    let permissions = message_permissions(&state, room_id, message_id, user_id).await?;
+    if !permissions.can_edit {
+        return Err(AppError::Auth("Only the sender can edit this message".to_string()));
+    }
     let content = req.content.trim();
     if content.is_empty() {
         return Err(AppError::BadRequest("Message cannot be empty".to_string()));
@@ -718,7 +838,7 @@ async fn update_message(
         .await
         .map_err(|_| AppError::Internal)?;
 
-    publish_room_updated_for_members(&state, room_id).await?;
+    publish_room_updates_for_message_activity(&state, room_id).await?;
 
     Ok(Json(message))
 }
@@ -727,8 +847,14 @@ async fn delete_message(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
     Path((room_id, message_id)): Path<(Uuid, Uuid)>,
-) -> Result<Json<serde_json::Value>> {
+ ) -> Result<Json<DeleteMessageResponse>> {
     ensure_room_member(&state, room_id, user_id).await?;
+    let permissions = message_permissions(&state, room_id, message_id, user_id).await?;
+    if !permissions.can_delete_for_all {
+        return Err(AppError::Auth(
+            "You do not have permission to delete this message".to_string(),
+        ));
+    }
 
     let deleted = sqlx::query_as::<_, Message>(
         r#"
@@ -740,14 +866,12 @@ async fn delete_message(
             deleted_at = COALESCE(deleted_at, NOW())
         WHERE id = $1
           AND room_id = $2
-          AND sender_id = $3
           AND deleted_at IS NULL
         RETURNING *
         "#,
     )
     .bind(message_id)
     .bind(room_id)
-    .bind(user_id)
     .fetch_optional(&state.db)
     .await?;
 
@@ -779,9 +903,14 @@ async fn delete_message(
         .await
         .map_err(|_| AppError::Internal)?;
 
-    publish_room_updated_for_members(&state, room_id).await?;
+    publish_room_updates_for_message_activity(&state, room_id).await?;
 
-    Ok(Json(serde_json::json!({ "ok": true, "room_id": room_id, "message_id": message_id })))
+    Ok(Json(DeleteMessageResponse {
+        ok: true,
+        room_id,
+        message_id,
+        deleted_by_user_id: user_id,
+    }))
 }
 
 async fn upload_attachment(
@@ -893,6 +1022,28 @@ async fn get_messages(
         limit,
         query.before_created_at,
         query.before_id,
+        None,
+    )
+    .await?;
+    Ok(Json(build_message_page(limit, messages)))
+}
+
+async fn get_thread_messages(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path((room_id, thread_root_message_id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<MessageQuery>,
+) -> Result<Json<MessagePage<MessageWithSender>>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    validate_thread_root_message(&state, room_id, thread_root_message_id).await?;
+    let limit = query.limit.clamp(1, MAX_PAGE_SIZE);
+    let messages = fetch_room_messages(
+        &state,
+        room_id,
+        limit,
+        query.before_created_at,
+        query.before_id,
+        Some(thread_root_message_id),
     )
     .await?;
     Ok(Json(build_message_page(limit, messages)))
@@ -1083,9 +1234,32 @@ async fn mark_messages_read(
     .bind(user_id)
     .execute(&mut *tx)
     .await?;
+
+    if let Some(server_id) = sqlx::query_scalar::<_, Option<Uuid>>("SELECT server_id FROM rooms WHERE id = $1")
+        .bind(room_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten()
+    {
+        sqlx::query(
+            r#"
+            UPDATE room_members
+            SET last_read_at = NOW()
+            WHERE room_id = $1 AND user_id = $2
+            "#,
+        )
+        .bind(server_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
 
     broadcast_receipt_updates(&state, room_id, &message_ids).await?;
+    publish_room_updated_for_user(&state, room_id, user_id).await?;
+    if let Some(server_id) = fetch_room_parent_server_id(&state, room_id).await? {
+        publish_room_updated_for_user(&state, server_id, user_id).await?;
+    }
     let response = serde_json::json!({ "ok": true });
     store_idempotent_response(
         &state,
