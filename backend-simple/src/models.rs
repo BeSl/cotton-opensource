@@ -71,6 +71,8 @@ pub struct RoomSummary {
     pub direct_user: Option<RoomMemberProfile>,
     pub participants: Vec<RoomMemberProfile>,
     pub unread_count: i64,
+    pub is_pinned: bool,
+    pub pinned_at: Option<DateTime<Utc>>,
     pub last_read_at: Option<DateTime<Utc>>,
     pub last_message: Option<MessageSummary>,
 }
@@ -86,6 +88,8 @@ pub struct Message {
     pub reply_to_message_id: Option<Uuid>,
     pub thread_root_message_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,6 +122,9 @@ pub struct MessageSender {
 pub struct MessageSummary {
     pub id: Uuid,
     pub content: String,
+    pub message_type: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachment>,
     pub created_at: DateTime<Utc>,
     pub sender_id: Uuid,
     pub sender_display_name: Option<String>,
@@ -133,6 +140,8 @@ pub struct MessageWithSender {
     #[serde(default)]
     pub attachments: Vec<MessageAttachment>,
     pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
     pub sender: MessageSender,
     pub receipts: MessageReceiptSummary,
     pub reply_to: Option<MessageSummary>,
@@ -145,8 +154,14 @@ pub enum WsEventKind {
     ChatCreated,
     #[serde(rename = "chat.updated")]
     ChatUpdated,
+    #[serde(rename = "chat.deleted")]
+    ChatDeleted,
     #[serde(rename = "message.created")]
     MessageCreated,
+    #[serde(rename = "message.updated")]
+    MessageUpdated,
+    #[serde(rename = "message.deleted")]
+    MessageDeleted,
     #[serde(rename = "message.receipt")]
     MessageReceipt,
     #[serde(rename = "typing.updated")]
@@ -163,6 +178,7 @@ pub enum WsEventKind {
 pub struct WsEvent {
     pub kind: WsEventKind,
     pub room_id: Option<Uuid>,
+    pub message_id: Option<Uuid>,
     #[serde(default)]
     pub user_ids: Vec<Uuid>,
     pub room: Option<RoomSummary>,
@@ -301,6 +317,16 @@ pub struct UpdateRoomRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct SetRoomPinnedRequest {
+    pub pinned: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateMessageRequest {
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct AddRoomMembersRequest {
     pub member_ids: Vec<Uuid>,
 }
@@ -356,6 +382,7 @@ mod tests {
         let payload = serde_json::to_value(WsEvent {
             kind: WsEventKind::MessageReceipt,
             room_id: None,
+            message_id: None,
             user_ids: Vec::new(),
             room: None,
             message: None,

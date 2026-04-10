@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { MoreHorizontal, Plus, Search, Settings2, ShieldCheck } from "lucide-react";
+import { MoreHorizontal, Pin, Plus, Search, Settings2, ShieldCheck } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
@@ -114,6 +114,7 @@ export function Sidebar({
                 <h3 className="truncate text-[15px] font-medium text-[var(--text-strong)]">
                   {chat.title}
                 </h3>
+                {chat.isPinned ? <Pin size={10} className="text-[var(--text-soft)]" /> : null}
                 {chat.contact.verified ? <ShieldCheck size={10} className="text-[#7ea1ff]" /> : null}
               </div>
               <p className="truncate pt-0.5 text-[12.5px] text-[var(--text-soft)]">

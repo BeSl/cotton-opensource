@@ -53,10 +53,14 @@ export interface ChatActions {
   setComposerAttachments: (files: File[]) => void;
   setTyping: (chatId: string, isTyping: boolean) => void;
   sendMessage: () => Promise<void>;
+  updateMessage: (messageId: string, content: string) => Promise<void>;
+  deleteMessage: (messageId: string) => Promise<void>;
   createDirectChat: (userId: string) => Promise<void>;
   createGroupChat: (payload: { name: string; topic: string; memberIds: string[]; iconUrl?: string | null }) => Promise<void>;
   updateChatRoom: (roomId: string, payload: { name: string; topic: string }) => Promise<void>;
   addChatMembers: (roomId: string, memberIds: string[]) => Promise<void>;
+  deleteChatRoom: (roomId: string) => Promise<void>;
+  setChatPinned: (roomId: string, pinned: boolean) => Promise<void>;
   startCall: () => Promise<void>;
   leaveVoice: () => void;
   toggleVoiceMute: () => void;

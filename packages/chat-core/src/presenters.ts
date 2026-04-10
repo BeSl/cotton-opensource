@@ -41,6 +41,7 @@ export interface ChatPreviewModel {
   title: string;
   subtitle: string;
   unreadCount: number;
+  isPinned?: boolean;
   hasActions?: boolean;
   contact: ChatPreviewContactModel;
 }
@@ -59,7 +60,17 @@ export interface UiMessageModel {
   imageVariant?: "beach" | "fruit";
   sentAt: string;
   status: "sent" | "delivered" | "read";
+  isEdited?: boolean;
+  isDeleted?: boolean;
 }
+
+const attachmentSubtitleByKind = {
+  image: "Photo",
+  video: "Video",
+  audio: "Audio",
+  voice_note: "Voice message",
+  file: "File",
+} as const;
 
 const avatarPalette = [
   ["#5d422f", "#d6a58e"],
@@ -120,8 +131,9 @@ export function mapRoomToChatPreview(
   return {
     id: room.id,
     title: contactName,
-    subtitle: room.last_message?.content || room.topic || options.emptySubtitle || "",
+    subtitle: getChatSubtitleFromSummary(room.last_message, room.topic || options.emptySubtitle || ""),
     unreadCount: room.unread_count,
+    isPinned: room.is_pinned ?? false,
     hasActions: true,
     contact: {
       id: room.direct_user?.id || room.id,
@@ -135,6 +147,44 @@ export function mapRoomToChatPreview(
       verified: room.is_direct,
     },
   };
+}
+
+export function getChatSubtitleFromSummary(
+  summary:
+    | {
+        content: string;
+        attachments?: Message["attachments"];
+        message_type?: string;
+        deleted_at?: string | null;
+      }
+    | null
+    | undefined,
+  fallback = "",
+) {
+  if (!summary) return fallback;
+  if (summary.deleted_at) return "Message deleted";
+  return getChatSubtitleFromMessage(summary, fallback);
+}
+
+export function getChatSubtitleFromMessage(
+  message: {
+    content: string;
+    attachments?: Message["attachments"];
+    message_type?: string;
+  },
+  fallback = "",
+) {
+  const normalizedContent = message.content.trim();
+  if (normalizedContent) {
+    return normalizedContent;
+  }
+
+  const attachmentKind = message.attachments?.[0]?.kind ?? message.message_type;
+  if (attachmentKind && attachmentKind in attachmentSubtitleByKind) {
+    return attachmentSubtitleByKind[attachmentKind as keyof typeof attachmentSubtitleByKind];
+  }
+
+  return fallback;
 }
 
 export function mapMessageToUiMessage(
@@ -172,6 +222,8 @@ export function mapMessageToUiMessage(
     sizeBytes: attachment?.size_bytes ?? null,
     imageVariant,
     sentAt: formatTime(message.created_at),
+    isEdited: Boolean(message.updated_at && message.updated_at !== message.created_at),
+    isDeleted: Boolean(message.deleted_at),
     status:
       message.receipts.read_count > 0
         ? "read"

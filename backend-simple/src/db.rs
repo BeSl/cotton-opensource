@@ -45,6 +45,7 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             room_id UUID NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
             user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            pinned_at TIMESTAMPTZ,
             last_read_at TIMESTAMPTZ,
             PRIMARY KEY (room_id, user_id)
         )
@@ -59,7 +60,9 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
             reply_to_message_id UUID REFERENCES messages(id) ON DELETE SET NULL,
             thread_root_message_id UUID REFERENCES messages(id) ON DELETE SET NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            deleted_at TIMESTAMPTZ
         )
         "#,
         r#"
@@ -76,7 +79,19 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
         "#,
         r#"
         ALTER TABLE room_members
+        ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ
+        "#,
+        r#"
+        ALTER TABLE room_members
         ADD COLUMN IF NOT EXISTS last_read_at TIMESTAMPTZ
+        "#,
+        r#"
+        ALTER TABLE messages
+        ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        "#,
+        r#"
+        ALTER TABLE messages
+        ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ
         "#,
         r#"
         ALTER TABLE users
@@ -108,6 +123,7 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_messages_thread_root ON messages(thread_root_message_id, created_at ASC, id ASC)",
         "CREATE INDEX IF NOT EXISTS idx_room_members_user_id ON room_members(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_room_members_room_user ON room_members(room_id, user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_room_members_pinned_at ON room_members(user_id, pinned_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_rooms_server_id ON rooms(server_id, position, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_rooms_kind ON rooms(room_kind, updated_at DESC)",
         r#"

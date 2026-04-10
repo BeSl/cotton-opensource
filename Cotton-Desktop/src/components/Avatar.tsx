@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
@@ -16,6 +16,9 @@ export function Avatar({
   imageUrl?: string | null;
 }) {
   const [hasError, setHasError] = useState(false);
+  useEffect(() => {
+    setHasError(false);
+  }, [imageUrl]);
   const resolvedImage = hasError ? null : imageUrl;
 
   return (

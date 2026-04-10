@@ -49,6 +49,8 @@ export default function App() {
     selectedChatId,
     selectChat,
     sendMessage,
+    updateMessage,
+    deleteMessage,
     createDirectChat,
     createGroupChat,
     setComposerAttachments,
@@ -68,6 +70,8 @@ export default function App() {
     updateProfile,
     uploadAvatar,
     addChatMembers,
+    deleteChatRoom,
+    setChatPinned,
     connectRealtime,
   } = useChatStore();
 
@@ -75,13 +79,19 @@ export default function App() {
     void initialize();
   }, [initialize]);
 
+  const selectedChat = chats.find((chat) => chat.id === selectedChatId) ?? chats[0];
+  const selectedRoom = selectedChat ? roomsById[selectedChat.id] ?? null : null;
+  const selectedMessages = selectedChat ? messagesByChatId[selectedChat.id] ?? [] : [];
+
+  useEffect(() => {
+    if (!token || !selectedChat || messagesByChatId[selectedChat.id]) return;
+    void selectChat(selectedChat.id);
+  }, [messagesByChatId, selectChat, selectedChat, token]);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  const selectedChat = chats.find((chat) => chat.id === selectedChatId) ?? chats[0];
-  const selectedRoom = selectedChat ? roomsById[selectedChat.id] ?? null : null;
-  const selectedMessages = selectedChat ? messagesByChatId[selectedChat.id] ?? [] : [];
   const liveKitVoice = useLiveKitVoice({
     token,
     roomId: voiceRoomId,
@@ -219,6 +229,16 @@ export default function App() {
               onComposerChange={setComposerValue}
               onComposerAttachmentsChange={setComposerAttachments}
               onSend={() => void sendMessage()}
+              onEditMessage={(messageId, currentText) => {
+                const nextContent = window.prompt("Edit message", currentText);
+                if (nextContent === null) return;
+                if (!nextContent.trim() || nextContent.trim() === currentText.trim()) return;
+                void updateMessage(messageId, nextContent);
+              }}
+              onDeleteMessage={(messageId) => {
+                if (!window.confirm("Delete this message for everyone?")) return;
+                void deleteMessage(messageId);
+              }}
               onTypingChange={(isTyping) => selectedChat?.id && setTyping(selectedChat.id, isTyping)}
               onStartCall={() => void startCall()}
               onLeaveCall={leaveVoice}
@@ -245,6 +265,16 @@ export default function App() {
               onToggleDeafen={toggleVoiceDeafen}
               onOpenProfile={() => void openUserProfile(selectedChat.contact.id)}
               onEditRoom={!selectedRoom?.is_direct ? () => setEditRoomOpen(true) : undefined}
+              onPinRoom={selectedRoom ? () => void setChatPinned(selectedRoom.id, !(selectedRoom.is_pinned ?? false)) : undefined}
+              onDeleteRoom={
+                selectedRoom
+                  ? () => {
+                      if (!window.confirm("Delete this chat?")) return;
+                      void deleteChatRoom(selectedRoom.id);
+                    }
+                  : undefined
+              }
+              isPinned={selectedRoom?.is_pinned ?? false}
               onRetryConnection={connectRealtime}
               typingLabel={
                 selectedChat?.id

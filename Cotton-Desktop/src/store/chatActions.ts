@@ -1,5 +1,5 @@
 import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
-import { createIdempotencyKey, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
+import { createIdempotencyKey, getChatSubtitleFromMessage, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
 import { buildChats, mergeRoom } from "./state";
@@ -22,10 +22,14 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "setComposerAttachments"
   | "setTyping"
   | "sendMessage"
+  | "updateMessage"
+  | "deleteMessage"
   | "createDirectChat"
   | "createGroupChat"
   | "updateChatRoom"
   | "addChatMembers"
+  | "deleteChatRoom"
+  | "setChatPinned"
   | "startCall"
   | "leaveVoice"
   | "toggleVoiceMute"
@@ -142,6 +146,88 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       }
     },
 
+    updateMessage: async (messageId, content) => {
+      const { token, selectedChatId, currentUser, language } = get();
+      if (!token || !selectedChatId || !currentUser) return;
+
+      try {
+        const nextMessage = await backend.updateMessage(token, selectedChatId, messageId, { content: content.trim() });
+        const mapped = mapMessageToUiMessage(nextMessage, currentUser.id, backend.resolveMediaUrl);
+        set((state) => ({
+          messagesByChatId: {
+            ...state.messagesByChatId,
+            [selectedChatId]: (state.messagesByChatId[selectedChatId] ?? []).map((message) =>
+              message.id === mapped.id ? mapped : message,
+            ),
+          },
+          chats: state.chats.map((chat) =>
+            chat.id === selectedChatId
+              ? {
+                  ...chat,
+                  subtitle: getChatSubtitleFromMessage(nextMessage, chat.subtitle),
+                }
+              : chat,
+          ),
+          chatError: null,
+        }));
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
+    deleteMessage: async (messageId) => {
+      const { token, selectedChatId, language } = get();
+      if (!token || !selectedChatId) return;
+
+      try {
+        await backend.deleteMessage(token, selectedChatId, messageId);
+        set((state) => ({
+          messagesByChatId: {
+            ...state.messagesByChatId,
+            [selectedChatId]: (state.messagesByChatId[selectedChatId] ?? []).map((message) =>
+              message.id === messageId
+                ? {
+                    ...message,
+                    text: "Message deleted",
+                    kind: "text",
+                    mediaUrl: null,
+                    fileName: null,
+                    mimeType: null,
+                    sizeBytes: null,
+                    isDeleted: true,
+                    isEdited: false,
+                  }
+                : message,
+            ),
+          },
+          chats: state.chats.map((chat) =>
+            chat.id === selectedChatId
+              ? {
+                  ...chat,
+                  subtitle:
+                    (state.messagesByChatId[selectedChatId] ?? []).at(-1)?.id === messageId ? "Message deleted" : chat.subtitle,
+                }
+              : chat,
+          ),
+          chatError: null,
+        }));
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
     createDirectChat: async (userId) => {
       const { token, language } = get();
       if (!token) return;
@@ -244,6 +330,60 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const room = await backend.addRoomMembers(token, roomId, memberIds, {
           idempotencyKey: createIdempotencyKey(`room:add-members:${roomId}`),
         });
+        const roomsById = mergeRoom(get().roomsById, room);
+        set({
+          roomsById,
+          chats: buildChats(roomsById, language),
+          chatError: null,
+        });
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
+    deleteChatRoom: async (roomId) => {
+      const { token, language, selectedChatId } = get();
+      if (!token) return;
+
+      try {
+        await backend.deleteRoom(token, roomId);
+        set((state) => {
+          const nextRoomsById = { ...state.roomsById };
+          delete nextRoomsById[roomId];
+          const nextChats = buildChats(nextRoomsById, language);
+          return {
+            roomsById: nextRoomsById,
+            chats: nextChats,
+            selectedChatId: selectedChatId === roomId ? (nextChats[0]?.id ?? null) : state.selectedChatId,
+            messagesByChatId: Object.fromEntries(
+              Object.entries(state.messagesByChatId).filter(([chatId]) => chatId !== roomId),
+            ),
+            chatError: null,
+          };
+        });
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
+    setChatPinned: async (roomId, pinned) => {
+      const { token, language } = get();
+      if (!token) return;
+
+      try {
+        const room = await backend.setRoomPinned(token, roomId, pinned);
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,

@@ -3,7 +3,10 @@ import type { WsEvent, WsEventKind } from "./types";
 const wsEventKinds = new Set<WsEventKind>([
   "chat.created",
   "chat.updated",
+  "chat.deleted",
   "message.created",
+  "message.updated",
+  "message.deleted",
   "message.receipt",
   "typing.updated",
   "presence.updated",

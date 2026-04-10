@@ -79,6 +79,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
             .publish_ephemeral(&WsEvent {
                 kind: WsEventKind::PresenceUpdated,
                 room_id: None,
+                message_id: None,
                 user_ids: vec![user_id],
                 room: None,
                 message: None,
@@ -128,6 +129,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
                     let _ = state.realtime_bus.publish_ephemeral(&WsEvent {
                         kind: WsEventKind::PresenceUpdated,
                         room_id: None,
+                        message_id: None,
                         user_ids: vec![user_id],
                         room: None,
                         message: None,
@@ -171,6 +173,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
             .publish_ephemeral(&WsEvent {
                 kind: WsEventKind::PresenceUpdated,
                 room_id: None,
+                message_id: None,
                 user_ids: vec![user_id],
                 room: None,
                 message: None,
@@ -217,6 +220,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                 .publish_ephemeral(&WsEvent {
                     kind: WsEventKind::TypingUpdated,
                     room_id: Some(typing.room_id),
+                    message_id: None,
                     user_ids: member_ids,
                     room: None,
                     message: None,
@@ -263,6 +267,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                 .publish_ephemeral(&WsEvent {
                     kind: WsEventKind::CallSignal,
                     room_id: Some(call.room_id),
+                    message_id: None,
                     user_ids: vec![call.target_user_id],
                     room: None,
                     message: None,
@@ -311,6 +316,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                 .publish_ephemeral(&WsEvent {
                     kind: WsEventKind::VoiceUpdated,
                     room_id: Some(voice.room_id),
+                    message_id: None,
                     user_ids: member_ids,
                     room: None,
                     message: None,

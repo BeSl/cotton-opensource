@@ -13,7 +13,8 @@ use crate::{
     idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
         AddRoomMembersRequest, CreateDirectRoomRequest, CreateRoomRequest, MessageSummary, Room,
-        RoomMemberProfile, RoomSummary, UpdateRoomRequest, WsEvent, WsEventKind,
+        RoomMemberProfile, RoomSummary, SetRoomPinnedRequest, UpdateRoomRequest, WsEvent,
+        WsEventKind,
     },
     AppState,
 };
@@ -22,7 +23,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", post(create_room).get(list_rooms))
         .route("/direct", post(create_direct_room))
-        .route("/{room_id}", get(get_room).patch(update_room))
+        .route("/{room_id}", get(get_room).patch(update_room).delete(delete_room))
+        .route("/{room_id}/pin", post(set_room_pinned).patch(set_room_pinned))
         .route("/{room_id}/members", post(add_room_members))
         .route("/{room_id}/join", post(join_room))
 }
@@ -47,9 +49,12 @@ struct RoomRow {
     created_at: chrono::DateTime<chrono::Utc>,
     updated_at: chrono::DateTime<chrono::Utc>,
     unread_count: i64,
+    pinned_at: Option<chrono::DateTime<chrono::Utc>>,
     last_read_at: Option<chrono::DateTime<chrono::Utc>>,
     last_message_id: Option<Uuid>,
     last_message_content: Option<String>,
+    last_message_type: Option<String>,
+    last_message_attachments: Option<serde_json::Value>,
     last_message_created_at: Option<chrono::DateTime<chrono::Utc>>,
     last_message_sender_id: Option<Uuid>,
     direct_user_id: Option<Uuid>,
@@ -83,10 +88,17 @@ fn map_room_summary(row: RoomRow) -> RoomSummary {
         }),
         participants: Vec::new(),
         unread_count: row.unread_count,
+        is_pinned: row.pinned_at.is_some(),
+        pinned_at: row.pinned_at,
         last_read_at: row.last_read_at,
         last_message: row.last_message_id.map(|id| MessageSummary {
             id,
             content: row.last_message_content.unwrap_or_default(),
+            message_type: row.last_message_type,
+            attachments: row
+                .last_message_attachments
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or_default(),
             created_at: row
                 .last_message_created_at
                 .expect("last_message_created_at present"),
@@ -140,6 +152,7 @@ async fn publish_room_event(
                     _ => return Err(AppError::Internal),
                 },
                 room_id: Some(room_id),
+                message_id: None,
                 user_ids: vec![*user_id],
                 room: Some(room),
                 message: None,
@@ -173,9 +186,12 @@ async fn fetch_room_summaries(
                 m.room_id,
                 m.id,
                 m.content,
+                m.message_type,
+                m.attachments,
                 m.created_at,
                 m.sender_id
             FROM messages m
+            WHERE m.deleted_at IS NULL OR m.deleted_at IS NOT NULL
             ORDER BY m.room_id, m.created_at DESC, m.id DESC
         )
         SELECT
@@ -199,9 +215,12 @@ async fn fetch_room_summaries(
                   AND unread.sender_id <> $1
                   AND mr_unread.read_at IS NULL
             ), 0) AS unread_count,
+            rm.pinned_at,
             rm.last_read_at,
             lm.id AS last_message_id,
             lm.content AS last_message_content,
+            lm.message_type AS last_message_type,
+            lm.attachments AS last_message_attachments,
             lm.created_at AS last_message_created_at,
             lm.sender_id AS last_message_sender_id,
             du.id AS direct_user_id,
@@ -219,6 +238,8 @@ async fn fetch_room_summaries(
             OR LOWER(COALESCE(r.topic, '')) LIKE $2
         )
         ORDER BY
+            CASE WHEN rm.pinned_at IS NULL THEN 1 ELSE 0 END,
+            rm.pinned_at DESC NULLS LAST,
             CASE WHEN r.room_kind = 'server' THEN 0 ELSE 1 END,
             COALESCE(r.server_id, r.id),
             r.position ASC,
@@ -604,6 +625,128 @@ async fn update_room(
     store_idempotent_response(&state, user_id, "update_room", idempotency_key.as_deref(), &summary).await?;
 
     Ok(Json(summary))
+}
+
+async fn set_room_pinned(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    Json(req): Json<SetRoomPinnedRequest>,
+) -> Result<Json<RoomSummary>> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    if !exists {
+        return Err(AppError::NotFound("Chat not found".to_string()));
+    }
+
+    sqlx::query(
+        r#"
+        UPDATE room_members
+        SET pinned_at = CASE WHEN $3 THEN NOW() ELSE NULL END
+        WHERE room_id = $1 AND user_id = $2
+        "#,
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .bind(req.pinned)
+    .execute(&state.db)
+    .await?;
+
+    let summary = fetch_room_summary_for_user(&state, user_id, room_id).await?;
+    publish_room_event(&state, "chat.updated", room_id, &[user_id]).await?;
+    Ok(Json(summary))
+}
+
+async fn delete_room(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>> {
+    let room = sqlx::query_as::<_, Room>("SELECT * FROM rooms WHERE id = $1")
+        .bind(room_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Chat not found".to_string()))?;
+
+    let member_ids = sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+        .bind(room_id)
+        .fetch_all(&state.db)
+        .await?;
+
+    if member_ids.is_empty() || !member_ids.contains(&user_id) {
+        return Err(AppError::NotFound("Chat not found".to_string()));
+    }
+
+    if room.is_direct || room.creator_id != user_id {
+        sqlx::query("DELETE FROM room_members WHERE room_id = $1 AND user_id = $2")
+            .bind(room_id)
+            .bind(user_id)
+            .execute(&state.db)
+            .await?;
+
+        let remaining_members = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM room_members WHERE room_id = $1",
+        )
+        .bind(room_id)
+        .fetch_one(&state.db)
+        .await?;
+
+        if remaining_members == 0 {
+            sqlx::query("DELETE FROM rooms WHERE id = $1")
+                .bind(room_id)
+                .execute(&state.db)
+                .await?;
+        }
+
+        state
+            .realtime_bus
+            .publish_durable(&WsEvent {
+                kind: WsEventKind::ChatDeleted,
+                room_id: Some(room_id),
+                message_id: None,
+                user_ids: vec![user_id],
+                room: None,
+                message: None,
+                receipt: None,
+                typing: None,
+                presence: None,
+                call: None,
+                voice: None,
+            })
+            .await
+            .map_err(|_| AppError::Internal)?;
+    } else {
+        sqlx::query("DELETE FROM rooms WHERE id = $1")
+            .bind(room_id)
+            .execute(&state.db)
+            .await?;
+
+        state
+            .realtime_bus
+            .publish_durable(&WsEvent {
+                kind: WsEventKind::ChatDeleted,
+                room_id: Some(room_id),
+                message_id: None,
+                user_ids: member_ids,
+                room: None,
+                message: None,
+                receipt: None,
+                typing: None,
+                presence: None,
+                call: None,
+                voice: None,
+            })
+            .await
+            .map_err(|_| AppError::Internal)?;
+    }
+
+    Ok(Json(serde_json::json!({ "ok": true, "room_id": room_id })))
 }
 
 async fn add_room_members(

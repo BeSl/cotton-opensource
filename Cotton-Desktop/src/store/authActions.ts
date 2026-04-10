@@ -17,7 +17,11 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
       const [user, rooms] = await Promise.all([backend.getCurrentUser(token), backend.getRooms(token)]);
       const roomsById = indexRooms(rooms);
       const chats = buildChats(roomsById, get().language);
-      const selectedChatId = chats[0]?.id ?? null;
+      const persistedSelectedChatId = get().selectedChatId;
+      const selectedChatId =
+        (persistedSelectedChatId && chats.some((chat) => chat.id === persistedSelectedChatId) ? persistedSelectedChatId : null) ??
+        chats[0]?.id ??
+        null;
       const initialMessages = selectedChatId ? await backend.getMessages(token, selectedChatId) : [];
       const unreadMessageIds =
         selectedChatId && currentUser ? getPendingReceiptMessageIds(initialMessages, currentUser.id) : [];

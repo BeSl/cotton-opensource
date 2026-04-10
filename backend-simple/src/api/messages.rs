@@ -19,7 +19,8 @@ use crate::{
     idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
         Message, MessageAttachment, MessagePage, MessagePageCursor, MessageReceiptSummary,
-        MessageSender, MessageWithSender, SendMessageRequest, UpdateReceiptsRequest,
+        MessageSender, MessageWithSender, SendMessageRequest, UpdateMessageRequest,
+        UpdateReceiptsRequest,
         UploadedAttachmentResponse, WsEvent, WsEventKind,
     },
     AppState,
@@ -28,6 +29,7 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/{room_id}", post(send_message).get(get_messages))
+        .route("/{room_id}/{message_id}", axum::routing::patch(update_message).delete(delete_message))
         .route("/{room_id}/attachments", post(upload_attachment))
         .route("/{room_id}/receipts/delivered", post(mark_messages_delivered))
         .route("/{room_id}/receipts/read", post(mark_messages_read))
@@ -73,6 +75,8 @@ struct MessageRow {
     message_type: String,
     attachments: serde_json::Value,
     created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    deleted_at: Option<DateTime<Utc>>,
     sender_username: String,
     sender_display_name: Option<String>,
     sender_avatar_url: Option<String>,
@@ -152,6 +156,8 @@ fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSe
         message_type: row.message_type,
         attachments: parse_attachments(row.attachments),
         created_at: row.created_at,
+        updated_at: row.updated_at,
+        deleted_at: row.deleted_at,
         sender: MessageSender {
             id: row.sender_id,
             username: row.sender_username,
@@ -162,6 +168,8 @@ fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSe
         reply_to: row.reply_to_message_id.map(|id| crate::models::MessageSummary {
             id,
             content: row.reply_to_content.unwrap_or_default(),
+            message_type: None,
+            attachments: Vec::new(),
             created_at: row.reply_to_created_at.expect("reply_to_created_at present"),
             sender_id: row.reply_to_sender_id.expect("reply_to_sender_id present"),
             sender_display_name: row.reply_to_sender_display_name,
@@ -254,6 +262,8 @@ async fn fetch_messages_by_ids(state: &AppState, message_ids: &[Uuid]) -> Result
             m.message_type,
             m.attachments,
             m.created_at,
+            m.updated_at,
+            m.deleted_at,
             u.username AS sender_username,
             u.display_name AS sender_display_name,
             u.avatar_url AS sender_avatar_url,
@@ -308,6 +318,8 @@ async fn fetch_room_messages(
             m.message_type,
             m.attachments,
             m.created_at,
+            m.updated_at,
+            m.deleted_at,
             u.username AS sender_username,
             u.display_name AS sender_display_name,
             u.avatar_url AS sender_avatar_url,
@@ -361,9 +373,10 @@ async fn broadcast_receipt_updates(state: &AppState, room_id: Uuid, message_ids:
     for summary in summaries.into_values() {
         state
             .realtime_bus
-        .publish_durable(&WsEvent {
-            kind: WsEventKind::MessageReceipt,
+            .publish_durable(&WsEvent {
+                kind: WsEventKind::MessageReceipt,
                 room_id: Some(room_id),
+                message_id: Some(summary.message_id),
                 user_ids: member_ids.clone(),
                 room: None,
                 message: None,
@@ -513,6 +526,7 @@ async fn send_message(
         .publish_durable(&WsEvent {
             kind: WsEventKind::MessageCreated,
             room_id: Some(room_id),
+            message_id: Some(message.id),
             user_ids: member_ids,
             room: None,
             message: Some(message.clone()),
@@ -544,6 +558,130 @@ async fn send_message(
     .await?;
 
     Ok(Json(message))
+}
+
+async fn update_message(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path((room_id, message_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<UpdateMessageRequest>,
+) -> Result<Json<MessageWithSender>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    let content = req.content.trim();
+    if content.is_empty() {
+        return Err(AppError::BadRequest("Message cannot be empty".to_string()));
+    }
+
+    let updated = sqlx::query_as::<_, Message>(
+        r#"
+        UPDATE messages
+        SET content = $3,
+            updated_at = NOW()
+        WHERE id = $1
+          AND room_id = $2
+          AND sender_id = $4
+          AND deleted_at IS NULL
+        RETURNING *
+        "#,
+    )
+    .bind(message_id)
+    .bind(room_id)
+    .bind(content)
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    if updated.is_none() {
+        return Err(AppError::NotFound("Message not found".to_string()));
+    }
+
+    sqlx::query("UPDATE rooms SET updated_at = NOW() WHERE id = $1")
+        .bind(room_id)
+        .execute(&state.db)
+        .await?;
+
+    let mut messages = fetch_messages_by_ids(&state, &[message_id]).await?;
+    let message = messages.pop().ok_or(AppError::Internal)?;
+    let member_ids = room_member_ids(&state, room_id).await?;
+
+    state
+        .realtime_bus
+        .publish_durable(&WsEvent {
+            kind: WsEventKind::MessageUpdated,
+            room_id: Some(room_id),
+            message_id: Some(message_id),
+            user_ids: member_ids,
+            room: None,
+            message: Some(message.clone()),
+            receipt: None,
+            typing: None,
+            presence: None,
+            call: None,
+            voice: None,
+        })
+        .await
+        .map_err(|_| AppError::Internal)?;
+
+    Ok(Json(message))
+}
+
+async fn delete_message(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path((room_id, message_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<serde_json::Value>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+
+    let deleted = sqlx::query_as::<_, Message>(
+        r#"
+        UPDATE messages
+        SET content = 'Message deleted',
+            message_type = 'text',
+            attachments = '[]'::jsonb,
+            updated_at = NOW(),
+            deleted_at = COALESCE(deleted_at, NOW())
+        WHERE id = $1
+          AND room_id = $2
+          AND sender_id = $3
+          AND deleted_at IS NULL
+        RETURNING *
+        "#,
+    )
+    .bind(message_id)
+    .bind(room_id)
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    if deleted.is_none() {
+        return Err(AppError::NotFound("Message not found".to_string()));
+    }
+
+    sqlx::query("UPDATE rooms SET updated_at = NOW() WHERE id = $1")
+        .bind(room_id)
+        .execute(&state.db)
+        .await?;
+
+    let member_ids = room_member_ids(&state, room_id).await?;
+    state
+        .realtime_bus
+        .publish_durable(&WsEvent {
+            kind: WsEventKind::MessageDeleted,
+            room_id: Some(room_id),
+            message_id: Some(message_id),
+            user_ids: member_ids,
+            room: None,
+            message: None,
+            receipt: None,
+            typing: None,
+            presence: None,
+            call: None,
+            voice: None,
+        })
+        .await
+        .map_err(|_| AppError::Internal)?;
+
+    Ok(Json(serde_json::json!({ "ok": true, "room_id": room_id, "message_id": message_id })))
 }
 
 async fn upload_attachment(
@@ -726,6 +864,8 @@ mod tests {
             message_type: "text".to_string(),
             attachments: Vec::new(),
             created_at,
+            updated_at: created_at,
+            deleted_at: None,
             sender: MessageSender {
                 id: Uuid::new_v4(),
                 username: "alice".to_string(),

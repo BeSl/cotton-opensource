@@ -1,4 +1,4 @@
-import { mapMessageToUiMessage } from "@cotton/chat-core/presenters";
+import { getChatSubtitleFromMessage, getChatSubtitleFromSummary, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { parseRealtimeEvent } from "@cotton/chat-core/realtime";
 import { backend } from "../services/backend";
 import { buildChats, mergeRoom } from "./state";
@@ -50,6 +50,22 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
         });
       }
 
+      if (event.kind === "chat.deleted" && event.room_id) {
+        set((state) => {
+          const roomsById = { ...state.roomsById };
+          delete roomsById[event.room_id!];
+          const chats = buildChats(roomsById, language);
+          return {
+            roomsById,
+            chats,
+            selectedChatId: state.selectedChatId === event.room_id ? (chats[0]?.id ?? null) : state.selectedChatId,
+            messagesByChatId: Object.fromEntries(
+              Object.entries(state.messagesByChatId).filter(([chatId]) => chatId !== event.room_id),
+            ),
+          };
+        });
+      }
+
       if (event.kind === "message.created" && event.message) {
         const mapped = mapMessageToUiMessage(event.message, currentUser.id, backend.resolveMediaUrl);
         const isActiveChat = selectedChatId === mapped.chatId;
@@ -58,7 +74,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
             chat.id === mapped.chatId
               ? {
                   ...chat,
-                  subtitle: mapped.text,
+                  subtitle: getChatSubtitleFromMessage(event.message!, chat.subtitle),
                   unreadCount: mapped.author === "contact" && !isActiveChat ? chat.unreadCount + 1 : chat.unreadCount,
                 }
               : chat,
@@ -74,6 +90,60 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           void backend.markMessagesDelivered(token, mapped.chatId, [mapped.id]).catch(() => undefined);
           void backend.markMessagesRead(token, mapped.chatId, [mapped.id]).catch(() => undefined);
         }
+      }
+
+      if (event.kind === "message.updated" && event.message) {
+        const mapped = mapMessageToUiMessage(event.message, currentUser.id, backend.resolveMediaUrl);
+        set((state) => ({
+          chats: state.chats.map((chat) =>
+            chat.id === mapped.chatId
+              ? {
+                  ...chat,
+                  subtitle: getChatSubtitleFromMessage(event.message!, chat.subtitle),
+                }
+              : chat,
+          ),
+          messagesByChatId: {
+            ...state.messagesByChatId,
+            [mapped.chatId]: (state.messagesByChatId[mapped.chatId] ?? []).map((message) =>
+              message.id === mapped.id ? mapped : message,
+            ),
+          },
+        }));
+      }
+
+      if (event.kind === "message.deleted" && event.room_id && event.message_id) {
+        set((state) => {
+          const nextMessages = (state.messagesByChatId[event.room_id!] ?? []).map((message) =>
+            message.id === event.message_id
+              ? {
+                  ...message,
+                  text: "Message deleted",
+                  kind: "text" as const,
+                  mediaUrl: null,
+                  fileName: null,
+                  mimeType: null,
+                  sizeBytes: null,
+                  isDeleted: true,
+                  isEdited: false,
+                }
+              : message,
+          );
+          return {
+            chats: state.chats.map((chat) =>
+              chat.id === event.room_id
+                ? {
+                    ...chat,
+                    subtitle: getChatSubtitleFromSummary(state.roomsById[event.room_id!]?.last_message, chat.subtitle),
+                  }
+                : chat,
+            ),
+            messagesByChatId: {
+              ...state.messagesByChatId,
+              [event.room_id!]: nextMessages,
+            },
+          };
+        });
       }
 
       if (event.kind === "typing.updated" && event.typing) {

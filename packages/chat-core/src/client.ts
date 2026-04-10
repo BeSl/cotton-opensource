@@ -51,6 +51,10 @@ export interface UpdateRoomPayload {
   icon_url?: string;
 }
 
+export interface UpdateMessagePayload {
+  content: string;
+}
+
 export interface SendMessagePayload {
   content: string;
   message_type?: string;
@@ -68,7 +72,7 @@ export interface RequestMutationOptions {
   idempotencyKey?: string;
 }
 
-type HttpMethod = "GET" | "POST" | "PATCH";
+type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
 
 type RequestOptions = {
   method?: HttpMethod;
@@ -265,6 +269,17 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         body: payload,
         idempotencyKey: options.idempotencyKey,
       }),
+    deleteRoom: (token: string, roomId: string) =>
+      request<{ ok: boolean; room_id: string }>(`/rooms/${roomId}`, {
+        method: "DELETE",
+        token,
+      }),
+    setRoomPinned: (token: string, roomId: string, pinned: boolean) =>
+      request<Room>(`/rooms/${roomId}/pin`, {
+        method: "PATCH",
+        token,
+        body: { pinned },
+      }),
     addRoomMembers: (token: string, roomId: string, memberIds: string[], options: RequestMutationOptions = {}) =>
       request<Room>(`/rooms/${roomId}/members`, {
         method: "POST",
@@ -317,6 +332,17 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         token,
         body: payload,
         idempotencyKey: options.idempotencyKey,
+      }),
+    updateMessage: (token: string, roomId: string, messageId: string, payload: UpdateMessagePayload) =>
+      request<Message>(`/messages/${roomId}/${messageId}`, {
+        method: "PATCH",
+        token,
+        body: payload,
+      }),
+    deleteMessage: (token: string, roomId: string, messageId: string) =>
+      request<{ ok: boolean; room_id: string; message_id: string }>(`/messages/${roomId}/${messageId}`, {
+        method: "DELETE",
+        token,
       }),
     uploadAttachment: (token: string, roomId: string, file: File) => {
       const formData = new FormData();

@@ -12,6 +12,8 @@ export function ChatWorkspace({
   onComposerChange,
   onComposerAttachmentsChange,
   onSend,
+  onEditMessage,
+  onDeleteMessage,
   onTypingChange,
   onStartCall,
   onLeaveCall,
@@ -19,6 +21,9 @@ export function ChatWorkspace({
   onToggleDeafen,
   onOpenProfile,
   onEditRoom,
+  onPinRoom,
+  onDeleteRoom,
+  isPinned,
   onRetryConnection,
   isSending,
   chatError,
@@ -48,6 +53,8 @@ export function ChatWorkspace({
   onComposerChange: (value: string) => void;
   onComposerAttachmentsChange: (files: File[]) => void;
   onSend: () => void;
+  onEditMessage?: (messageId: string, currentText: string) => void;
+  onDeleteMessage?: (messageId: string) => void;
   onTypingChange?: (isTyping: boolean) => void;
   onStartCall: () => void;
   onLeaveCall: () => void;
@@ -55,6 +62,9 @@ export function ChatWorkspace({
   onToggleDeafen: () => void;
   onOpenProfile: () => void;
   onEditRoom?: () => void;
+  onPinRoom?: () => void;
+  onDeleteRoom?: () => void;
+  isPinned?: boolean;
   onRetryConnection?: () => void;
   isSending: boolean;
   chatError: string | null;
@@ -134,6 +144,16 @@ export function ChatWorkspace({
               {onEditRoom ? (
                 <button type="button" onClick={onEditRoom} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
                   Edit room
+                </button>
+              ) : null}
+              {onPinRoom ? (
+                <button type="button" onClick={onPinRoom} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
+                  {isPinned ? "Unpin chat" : "Pin chat"}
+                </button>
+              ) : null}
+              {onDeleteRoom ? (
+                <button type="button" onClick={onDeleteRoom} className="rounded-full border border-[rgba(232,106,118,0.35)] px-3 py-1.5 text-xs text-[#e86a76] transition hover:bg-[rgba(232,106,118,0.08)]">
+                  Delete chat
                 </button>
               ) : null}
               <button type="button" onClick={isInCall ? onLeaveCall : onStartCall} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
@@ -228,7 +248,14 @@ export function ChatWorkspace({
             {typingLabel}
           </div>
         ) : null}
-        <MessageList messages={messages} topInsetClassName="pt-24" bottomInsetClassName="pb-36" />
+        <MessageList
+          chatId={chat.id}
+          messages={messages}
+          topInsetClassName="pt-24"
+          bottomInsetClassName="pb-36"
+          onEditMessage={onEditMessage}
+          onDeleteMessage={onDeleteMessage}
+        />
         {chatError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{chatError}</div> : null}
         {voiceError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{voiceError}</div> : null}
         {networkStatus === "offline" ? (

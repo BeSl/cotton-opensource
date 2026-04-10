@@ -26,6 +26,8 @@ export interface RoomMemberProfile {
 export interface MessageSummary {
   id: string;
   content: string;
+  message_type?: string;
+  attachments?: MessageAttachment[];
   created_at: string;
   sender_id: string;
   sender_display_name?: string | null;
@@ -46,6 +48,8 @@ export interface Room {
   direct_user?: RoomMemberProfile | null;
   participants: RoomMemberProfile[];
   unread_count: number;
+  is_pinned?: boolean;
+  pinned_at?: string | null;
   last_read_at?: string | null;
   last_message?: MessageSummary | null;
 }
@@ -81,6 +85,8 @@ export interface Message {
   message_type: string;
   attachments?: MessageAttachment[];
   created_at: string;
+  updated_at?: string;
+  deleted_at?: string | null;
   sender: MessageSender;
   receipts: MessageReceiptSummary;
   reply_to?: MessageSummary | null;
@@ -134,7 +140,10 @@ export interface VoiceEvent {
 export type WsEventKind =
   | "chat.created"
   | "chat.updated"
+  | "chat.deleted"
   | "message.created"
+  | "message.updated"
+  | "message.deleted"
   | "message.receipt"
   | "typing.updated"
   | "presence.updated"
@@ -144,6 +153,7 @@ export type WsEventKind =
 export interface WsEvent {
   kind: WsEventKind;
   room_id?: string | null;
+  message_id?: string | null;
   user_ids?: string[];
   room?: Room | null;
   message?: Message | null;
