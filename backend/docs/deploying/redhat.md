@@ -1,1 +1,0 @@
-{{#include ../../rpm/README.md}}
