@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { getPendingReceiptMessageIds, sortRooms, upsertById } from "@cotton/chat-core/domain";
 import { parseRealtimeEvent } from "@cotton/chat-core/realtime";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
@@ -128,13 +129,6 @@ function messageToUi(message: BackendMessage, currentUserId: string): Message {
   };
 }
 
-function getPendingReceiptMessageIds(messages: BackendMessage[], currentUserId: string) {
-  return messages
-    .filter((message) => message.sender_id !== currentUserId)
-    .filter((message) => message.receipts.read_count < message.receipts.total_recipients)
-    .map((message) => message.id);
-}
-
 type ChatState = {
   token: string | null;
   currentUser: CurrentUser | null;
@@ -228,7 +222,7 @@ export const useChatStore = create<ChatState>()(
           backend.getCurrentUser(token),
           backend.getRooms(token),
         ]);
-        const chats = rooms.map((room, index) => {
+        const chats = sortRooms(rooms).map((room, index) => {
           const chat = roomToChat(room, index);
           return {
             ...chat,
@@ -698,12 +692,9 @@ export const useChatStore = create<ChatState>()(
 
         if ((event.kind === "chat.created" || event.kind === "chat.updated") && event.room) {
           set((state) => {
-            const existing = state.chats.find((chat) => chat.id === event.room?.id);
             const mapped = roomToChat(event.room!, state.chats.length);
             return {
-              chats: existing
-                ? state.chats.map((chat) => (chat.id === mapped.id ? mapped : chat))
-                : [mapped, ...state.chats],
+              chats: upsertById(state.chats, mapped),
             };
           });
         }

@@ -1,27 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { mergeMessages, sortRooms, upsertMessage, upsertRoom as upsertRoomInList } from "@cotton/chat-core/domain";
 import { backend, toFriendlyError } from "../services/backend";
 import type { Message, PresenceState, Room, User } from "../types/models";
 
 const PAGE_SIZE = 40;
-
-const sortChats = (items: Room[]) =>
-  [...items].sort((a, b) => {
-    if (a.room_kind === "server" && b.room_kind !== "server") return -1;
-    if (b.room_kind === "server" && a.room_kind !== "server") return 1;
-    if ((a.server_id || a.id) === (b.server_id || b.id)) return (a.position ?? 0) - (b.position ?? 0);
-    return new Date(b.last_message?.created_at || b.updated_at).getTime() - new Date(a.last_message?.created_at || a.updated_at).getTime();
-  });
-
-const upsertMessage = (list: Message[], message: Message) =>
-  list.some((item) => item.id === message.id)
-    ? list.map((item) => (item.id === message.id ? message : item))
-    : [...list, message].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-
-function mergeMessages(current: Message[], next: Message[]) {
-  const map = new Map(current.map((message) => [message.id, message]));
-  next.forEach((message) => map.set(message.id, message));
-  return [...map.values()].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-}
 
 interface UseChatScreenStateOptions {
   currentToken: string;
@@ -88,7 +70,7 @@ export function useChatScreenState({
       setRoomsLoading(true);
       try {
         const nextRooms = await backend.getRooms(currentToken);
-        setRooms(sortChats(nextRooms));
+        setRooms(sortRooms(nextRooms));
         const firstServer = nextRooms.find((room) => room.room_kind === "server") ?? null;
         const firstRoom = nextRooms.find((room) => room.room_kind !== "server") ?? null;
         setSelectedServerId((current) => current ?? firstServer?.id ?? null);
@@ -104,7 +86,7 @@ export function useChatScreenState({
     if (!selectedRoomId) return;
     void backend.getRoom(currentToken, selectedRoomId)
       .then((room) => {
-        setRooms((current) => sortChats(current.map((entry) => (entry.id === room.id ? { ...entry, ...room } : entry))));
+        setRooms((current) => sortRooms(current.map((entry) => (entry.id === room.id ? { ...entry, ...room } : entry))));
       })
       .catch(() => undefined);
   }, [currentToken, selectedRoomId]);
@@ -235,7 +217,7 @@ export function useChatScreenState({
 
     setMessages((current) => ({ ...current, [roomId]: upsertMessage(current[roomId] ?? [], optimisticMessage) }));
     setRooms((current) =>
-      sortChats(
+      sortRooms(
         current.map((room) =>
           room.id === roomId
             ? {
@@ -272,7 +254,7 @@ export function useChatScreenState({
       }));
       const now = new Date().toISOString();
       setLocalLastReadAt(roomId, now);
-      setRooms((current) => sortChats(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content || message.attachments?.[0]?.file_name || optimisticContent, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
+      setRooms((current) => sortRooms(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content || message.attachments?.[0]?.file_name || optimisticContent, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
       setReplyTarget(null);
       onSent?.();
     } catch (error) {
@@ -305,7 +287,7 @@ export function useChatScreenState({
     const existingRoom = rooms.find((room) => room.is_direct && room.direct_user?.id === targetUser.id);
     if (existingRoom) return void handleSelectChat(existingRoom.id);
     const created = await backend.createDirectRoom(currentToken, targetUser.id);
-    setRooms((current) => sortChats([created, ...current.filter((entry) => entry.id !== created.id)]));
+    setRooms((current) => upsertRoomInList(current, created));
     await handleSelectChat(created.id);
   }
 
@@ -329,17 +311,11 @@ export function useChatScreenState({
   }
 
   function replaceRooms(nextRooms: Room[]) {
-    setRooms(sortChats(nextRooms));
+    setRooms(sortRooms(nextRooms));
   }
 
   function upsertRoom(nextRoom: Room) {
-    setRooms((current) =>
-      sortChats(
-        current.some((entry) => entry.id === nextRoom.id)
-          ? current.map((entry) => (entry.id === nextRoom.id ? nextRoom : entry))
-          : [nextRoom, ...current],
-      ),
-    );
+    setRooms((current) => upsertRoomInList(current, nextRoom));
   }
 
   return {

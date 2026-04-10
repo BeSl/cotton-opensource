@@ -1,22 +1,10 @@
 import { useMemo } from "react";
+import { sortRooms, upsertMessage, upsertRoom } from "@cotton/chat-core/domain";
 import { backend, WS_BASE_URL } from "../services/backend";
 import { useWebSocket } from "./useWebSocket";
 import type { CallEvent, Message, MessageReceiptSummary, PresenceEvent, PresenceState, Room, VoiceEvent, WsEvent } from "../types/models";
 
 type SocketStatus = "connecting" | "connected" | "reconnecting" | "offline";
-
-const sortChats = (items: Room[]) =>
-  [...items].sort((a, b) => {
-    if (a.room_kind === "server" && b.room_kind !== "server") return -1;
-    if (b.room_kind === "server" && a.room_kind !== "server") return 1;
-    if ((a.server_id || a.id) === (b.server_id || b.id)) return (a.position ?? 0) - (b.position ?? 0);
-    return new Date(b.last_message?.created_at || b.updated_at).getTime() - new Date(a.last_message?.created_at || a.updated_at).getTime();
-  });
-
-const upsertMessage = (list: Message[], message: Message) =>
-  list.some((item) => item.id === message.id)
-    ? list.map((item) => (item.id === message.id ? message : item))
-    : [...list, message].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 
 const withReceipt = (message: Message, receipt: MessageReceiptSummary) => ({ ...message, receipts: receipt });
 
@@ -57,7 +45,7 @@ export function useChatRealtime({
       if (payload.kind === "message.created" && payload.message) {
         const incoming = payload.message;
         setMessages((current) => ({ ...current, [incoming.room_id]: upsertMessage(current[incoming.room_id] ?? [], incoming) }));
-        setRooms((current) => sortChats(current.map((room) => room.id === incoming.room_id ? { ...room, updated_at: incoming.created_at, unread_count: selectedRoomIdRef.current === incoming.room_id || incoming.sender_id === currentUser.id ? 0 : room.unread_count + 1, last_message: { id: incoming.id, content: incoming.content, created_at: incoming.created_at, sender_id: incoming.sender_id, sender_display_name: incoming.sender.display_name } } : room)));
+        setRooms((current) => sortRooms(current.map((room) => room.id === incoming.room_id ? { ...room, updated_at: incoming.created_at, unread_count: selectedRoomIdRef.current === incoming.room_id || incoming.sender_id === currentUser.id ? 0 : room.unread_count + 1, last_message: { id: incoming.id, content: incoming.content, created_at: incoming.created_at, sender_id: incoming.sender_id, sender_display_name: incoming.sender.display_name } } : room)));
         if (incoming.sender_id !== currentUser.id) {
           setLiveAnnouncement(`${incoming.sender.display_name || incoming.sender.username}: ${messagePreviews ? incoming.content : "New message"}`);
           void backend.markMessagesDelivered(currentToken, incoming.room_id, [incoming.id]);
@@ -70,7 +58,7 @@ export function useChatRealtime({
         }
         setTypingByRoom((current) => ({ ...current, [incoming.room_id]: (current[incoming.room_id] ?? []).filter((id) => id !== incoming.sender_id) }));
       } else if ((payload.kind === "chat.created" || payload.kind === "chat.updated") && payload.room) {
-        setRooms((current) => sortChats(current.some((room) => room.id === payload.room!.id) ? current.map((room) => room.id === payload.room!.id ? { ...room, ...payload.room! } : room) : [payload.room!, ...current]));
+        setRooms((current) => upsertRoom(current, payload.room!));
       } else if (payload.kind === "message.receipt" && payload.receipt && payload.room_id) {
         setMessages((current) => ({ ...current, [payload.room_id!]: (current[payload.room_id!] ?? []).map((message) => message.id === payload.receipt?.message_id ? withReceipt(message, payload.receipt) : message) }));
       } else if (payload.kind === "typing.updated" && payload.typing) {
