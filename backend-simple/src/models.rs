@@ -3,6 +3,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessagePageCursor {
+    pub before_created_at: DateTime<Utc>,
+    pub before_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessagePage<T> {
+    pub items: Vec<T>,
+    pub limit: i64,
+    pub has_more: bool,
+    pub next_cursor: Option<MessagePageCursor>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct User {
     pub id: Uuid,
@@ -126,8 +140,28 @@ pub struct MessageWithSender {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum WsEventKind {
+    #[serde(rename = "chat.created")]
+    ChatCreated,
+    #[serde(rename = "chat.updated")]
+    ChatUpdated,
+    #[serde(rename = "message.created")]
+    MessageCreated,
+    #[serde(rename = "message.receipt")]
+    MessageReceipt,
+    #[serde(rename = "typing.updated")]
+    TypingUpdated,
+    #[serde(rename = "presence.updated")]
+    PresenceUpdated,
+    #[serde(rename = "call.signal")]
+    CallSignal,
+    #[serde(rename = "voice.updated")]
+    VoiceUpdated,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsEvent {
-    pub kind: String,
+    pub kind: WsEventKind,
     pub room_id: Option<Uuid>,
     #[serde(default)]
     pub user_ids: Vec<Uuid>,
@@ -283,9 +317,66 @@ pub struct TypingCommand {
 }
 
 #[derive(Debug, Deserialize)]
+pub enum WsClientCommandKind {
+    #[serde(rename = "typing")]
+    Typing,
+    #[serde(rename = "call.signal")]
+    CallSignal,
+    #[serde(rename = "voice.state")]
+    VoiceState,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct WsClientCommand {
-    pub kind: String,
+    pub kind: WsClientCommandKind,
     pub typing: Option<TypingCommand>,
     pub call: Option<CallSignalPayload>,
     pub voice: Option<VoiceStateCommand>,
+}
+
+impl WsClientCommand {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match self.kind {
+            WsClientCommandKind::Typing if self.typing.is_some() => Ok(()),
+            WsClientCommandKind::CallSignal if self.call.is_some() => Ok(()),
+            WsClientCommandKind::VoiceState if self.voice.is_some() => Ok(()),
+            WsClientCommandKind::Typing => Err("typing payload is required"),
+            WsClientCommandKind::CallSignal => Err("call payload is required"),
+            WsClientCommandKind::VoiceState => Err("voice payload is required"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ws_event_kind_serializes_to_protocol_string() {
+        let payload = serde_json::to_value(WsEvent {
+            kind: WsEventKind::MessageReceipt,
+            room_id: None,
+            user_ids: Vec::new(),
+            room: None,
+            message: None,
+            receipt: None,
+            typing: None,
+            presence: None,
+            call: None,
+            voice: None,
+        })
+        .expect("serialize ws event");
+
+        assert_eq!(payload["kind"], "message.receipt");
+    }
+
+    #[test]
+    fn ws_client_command_requires_matching_payload() {
+        let command: WsClientCommand = serde_json::from_value(serde_json::json!({
+            "kind": "typing"
+        }))
+        .expect("deserialize command");
+
+        assert_eq!(command.validate(), Err("typing payload is required"));
+    }
 }

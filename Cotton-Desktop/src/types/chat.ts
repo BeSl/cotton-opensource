@@ -8,6 +8,7 @@ import type {
   Room as SharedRoomSummary,
   RoomMemberProfile as SharedRoomMemberProfile,
   User as SharedUser,
+  WsClientCommand as SharedWsClientCommand,
   WsEvent as SharedWsEvent,
 } from "@cotton/chat-core/types";
 
@@ -93,4 +94,5 @@ export type BackendMessageReceiptSummary = SharedMessageReceiptSummary;
 export type BackendMessageSender = SharedMessageSender;
 export type BackendMessage = SharedMessage;
 export type BackendWsEvent = SharedWsEvent;
+export type WsClientCommand = SharedWsClientCommand;
 export type LiveKitTokenResponse = SharedLiveKitTokenResponse;

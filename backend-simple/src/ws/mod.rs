@@ -17,7 +17,10 @@ use uuid::Uuid;
 
 use crate::{
     auth::verify_token,
-    models::{CallEvent, TypingEvent, VoiceEvent, WsClientCommand, WsEvent},
+    models::{
+        CallEvent, TypingEvent, VoiceEvent, WsClientCommand, WsClientCommandKind, WsEvent,
+        WsEventKind,
+    },
     AppState,
 };
 
@@ -74,7 +77,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
         let _ = state
             .realtime_bus
             .publish_ephemeral(&WsEvent {
-                kind: "presence.updated".to_string(),
+                kind: WsEventKind::PresenceUpdated,
                 room_id: None,
                 user_ids: vec![user_id],
                 room: None,
@@ -123,7 +126,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
 
                 if let Ok(presence) = state.realtime_bus.set_presence(user_id, "online").await {
                     let _ = state.realtime_bus.publish_ephemeral(&WsEvent {
-                        kind: "presence.updated".to_string(),
+                        kind: WsEventKind::PresenceUpdated,
                         room_id: None,
                         user_ids: vec![user_id],
                         room: None,
@@ -166,7 +169,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
         let _ = state
             .realtime_bus
             .publish_ephemeral(&WsEvent {
-                kind: "presence.updated".to_string(),
+                kind: WsEventKind::PresenceUpdated,
                 room_id: None,
                 user_ids: vec![user_id],
                 room: None,
@@ -183,9 +186,24 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
 
 async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> anyhow::Result<()> {
     let command: WsClientCommand = serde_json::from_str(text)?;
+    command
+        .validate()
+        .map_err(|message| anyhow::anyhow!(message))?;
 
-    if command.kind == "typing" {
+    if matches!(command.kind, WsClientCommandKind::Typing) {
         if let Some(typing) = command.typing {
+            let is_member = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
+            )
+            .bind(typing.room_id)
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await?;
+
+            if !is_member {
+                anyhow::bail!("user is not a member of room");
+            }
+
             let member_ids = sqlx::query_scalar::<_, Uuid>(
                 "SELECT user_id FROM room_members WHERE room_id = $1 AND user_id <> $2",
             )
@@ -197,7 +215,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
             state
                 .realtime_bus
                 .publish_ephemeral(&WsEvent {
-                    kind: "typing.updated".to_string(),
+                    kind: WsEventKind::TypingUpdated,
                     room_id: Some(typing.room_id),
                     user_ids: member_ids,
                     room: None,
@@ -214,7 +232,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                 })
                 .await?;
         }
-    } else if command.kind == "call.signal" {
+    } else if matches!(command.kind, WsClientCommandKind::CallSignal) {
         if let Some(call) = command.call {
             let is_member = sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
@@ -243,7 +261,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
             state
                 .realtime_bus
                 .publish_ephemeral(&WsEvent {
-                    kind: "call.signal".to_string(),
+                    kind: WsEventKind::CallSignal,
                     room_id: Some(call.room_id),
                     user_ids: vec![call.target_user_id],
                     room: None,
@@ -266,8 +284,20 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
                 })
                 .await?;
         }
-    } else if command.kind == "voice.state" {
+    } else if matches!(command.kind, WsClientCommandKind::VoiceState) {
         if let Some(voice) = command.voice {
+            let is_member = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
+            )
+            .bind(voice.room_id)
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await?;
+
+            if !is_member {
+                anyhow::bail!("user is not a member of room");
+            }
+
             let member_ids = sqlx::query_scalar::<_, Uuid>(
                 "SELECT user_id FROM room_members WHERE room_id = $1 AND user_id <> $2",
             )
@@ -279,7 +309,7 @@ async fn handle_client_message(state: &AppState, user_id: Uuid, text: &str) -> a
             state
                 .realtime_bus
                 .publish_ephemeral(&WsEvent {
-                    kind: "voice.updated".to_string(),
+                    kind: WsEventKind::VoiceUpdated,
                     room_id: Some(voice.room_id),
                     user_ids: member_ids,
                     room: None,

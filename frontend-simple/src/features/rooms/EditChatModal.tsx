@@ -87,7 +87,12 @@ export function EditChatModal({ token, room, open, onClose, onUpdated }: EditCha
               setSaving(true);
               setStatus(null);
               try {
-                const updated = await backend.updateRoom(token, room.id, { name: name.trim(), topic: topic.trim() || "" });
+                const updated = await backend.updateRoom(
+                  token,
+                  room.id,
+                  { name: name.trim(), topic: topic.trim() || "" },
+                  { idempotencyKey: `room:update:${room.id}:${crypto.randomUUID()}` },
+                );
                 onUpdated(updated);
                 onClose();
               } catch (error) {
@@ -144,7 +149,12 @@ export function EditChatModal({ token, room, open, onClose, onUpdated }: EditCha
               setSaving(true);
               setStatus(null);
               try {
-                const updated = await backend.addRoomMembers(token, room.id, selectedMembers.map((member) => member.id));
+                const updated = await backend.addRoomMembers(
+                  token,
+                  room.id,
+                  selectedMembers.map((member) => member.id),
+                  { idempotencyKey: `room:add-members:${room.id}:${crypto.randomUUID()}` },
+                );
                 onUpdated(updated);
                 setSelectedMembers([]);
                 setQuery("");

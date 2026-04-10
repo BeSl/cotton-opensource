@@ -3,6 +3,7 @@ use std::path::Path as FsPath;
 
 use axum::{
     extract::{Multipart, Path, Query, State},
+    http::HeaderMap,
     routing::post,
     Json, Router,
 };
@@ -15,9 +16,11 @@ use uuid::Uuid;
 use crate::{
     auth::AuthUser,
     error::{AppError, Result},
+    idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
-        Message, MessageAttachment, MessageReceiptSummary, MessageSender, MessageWithSender,
-        SendMessageRequest, UpdateReceiptsRequest, UploadedAttachmentResponse, WsEvent,
+        Message, MessageAttachment, MessagePage, MessagePageCursor, MessageReceiptSummary,
+        MessageSender, MessageWithSender, SendMessageRequest, UpdateReceiptsRequest,
+        UploadedAttachmentResponse, WsEvent, WsEventKind,
     },
     AppState,
 };
@@ -42,6 +45,23 @@ struct MessageQuery {
 
 fn default_limit() -> i64 {
     100
+}
+
+const MAX_PAGE_SIZE: i64 = 200;
+
+fn build_message_page(limit: i64, messages: Vec<MessageWithSender>) -> MessagePage<MessageWithSender> {
+    let has_more = messages.len() as i64 >= limit;
+    let next_cursor = messages.last().map(|message| MessagePageCursor {
+        before_created_at: message.created_at,
+        before_id: message.id,
+    });
+
+    MessagePage {
+        items: messages,
+        limit,
+        has_more,
+        next_cursor,
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -313,9 +333,9 @@ async fn fetch_room_messages(
     .bind(room_id)
     .bind(before_created_at)
     .bind(before_id)
-    .bind(limit.clamp(1, 200))
-    .fetch_all(&state.db)
-    .await?;
+        .bind(limit.clamp(1, MAX_PAGE_SIZE))
+        .fetch_all(&state.db)
+        .await?;
 
     let message_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let receipts = fetch_receipt_summaries(state, &message_ids).await?;
@@ -341,8 +361,8 @@ async fn broadcast_receipt_updates(state: &AppState, room_id: Uuid, message_ids:
     for summary in summaries.into_values() {
         state
             .realtime_bus
-            .publish_durable(&WsEvent {
-                kind: "message.receipt".to_string(),
+        .publish_durable(&WsEvent {
+            kind: WsEventKind::MessageReceipt,
                 room_id: Some(room_id),
                 user_ids: member_ids.clone(),
                 room: None,
@@ -363,10 +383,22 @@ async fn broadcast_receipt_updates(state: &AppState, room_id: Uuid, message_ids:
 async fn send_message(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
+    headers: HeaderMap,
     Path(room_id): Path<Uuid>,
     Json(req): Json<SendMessageRequest>,
 ) -> Result<Json<MessageWithSender>> {
     ensure_room_member(&state, room_id, user_id).await?;
+    let idempotency_key = extract_idempotency_key(&headers)?;
+    if let Some(existing) = load_idempotent_response::<MessageWithSender>(
+        &state,
+        user_id,
+        "send_message",
+        idempotency_key.as_deref(),
+    )
+    .await?
+    {
+        return Ok(Json(existing));
+    }
 
     let content = req.content.trim();
     let attachments = req.attachments.unwrap_or_default();
@@ -479,7 +511,7 @@ async fn send_message(
     state
         .realtime_bus
         .publish_durable(&WsEvent {
-            kind: "message.created".to_string(),
+            kind: WsEventKind::MessageCreated,
             room_id: Some(room_id),
             user_ids: member_ids,
             room: None,
@@ -501,6 +533,15 @@ async fn send_message(
         message_type = %message.message_type,
         "audit"
     );
+
+    store_idempotent_response(
+        &state,
+        user_id,
+        "send_message",
+        idempotency_key.as_deref(),
+        &message,
+    )
+    .await?;
 
     Ok(Json(message))
 }
@@ -595,28 +636,44 @@ async fn get_messages(
     AuthUser(user_id): AuthUser,
     Path(room_id): Path<Uuid>,
     Query(query): Query<MessageQuery>,
-) -> Result<Json<Vec<MessageWithSender>>> {
+) -> Result<Json<MessagePage<MessageWithSender>>> {
     ensure_room_member(&state, room_id, user_id).await?;
-    Ok(Json(
-        fetch_room_messages(
-            &state,
-            room_id,
-            query.limit,
-            query.before_created_at,
-            query.before_id,
-        )
-        .await?,
-    ))
+    let limit = query.limit.clamp(1, MAX_PAGE_SIZE);
+    let messages = fetch_room_messages(
+        &state,
+        room_id,
+        limit,
+        query.before_created_at,
+        query.before_id,
+    )
+    .await?;
+    Ok(Json(build_message_page(limit, messages)))
 }
 
 async fn mark_messages_delivered(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
+    headers: HeaderMap,
     Path(room_id): Path<Uuid>,
     Json(req): Json<UpdateReceiptsRequest>,
 ) -> Result<Json<serde_json::Value>> {
     ensure_room_member(&state, room_id, user_id).await?;
-    if req.message_ids.is_empty() {
+    let idempotency_key = extract_idempotency_key(&headers)?;
+    if let Some(existing) = load_idempotent_response::<serde_json::Value>(
+        &state,
+        user_id,
+        "mark_messages_delivered",
+        idempotency_key.as_deref(),
+    )
+    .await?
+    {
+        return Ok(Json(existing));
+    }
+    let mut message_ids = req.message_ids;
+    message_ids.sort_unstable();
+    message_ids.dedup();
+
+    if message_ids.is_empty() {
         return Ok(Json(serde_json::json!({ "ok": true })));
     }
 
@@ -633,25 +690,101 @@ async fn mark_messages_delivered(
           AND m.sender_id <> $3
         "#,
     )
-    .bind(&req.message_ids)
+    .bind(&message_ids)
     .bind(room_id)
     .bind(user_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
 
-    broadcast_receipt_updates(&state, room_id, &req.message_ids).await?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    broadcast_receipt_updates(&state, room_id, &message_ids).await?;
+    let response = serde_json::json!({ "ok": true });
+    store_idempotent_response(
+        &state,
+        user_id,
+        "mark_messages_delivered",
+        idempotency_key.as_deref(),
+        &response,
+    )
+    .await?;
+    Ok(Json(response))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone, Utc};
+
+    use super::*;
+    use crate::models::{MessageReceiptSummary, MessageSender};
+
+    fn sample_message(id: Uuid, created_at: DateTime<Utc>) -> MessageWithSender {
+        MessageWithSender {
+            id,
+            room_id: Uuid::new_v4(),
+            sender_id: Uuid::new_v4(),
+            content: "hello".to_string(),
+            message_type: "text".to_string(),
+            attachments: Vec::new(),
+            created_at,
+            sender: MessageSender {
+                id: Uuid::new_v4(),
+                username: "alice".to_string(),
+                display_name: Some("Alice".to_string()),
+                avatar_url: None,
+            },
+            receipts: MessageReceiptSummary {
+                message_id: id,
+                total_recipients: 1,
+                delivered_count: 0,
+                read_count: 0,
+            },
+            reply_to: None,
+            thread_root_message_id: None,
+        }
+    }
+
+    #[test]
+    fn pagination_body_includes_cursor_for_last_item() {
+        let created_at = Utc.with_ymd_and_hms(2026, 4, 10, 12, 0, 0).unwrap();
+        let message = sample_message(Uuid::nil(), created_at);
+        let page = build_message_page(1, vec![message]);
+
+        assert_eq!(page.limit, 1);
+        assert!(page.has_more);
+        assert_eq!(
+            page.next_cursor,
+            Some(MessagePageCursor {
+                before_created_at: created_at,
+                before_id: Uuid::nil(),
+            })
+        );
+    }
 }
 
 async fn mark_messages_read(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
+    headers: HeaderMap,
     Path(room_id): Path<Uuid>,
     Json(req): Json<UpdateReceiptsRequest>,
 ) -> Result<Json<serde_json::Value>> {
     ensure_room_member(&state, room_id, user_id).await?;
-    if req.message_ids.is_empty() {
+    let idempotency_key = extract_idempotency_key(&headers)?;
+    if let Some(existing) = load_idempotent_response::<serde_json::Value>(
+        &state,
+        user_id,
+        "mark_messages_read",
+        idempotency_key.as_deref(),
+    )
+    .await?
+    {
+        return Ok(Json(existing));
+    }
+    let mut message_ids = req.message_ids;
+    message_ids.sort_unstable();
+    message_ids.dedup();
+
+    if message_ids.is_empty() {
         return Ok(Json(serde_json::json!({ "ok": true })));
     }
 
@@ -669,7 +802,7 @@ async fn mark_messages_read(
           AND m.sender_id <> $3
         "#,
     )
-    .bind(&req.message_ids)
+    .bind(&message_ids)
     .bind(room_id)
     .bind(user_id)
     .execute(&mut *tx)
@@ -688,6 +821,15 @@ async fn mark_messages_read(
     .await?;
     tx.commit().await?;
 
-    broadcast_receipt_updates(&state, room_id, &req.message_ids).await?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    broadcast_receipt_updates(&state, room_id, &message_ids).await?;
+    let response = serde_json::json!({ "ok": true });
+    store_idempotent_response(
+        &state,
+        user_id,
+        "mark_messages_read",
+        idempotency_key.as_deref(),
+        &response,
+    )
+    .await?;
+    Ok(Json(response))
 }

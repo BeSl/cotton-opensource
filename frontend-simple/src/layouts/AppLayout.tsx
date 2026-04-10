@@ -17,7 +17,7 @@ import { useLiveKitVoice } from "../hooks/useLiveKitVoice";
 import { useVoiceOrchestration } from "../hooks/useVoiceOrchestration";
 import { backend } from "../services/backend";
 import { useAppStore } from "../store/useAppStore";
-import type { CallEvent, VoiceEvent } from "../types/models";
+import type { CallEvent, VoiceEvent, WsClientCommand } from "../types/models";
 
 export function AppLayout() {
   const navigate = useNavigate();
@@ -278,7 +278,13 @@ export function AppLayout() {
             onToggleThread={(messageId) => setActiveThreadRootId(messageId)}
             onToggleVoiceRoom={() => toggleVoiceRoom()}
             onTypingChange={(isTyping) => {
-              if (selectedRoomId && isConnected) send({ kind: "typing", typing: { room_id: selectedRoomId, is_typing: isTyping } });
+              if (selectedRoomId && isConnected) {
+                const command: WsClientCommand = {
+                  kind: "typing",
+                  typing: { room_id: selectedRoomId, is_typing: isTyping },
+                };
+                send(command);
+              }
             }}
             registerMessageRef={(messageId, node) => {
               messageRefs.current[messageId] = node;

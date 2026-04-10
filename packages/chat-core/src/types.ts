@@ -87,6 +87,18 @@ export interface Message {
   thread_root_message_id?: string | null;
 }
 
+export interface MessagePageCursor {
+  before_created_at: string;
+  before_id: string;
+}
+
+export interface MessagePage<TMessage> {
+  items: TMessage[];
+  limit: number;
+  has_more: boolean;
+  next_cursor: MessagePageCursor | null;
+}
+
 export interface TypingEvent {
   user_id: string;
   room_id: string;
@@ -119,8 +131,18 @@ export interface VoiceEvent {
   preferred_input_id?: string | null;
 }
 
+export type WsEventKind =
+  | "chat.created"
+  | "chat.updated"
+  | "message.created"
+  | "message.receipt"
+  | "typing.updated"
+  | "presence.updated"
+  | "call.signal"
+  | "voice.updated";
+
 export interface WsEvent {
-  kind: string;
+  kind: WsEventKind;
   room_id?: string | null;
   user_ids?: string[];
   room?: Room | null;
@@ -131,6 +153,44 @@ export interface WsEvent {
   call?: CallEvent | null;
   voice?: VoiceEvent | null;
 }
+
+export type WsClientCommandKind = "typing" | "call.signal" | "voice.state";
+
+export interface TypingCommandPayload {
+  kind: "typing";
+  typing: {
+    room_id: string;
+    is_typing: boolean;
+  };
+}
+
+export interface CallSignalCommandPayload {
+  kind: "call.signal";
+  call: {
+    room_id: string;
+    target_user_id: string;
+    action?: string | null;
+    sdp?: string | null;
+    candidate?: string | null;
+    mid?: string | null;
+    mline_index?: number | null;
+  };
+}
+
+export interface VoiceStateCommandPayload {
+  kind: "voice.state";
+  voice: {
+    room_id: string;
+    joined: boolean;
+    muted: boolean;
+    preferred_input_id?: string | null;
+  };
+}
+
+export type WsClientCommand =
+  | TypingCommandPayload
+  | CallSignalCommandPayload
+  | VoiceStateCommandPayload;
 
 export interface AuthResponse {
   token: string;

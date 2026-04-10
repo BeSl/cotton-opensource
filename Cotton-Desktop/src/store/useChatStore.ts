@@ -16,6 +16,7 @@ import type {
   Message,
   ProfileUser,
   ThemeMode,
+  WsClientCommand,
 } from "../types/chat";
 
 const avatarPalette = [
@@ -129,6 +130,10 @@ function messageToUi(message: BackendMessage, currentUserId: string): Message {
   };
 }
 
+function createIdempotencyKey(prefix: string) {
+  return `${prefix}:${crypto.randomUUID()}`;
+}
+
 type ChatState = {
   token: string | null;
   currentUser: CurrentUser | null;
@@ -176,6 +181,7 @@ type ChatState = {
   updateProfile: (payload: { displayName: string; bio: string; accentColor: string }) => Promise<void>;
   uploadAvatar: (file: File) => Promise<void>;
   composerAttachments: File[];
+  pendingSendIdempotencyByChatId: Record<string, { key: string; signature: string }>;
   setComposerAttachments: (files: File[]) => void;
   connectRealtime: () => void;
   applyRealtimeEvent: (event: BackendWsEvent) => void;
@@ -205,6 +211,7 @@ export const useChatStore = create<ChatState>()(
       isVoiceMuted: false,
       isVoiceDeafened: false,
       composerAttachments: [],
+      pendingSendIdempotencyByChatId: {},
       voiceRoomId: null,
       voiceError: null,
       networkStatus: "connecting",
@@ -346,6 +353,7 @@ export const useChatStore = create<ChatState>()(
           authError: null,
           ws: null,
           composerAttachments: [],
+          pendingSendIdempotencyByChatId: {},
         });
       },
 
@@ -393,13 +401,14 @@ export const useChatStore = create<ChatState>()(
       setTyping: (chatId, isTyping) => {
         const { ws } = get();
         if (!ws || ws.readyState !== WebSocket.OPEN) return;
-        ws.send(JSON.stringify({
+        const command: WsClientCommand = {
           kind: "typing",
           typing: {
             room_id: chatId,
             is_typing: isTyping,
           },
-        }));
+        };
+        ws.send(JSON.stringify(command));
       },
 
       setLanguage: (language) =>
@@ -420,8 +429,33 @@ export const useChatStore = create<ChatState>()(
         const text = composerValue.trim();
         if (isSending || (!text && composerAttachments.length === 0) || !selectedChatId || !token || !currentUser) return;
 
+        const payloadSignature = JSON.stringify({
+          chatId: selectedChatId,
+          text,
+          attachments: composerAttachments.map((file) => ({
+            name: file.name,
+            size: file.size,
+            type: file.type,
+            lastModified: file.lastModified,
+          })),
+        });
+        const existingPending = get().pendingSendIdempotencyByChatId[selectedChatId];
+        const idempotencyKey =
+          existingPending?.signature === payloadSignature
+            ? existingPending.key
+            : createIdempotencyKey(`msg:${selectedChatId}`);
+
         set({ isSending: true, composerValue: "", composerAttachments: [], chatError: null });
         try {
+          set((state) => ({
+            pendingSendIdempotencyByChatId: {
+              ...state.pendingSendIdempotencyByChatId,
+              [selectedChatId]: {
+                key: idempotencyKey,
+                signature: payloadSignature,
+              },
+            },
+          }));
           const uploadedAttachments = composerAttachments.length
             ? await Promise.all(composerAttachments.map(async (file) => (await backend.uploadAttachment(token, selectedChatId, file)).attachment))
             : [];
@@ -432,9 +466,12 @@ export const useChatStore = create<ChatState>()(
             content: text,
             message_type: uploadedAttachments.length ? inferredType : "text",
             attachments: uploadedAttachments,
-          });
+          }, { idempotencyKey });
           set((state) => ({
             isSending: false,
+            pendingSendIdempotencyByChatId: Object.fromEntries(
+              Object.entries(state.pendingSendIdempotencyByChatId).filter(([chatId]) => chatId !== selectedChatId),
+            ),
             messagesByChatId: {
               ...state.messagesByChatId,
               [selectedChatId]: (state.messagesByChatId[selectedChatId] ?? []).some(

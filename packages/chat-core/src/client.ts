@@ -4,6 +4,7 @@ import type {
   LiveKitTokenResponse,
   Message,
   MessageAttachment,
+  MessagePage,
   Room,
   UploadedAttachmentResponse,
   User,
@@ -63,12 +64,17 @@ export interface PaginatedMessagesQuery {
   before_id?: string;
 }
 
+export interface RequestMutationOptions {
+  idempotencyKey?: string;
+}
+
 type HttpMethod = "GET" | "POST" | "PATCH";
 
 type RequestOptions = {
   method?: HttpMethod;
   token?: string | null;
   body?: BodyInit | object | null;
+  idempotencyKey?: string;
 };
 
 function normalizeBody(body: RequestOptions["body"]) {
@@ -93,6 +99,7 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       headers: {
         ...(isFormData(options.body) ? {} : { "Content-Type": "application/json" }),
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+        ...(options.idempotencyKey ? { "X-Idempotency-Key": options.idempotencyKey } : {}),
       },
       body: normalizeBody(options.body),
     }).catch((error: unknown) => {
@@ -237,34 +244,38 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       request<Room>(`/rooms/${roomId}`, {
         token,
       }),
-    createRoom: (token: string, payload: CreateRoomPayload) =>
+    createRoom: (token: string, payload: CreateRoomPayload, options: RequestMutationOptions = {}) =>
       request<Room>("/rooms", {
         method: "POST",
         token,
         body: payload,
+        idempotencyKey: options.idempotencyKey,
       }),
-    createDirectRoom: (token: string, userId: string) =>
+    createDirectRoom: (token: string, userId: string, options: RequestMutationOptions = {}) =>
       request<Room>("/rooms/direct", {
         method: "POST",
         token,
         body: { user_id: userId },
+        idempotencyKey: options.idempotencyKey,
       }),
-    updateRoom: (token: string, roomId: string, payload: UpdateRoomPayload) =>
+    updateRoom: (token: string, roomId: string, payload: UpdateRoomPayload, options: RequestMutationOptions = {}) =>
       request<Room>(`/rooms/${roomId}`, {
         method: "PATCH",
         token,
         body: payload,
+        idempotencyKey: options.idempotencyKey,
       }),
-    addRoomMembers: (token: string, roomId: string, memberIds: string[]) =>
+    addRoomMembers: (token: string, roomId: string, memberIds: string[], options: RequestMutationOptions = {}) =>
       request<Room>(`/rooms/${roomId}/members`, {
         method: "POST",
         token,
         body: { member_ids: memberIds },
+        idempotencyKey: options.idempotencyKey,
       }),
     getMessages: (token: string, roomId: string) =>
-      request<Message[]>(`/messages/${roomId}`, {
+      request<MessagePage<Message>>(`/messages/${roomId}`, {
         token,
-      }),
+      }).then((page) => page.items),
     getMessagesPage: (token: string, roomId: string, query: PaginatedMessagesQuery = {}) => {
       const params = new URLSearchParams();
       if (query.limit) params.set("limit", String(query.limit));
@@ -272,21 +283,23 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       if (query.before_id) params.set("before_id", query.before_id);
       const suffix = params.size ? `?${params.toString()}` : "";
 
-      return request<Message[]>(`/messages/${roomId}${suffix}`, {
+      return request<MessagePage<Message>>(`/messages/${roomId}${suffix}`, {
         token,
       });
     },
-    markMessagesDelivered: (token: string, roomId: string, messageIds: string[]) =>
+    markMessagesDelivered: (token: string, roomId: string, messageIds: string[], options: RequestMutationOptions = {}) =>
       request<{ ok: boolean }>(`/messages/${roomId}/receipts/delivered`, {
         method: "POST",
         token,
         body: { message_ids: messageIds },
+        idempotencyKey: options.idempotencyKey,
       }),
-    markMessagesRead: (token: string, roomId: string, messageIds: string[]) =>
+    markMessagesRead: (token: string, roomId: string, messageIds: string[], options: RequestMutationOptions = {}) =>
       request<{ ok: boolean }>(`/messages/${roomId}/receipts/read`, {
         method: "POST",
         token,
         body: { message_ids: messageIds },
+        idempotencyKey: options.idempotencyKey,
       }),
     sendMessage: (
       token: string,
@@ -297,11 +310,13 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         attachments?: MessageAttachment[];
         reply_to_message_id?: string;
       },
+      options: RequestMutationOptions = {},
     ) =>
       request<Message>(`/messages/${roomId}`, {
         method: "POST",
         token,
         body: payload,
+        idempotencyKey: options.idempotencyKey,
       }),
     uploadAttachment: (token: string, roomId: string, file: File) => {
       const formData = new FormData();

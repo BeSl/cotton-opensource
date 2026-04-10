@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CallEvent, User, VoiceEvent } from "../types/models";
+import type { CallEvent, User, VoiceEvent, WsClientCommand } from "../types/models";
 
 interface UseVoiceOrchestrationOptions {
   activeVoiceRoomId: string | null;
@@ -8,7 +8,7 @@ interface UseVoiceOrchestrationOptions {
   muted: boolean;
   selectedInputDeviceId: string | null;
   selectedRoomId: string | null;
-  send: (data: unknown) => void;
+  send: (data: WsClientCommand) => void;
   setActiveVoiceRoomId: React.Dispatch<React.SetStateAction<string | null>>;
 }
 

@@ -1,5 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     routing::{get, post},
     Json, Router,
 };
@@ -9,9 +10,10 @@ use uuid::Uuid;
 use crate::{
     auth::AuthUser,
     error::{AppError, Result},
+    idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
         AddRoomMembersRequest, CreateDirectRoomRequest, CreateRoomRequest, MessageSummary, Room,
-        RoomMemberProfile, RoomSummary, UpdateRoomRequest, WsEvent,
+        RoomMemberProfile, RoomSummary, UpdateRoomRequest, WsEvent, WsEventKind,
     },
     AppState,
 };
@@ -132,7 +134,11 @@ async fn publish_room_event(
         state
             .realtime_bus
             .publish_durable(&WsEvent {
-                kind: kind.to_string(),
+                kind: match kind {
+                    "chat.created" => WsEventKind::ChatCreated,
+                    "chat.updated" => WsEventKind::ChatUpdated,
+                    _ => return Err(AppError::Internal),
+                },
                 room_id: Some(room_id),
                 user_ids: vec![*user_id],
                 room: Some(room),
@@ -231,8 +237,15 @@ async fn fetch_room_summaries(
 async fn create_room(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
+    headers: HeaderMap,
     Json(req): Json<CreateRoomRequest>,
 ) -> Result<Json<RoomSummary>> {
+    let idempotency_key = extract_idempotency_key(&headers)?;
+    if let Some(existing) =
+        load_idempotent_response::<RoomSummary>(&state, user_id, "create_room", idempotency_key.as_deref()).await?
+    {
+        return Ok(Json(existing));
+    }
     let name = req.name.trim();
     if name.is_empty() {
         return Err(AppError::BadRequest("Room name is required".to_string()));
@@ -369,7 +382,9 @@ async fn create_room(
 
     tx.commit().await?;
     publish_room_event(&state, "chat.created", room_id, &broadcast_user_ids).await?;
-    Ok(Json(fetch_room_summary_for_user(&state, user_id, room_id).await?))
+    let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;
+    store_idempotent_response(&state, user_id, "create_room", idempotency_key.as_deref(), &response).await?;
+    Ok(Json(response))
 }
 
 async fn list_rooms(
@@ -391,8 +406,20 @@ async fn get_room(
 async fn create_direct_room(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
+    headers: HeaderMap,
     Json(req): Json<CreateDirectRoomRequest>,
 ) -> Result<Json<RoomSummary>> {
+    let idempotency_key = extract_idempotency_key(&headers)?;
+    if let Some(existing) = load_idempotent_response::<RoomSummary>(
+        &state,
+        user_id,
+        "create_direct_room",
+        idempotency_key.as_deref(),
+    )
+    .await?
+    {
+        return Ok(Json(existing));
+    }
     if req.user_id == user_id {
         return Err(AppError::BadRequest(
             "Cannot create a direct chat with yourself".to_string(),
@@ -468,6 +495,14 @@ async fn create_direct_room(
 
     publish_room_event(&state, "chat.created", room_id, &[user_id, req.user_id]).await?;
     let room = fetch_room_summary_for_user(&state, user_id, room_id).await?;
+    store_idempotent_response(
+        &state,
+        user_id,
+        "create_direct_room",
+        idempotency_key.as_deref(),
+        &room,
+    )
+    .await?;
 
     Ok(Json(room))
 }
@@ -497,9 +532,16 @@ async fn join_room(
 async fn update_room(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
+    headers: HeaderMap,
     Path(room_id): Path<Uuid>,
     Json(req): Json<UpdateRoomRequest>,
 ) -> Result<Json<RoomSummary>> {
+    let idempotency_key = extract_idempotency_key(&headers)?;
+    if let Some(existing) =
+        load_idempotent_response::<RoomSummary>(&state, user_id, "update_room", idempotency_key.as_deref()).await?
+    {
+        return Ok(Json(existing));
+    }
     let room = sqlx::query_as::<_, Room>("SELECT * FROM rooms WHERE id = $1")
         .bind(room_id)
         .fetch_optional(&state.db)
@@ -528,6 +570,12 @@ async fn update_room(
         .map(|value| value.trim())
         .filter(|value| !value.is_empty());
 
+    if name.is_none() && topic.is_none() && icon_url.is_none() {
+        return Err(AppError::BadRequest(
+            "At least one non-empty room field must be provided".to_string(),
+        ));
+    }
+
     let mut tx = state.db.begin().await?;
     sqlx::query(
         r#"
@@ -553,6 +601,7 @@ async fn update_room(
         .fetch_all(&state.db)
         .await?;
     publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
+    store_idempotent_response(&state, user_id, "update_room", idempotency_key.as_deref(), &summary).await?;
 
     Ok(Json(summary))
 }
@@ -560,9 +609,21 @@ async fn update_room(
 async fn add_room_members(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
+    headers: HeaderMap,
     Path(room_id): Path<Uuid>,
     Json(req): Json<AddRoomMembersRequest>,
 ) -> Result<Json<RoomSummary>> {
+    let idempotency_key = extract_idempotency_key(&headers)?;
+    if let Some(existing) = load_idempotent_response::<RoomSummary>(
+        &state,
+        user_id,
+        "add_room_members",
+        idempotency_key.as_deref(),
+    )
+    .await?
+    {
+        return Ok(Json(existing));
+    }
     let room = sqlx::query_as::<_, Room>("SELECT * FROM rooms WHERE id = $1")
         .bind(room_id)
         .fetch_optional(&state.db)
@@ -585,6 +646,12 @@ async fn add_room_members(
     member_ids.retain(|member_id| *member_id != user_id);
     member_ids.sort_unstable();
     member_ids.dedup();
+
+    if member_ids.is_empty() {
+        return Err(AppError::BadRequest(
+            "At least one distinct non-self member must be provided".to_string(),
+        ));
+    }
 
     let mut tx = state.db.begin().await?;
     for member_id in &member_ids {
@@ -616,6 +683,15 @@ async fn add_room_members(
         .fetch_all(&state.db)
         .await?;
     publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
+    let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;
+    store_idempotent_response(
+        &state,
+        user_id,
+        "add_room_members",
+        idempotency_key.as_deref(),
+        &response,
+    )
+    .await?;
 
-    Ok(Json(fetch_room_summary_for_user(&state, user_id, room_id).await?))
+    Ok(Json(response))
 }

@@ -22,6 +22,9 @@ pub enum AppError {
     #[error("Rate limited: {0}")]
     RateLimited(String),
 
+    #[error("Conflict: {0}")]
+    Conflict(String),
+
     #[error("Internal server error")]
     Internal,
 }
@@ -42,6 +45,7 @@ impl IntoResponse for AppError {
                 "rate_limited",
                 msg.as_str(),
             ),
+            AppError::Conflict(ref msg) => (StatusCode::CONFLICT, "conflict", msg.as_str()),
             AppError::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",

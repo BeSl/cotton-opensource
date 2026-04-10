@@ -5,6 +5,8 @@ export type {
   LiveKitTokenResponse,
   Message,
   MessageAttachment,
+  MessagePage,
+  MessagePageCursor,
   MessageReceiptSummary,
   MessageSender,
   MessageSummary,
@@ -15,6 +17,7 @@ export type {
   UploadedAttachmentResponse,
   User,
   VoiceEvent,
+  WsClientCommand,
   WsEvent,
 } from "@cotton/chat-core/types";
 

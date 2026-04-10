@@ -38,6 +38,7 @@ export function useChatScreenState({
   const [sendError, setSendError] = useState<string | null>(null);
 
   const userDirectoryRef = useRef<Map<string, User>>(new Map());
+  const pendingSendIdempotencyRef = useRef<Record<string, { key: string; signature: string }>>({});
 
   const servers = useMemo(() => rooms.filter((room) => room.room_kind === "server"), [rooms]);
   const selectedServer = useMemo(
@@ -134,9 +135,9 @@ export function useChatScreenState({
         before_created_at: mode === "prepend" ? oldest?.created_at : undefined,
         before_id: mode === "prepend" ? oldest?.id : undefined,
       });
-      const ordered = [...page].reverse();
+      const ordered = [...page.items].reverse();
       setMessages((current) => ({ ...current, [roomId]: mode === "replace" ? ordered : mergeMessages(ordered, current[roomId] ?? []) }));
-      setRoomHasMore((current) => ({ ...current, [roomId]: page.length >= PAGE_SIZE }));
+      setRoomHasMore((current) => ({ ...current, [roomId]: page.has_more }));
       if (mode === "replace") {
         const incomingIds = ordered.filter((message) => message.sender_id !== currentUser.id).map((message) => message.id);
         await backend.markMessagesDelivered(currentToken, roomId, incomingIds);
@@ -175,6 +176,23 @@ export function useChatScreenState({
     const hasAttachments = payload.attachments.length > 0;
     const optimisticContent = text || (payload.messageType === "voice_note" ? "Voice note" : payload.attachments[0]?.name || "Attachment");
     const optimisticId = `optimistic-${crypto.randomUUID()}`;
+    const payloadSignature = JSON.stringify({
+      roomId,
+      text,
+      messageType: hasAttachments ? payload.messageType : "text",
+      replyToMessageId: replyTarget?.id ?? null,
+      attachments: payload.attachments.map((file) => ({
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        lastModified: file.lastModified,
+      })),
+    });
+    const existingPending = pendingSendIdempotencyRef.current[roomId];
+    const idempotencyKey =
+      existingPending?.signature === payloadSignature
+        ? existingPending.key
+        : `msg:${roomId}:${crypto.randomUUID()}`;
     const optimisticTimestamp = new Date().toISOString();
     const optimisticMessage: Message = {
       id: optimisticId,
@@ -238,6 +256,10 @@ export function useChatScreenState({
     );
 
     try {
+      pendingSendIdempotencyRef.current[roomId] = {
+        key: idempotencyKey,
+        signature: payloadSignature,
+      };
       const uploadedAttachments = hasAttachments
         ? await Promise.all(payload.attachments.map(async (file) => (await backend.uploadAttachment(currentToken, roomId, file)).attachment))
         : [];
@@ -246,7 +268,7 @@ export function useChatScreenState({
         message_type: hasAttachments ? payload.messageType : "text",
         attachments: uploadedAttachments,
         reply_to_message_id: replyTarget?.id,
-      });
+      }, { idempotencyKey });
       setSendError(null);
       setMessages((current) => ({
         ...current,
@@ -256,6 +278,7 @@ export function useChatScreenState({
       setLocalLastReadAt(roomId, now);
       setRooms((current) => sortRooms(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content || message.attachments?.[0]?.file_name || optimisticContent, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
       setReplyTarget(null);
+      delete pendingSendIdempotencyRef.current[roomId];
       onSent?.();
     } catch (error) {
       setMessages((current) => ({

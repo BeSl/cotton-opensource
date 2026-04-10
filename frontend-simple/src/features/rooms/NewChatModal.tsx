@@ -95,6 +95,7 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
     setLoading(true);
     setStatus(null);
     try {
+      const idempotencyKey = `room:create:${mode}:${crypto.randomUUID()}`;
       const room = await backend.createRoom(token, {
         name: chatName.trim(),
         topic: chatTopic.trim(),
@@ -102,7 +103,7 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
         member_ids: selectedMembers.map((user) => user.id),
         room_kind: mode === "server" ? "server" : "group",
         icon_url: iconUrl.trim() || undefined,
-      });
+      }, { idempotencyKey });
       onCreated(ensureRoomShape(room));
       onClose();
     } catch (error) {
@@ -116,7 +117,9 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
     setLoading(true);
     setStatus(null);
     try {
-      const room = await backend.createDirectRoom(token, user.id);
+      const room = await backend.createDirectRoom(token, user.id, {
+        idempotencyKey: `room:direct:${user.id}:${crypto.randomUUID()}`,
+      });
       onCreated(ensureRoomShape(room));
       onClose();
     } catch (error) {

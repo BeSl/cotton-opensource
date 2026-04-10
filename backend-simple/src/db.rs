@@ -119,9 +119,20 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             PRIMARY KEY (message_id, user_id)
         )
         "#,
+        r#"
+        CREATE TABLE IF NOT EXISTS idempotency_keys (
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            operation VARCHAR(64) NOT NULL,
+            idempotency_key VARCHAR(128) NOT NULL,
+            response_body JSONB NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (user_id, operation, idempotency_key)
+        )
+        "#,
         "CREATE INDEX IF NOT EXISTS idx_message_receipts_user_id ON message_receipts(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_message_receipts_message_id ON message_receipts(message_id)",
         "CREATE INDEX IF NOT EXISTS idx_message_receipts_message_user ON message_receipts(message_id, user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at)",
     ];
 
     for statement in statements {

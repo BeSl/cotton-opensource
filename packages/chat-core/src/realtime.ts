@@ -1,4 +1,15 @@
-import type { WsEvent } from "./types";
+import type { WsEvent, WsEventKind } from "./types";
+
+const wsEventKinds = new Set<WsEventKind>([
+  "chat.created",
+  "chat.updated",
+  "message.created",
+  "message.receipt",
+  "typing.updated",
+  "presence.updated",
+  "call.signal",
+  "voice.updated",
+]);
 
 export function parseRealtimeEvent(payload: unknown): WsEvent | null {
   if (!payload) return null;
@@ -11,7 +22,13 @@ export function parseRealtimeEvent(payload: unknown): WsEvent | null {
     }
   }
 
-  if (typeof payload === "object" && "kind" in payload) {
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    "kind" in payload &&
+    typeof (payload as { kind?: unknown }).kind === "string" &&
+    wsEventKinds.has((payload as { kind: WsEventKind }).kind)
+  ) {
     return payload as WsEvent;
   }
 
