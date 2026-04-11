@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use tower_http::{
     cors::{Any, CorsLayer},
+    set_header::SetResponseHeaderLayer,
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     services::ServeDir,
     trace::TraceLayer,
@@ -30,6 +31,7 @@ pub struct AppState {
     pub config: config::Config,
     pub realtime_bus: Arc<realtime::RealtimeBus>,
     pub session_registry: Arc<realtime::SessionRegistry>,
+    pub rate_limiter: rate_limit::RateLimiter,
 }
 
 #[derive(Serialize)]
@@ -59,6 +61,7 @@ pub async fn build_app(config: config::Config) -> anyhow::Result<Router> {
         config: config.clone(),
         realtime_bus,
         session_registry,
+        rate_limiter: rate_limiter.clone(),
     };
 
     let cors = build_cors_layer(&config)?;
@@ -93,6 +96,18 @@ pub async fn build_app(config: config::Config) -> anyhow::Result<Router> {
                 )
             }),
         )
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        ))
         .layer(cors)
         .with_state(state))
 }

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerUpLeft, Pencil, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
 import { ScenicImage } from "./ScenicImage";
@@ -108,7 +109,6 @@ export function MessageList({
 }) {
   const { t } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const previousLastMessageIdRef = useRef<string | null>(null);
   const previousChatIdRef = useRef<string | null>(null);
   const matchedMessageIdSet = useMemo(() => new Set(matchedMessageIds), [matchedMessageIds]);
@@ -133,6 +133,13 @@ export function MessageList({
         top: Math.max(12, Math.min(contextMenu.y - 10, window.innerHeight - 220)),
       }
     : null;
+
+  const virtualizer = useVirtualizer({
+    count: messages.length,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => 100,
+    overscan: 5,
+  });
 
   useEffect(() => {
     if (expandedImageIndex === null) return;
@@ -174,12 +181,18 @@ export function MessageList({
     const hasNewLastMessage = latestMessage && latestMessage.id !== previousLastMessageId;
 
     if (hasChatChanged || (hasNewLastMessage && latestMessage?.author === "me")) {
-      container.scrollTo({ top: container.scrollHeight, behavior: hasChatChanged ? "auto" : "smooth" });
+      // Scroll to bottom using virtualizer
+      if (messages.length > 0) {
+        virtualizer.scrollToIndex(messages.length - 1, {
+          align: "end",
+          behavior: hasChatChanged ? "auto" : "smooth",
+        });
+      }
     }
 
     previousChatIdRef.current = chatId;
     previousLastMessageIdRef.current = latestMessage?.id ?? null;
-  }, [chatId, lastMessageId, messages.length]);
+  }, [chatId, lastMessageId, messages.length, virtualizer]);
 
   useEffect(() => {
     if (!chatId) {
@@ -199,7 +212,7 @@ export function MessageList({
     handleScroll();
     container.addEventListener("scroll", handleScroll);
     return () => container.removeEventListener("scroll", handleScroll);
-  }, [chatId, lastMessageId, messages.length]);
+  }, [chatId, messages]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -215,30 +228,47 @@ export function MessageList({
 
   useEffect(() => {
     if (!activeSearchMessageId) return;
-    const node = messageRefs.current[activeSearchMessageId];
-    if (!node) return;
-    node.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [activeSearchMessageId]);
+    const messageIndex = messages.findIndex((msg) => msg.id === activeSearchMessageId);
+    if (messageIndex === -1) return;
+    virtualizer.scrollToIndex(messageIndex, { align: "center", behavior: "smooth" });
+  }, [activeSearchMessageId, messages, virtualizer]);
 
   return (
     <>
       <div ref={scrollContainerRef} className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto">
-        <div className={cn("space-y-7 px-7", topInsetClassName, bottomInsetClassName)}>
-          {messages.map((entry, index) => (
-            <motion.div
-              key={entry.id}
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.05 + index * 0.03, duration: 0.22 }}
-              ref={(node) => {
-                messageRefs.current[entry.id] = node;
-              }}
-              className={cn("flex gap-4", entry.author === "me" && "justify-end")}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                setContextMenu({ x: event.clientX, y: event.clientY, message: entry });
-              }}
-            >
+        <div
+          style={{
+            height: `${virtualizer.getTotalSize()}px`,
+            width: "100%",
+            position: "relative",
+          }}
+        >
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: "100%",
+              transform: `translateY(${virtualizer.getVirtualItems()[0]?.start ?? 0}px)`,
+            }}
+            className={cn("space-y-7 px-7", topInsetClassName, bottomInsetClassName)}
+          >
+            {virtualizer.getVirtualItems().map((virtualItem) => {
+              const entry = messages[virtualItem.index];
+              return (
+                <motion.div
+                  key={entry.id}
+                  data-index={virtualItem.index}
+                  ref={virtualizer.measureElement}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.05 + virtualItem.index * 0.03, duration: 0.22 }}
+                  className={cn("flex gap-4", entry.author === "me" && "justify-end")}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setContextMenu({ x: event.clientX, y: event.clientY, message: entry });
+                  }}
+                >
               {entry.author === "contact" ? <Avatar from="#6b4b37" to="#dbad91" size="h-11 w-11" /> : null}
 
               <div className={cn("max-w-[72%]", entry.author === "me" && "flex flex-col items-end")}>
@@ -363,13 +393,19 @@ export function MessageList({
 
               </div>
             </motion.div>
-          ))}
+              );
+            })}
+          </div>
         </div>
       </div>
       {showJumpToLatest ? (
         <button
           type="button"
-          onClick={() => scrollContainerRef.current?.scrollTo({ top: scrollContainerRef.current.scrollHeight, behavior: "smooth" })}
+          onClick={() => {
+            if (messages.length > 0) {
+              virtualizer.scrollToIndex(messages.length - 1, { align: "end", behavior: "smooth" });
+            }
+          }}
           className="absolute bottom-40 left-1/2 z-20 grid h-10 w-10 -translate-x-1/2 place-items-center rounded-full border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] text-[var(--text-strong)] shadow-[0_14px_32px_rgba(0,0,0,0.2)] backdrop-blur-[20px] saturate-[180%] transition hover:bg-[rgba(255,255,255,0.06)]"
           aria-label="Jump to latest"
         >

@@ -10,6 +10,7 @@ import type {
   Room,
   UploadedAttachmentResponse,
   User,
+  UserSessionSummary,
   UserProfileMediaResponse,
 } from "./types";
 
@@ -82,6 +83,7 @@ type RequestOptions = {
   token?: string | null;
   body?: BodyInit | object | null;
   idempotencyKey?: string;
+  headers?: Record<string, string>;
 };
 
 type FetchLike = typeof fetch;
@@ -115,6 +117,14 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string, fetchImpl: 
   const normalizedWsBaseUrl = wsBaseUrl.replace(/\/+$/, "");
   const originBaseUrl = normalizedApiBaseUrl.replace(/\/api\/v1$/, "");
 
+  const deviceHeaders = {
+    "X-Device-Name":
+      typeof navigator !== "undefined"
+        ? `${navigator.platform || "Desktop"} ${navigator.userAgent.includes("Tauri") ? "Tauri" : "Web"}`
+        : "Unknown device",
+    "X-Device-Platform": typeof navigator !== "undefined" ? navigator.platform || "unknown" : "unknown",
+  };
+
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const response = await fetchImpl(`${normalizedApiBaseUrl}${path}`, {
       method: options.method ?? "GET",
@@ -122,6 +132,7 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string, fetchImpl: 
         ...(isFormData(options.body) ? {} : { "Content-Type": "application/json" }),
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
         ...(options.idempotencyKey ? { "X-Idempotency-Key": options.idempotencyKey } : {}),
+        ...options.headers,
       },
       body: normalizeBody(options.body),
     }).catch((error: unknown) => {
@@ -220,6 +231,7 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string, fetchImpl: 
       request<AuthResponse>("/auth/login", {
         method: "POST",
         body: { username, password },
+        headers: deviceHeaders,
       }),
     register: (payload: {
       username: string;
@@ -230,6 +242,32 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string, fetchImpl: 
       request<AuthResponse>("/auth/register", {
         method: "POST",
         body: payload,
+        headers: deviceHeaders,
+      }),
+    refreshAuth: (refreshToken: string) =>
+      request<AuthResponse>("/auth/refresh", {
+        method: "POST",
+        body: { refresh_token: refreshToken },
+        headers: deviceHeaders,
+      }),
+    listSessions: (token: string) =>
+      request<UserSessionSummary[]>("/auth/sessions", {
+        token,
+      }),
+    revokeSession: (token: string, sessionId: string) =>
+      request<{ ok: boolean; session_id: string }>(`/auth/sessions/${sessionId}`, {
+        method: "DELETE",
+        token,
+      }),
+    revokeOtherSessions: (token: string) =>
+      request<{ ok: boolean; revoked_count: number }>("/auth/sessions/revoke-others", {
+        method: "POST",
+        token,
+      }),
+    logout: (token: string) =>
+      request<{ ok: boolean }>("/auth/logout", {
+        method: "POST",
+        token,
       }),
     getCurrentUser: (token: string) =>
       request<User>("/users/me", {

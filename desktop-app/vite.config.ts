@@ -15,6 +15,32 @@ export default defineConfig(({ mode }) => {
         "@cotton/chat-core": path.resolve(__dirname, "../packages/chat-core/src"),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules')) {
+              if (id.includes('react') || id.includes('react-dom')) {
+                return 'react-vendor';
+              }
+              if (id.includes('livekit-client')) {
+                return 'livekit';
+              }
+              if (id.includes('@emoji-mart')) {
+                return 'emoji';
+              }
+              if (id.includes('framer-motion')) {
+                return 'framer-motion';
+              }
+              if (id.includes('lucide-react')) {
+                return 'icons';
+              }
+            }
+          },
+        },
+      },
+      chunkSizeWarningLimit: 600,
+    },
     server: {
       host: "0.0.0.0",
       port: 1420,

@@ -31,6 +31,7 @@ export function ChatWorkspace({
   onStartCall,
   onLeaveCall,
   onToggleMute,
+  onToggleVideo,
   onToggleDeafen,
   onOpenProfile,
   onOpenUserProfile,
@@ -52,16 +53,25 @@ export function ChatWorkspace({
   isInCall,
   isMuted,
   isDeafened,
+  isVideoEnabled,
+  isScreenShareEnabled,
   networkStatus,
   participantCount,
   participantNames,
   isVoiceConnected,
   voiceAudioHostRef,
+  localVideoTrack,
+  localScreenTrack,
+  canToggleScreenShare,
+  onToggleScreenShare,
   typingLabel,
   callMode,
   callTitle,
   onAcceptCall,
   onDeclineCall,
+  isCallOverlayHidden,
+  onHideCallOverlay,
+  onShowCallOverlay,
 }: {
   chat: ChatPreview | null;
   token: string | null;
@@ -85,6 +95,7 @@ export function ChatWorkspace({
   onStartCall: () => void;
   onLeaveCall: () => void;
   onToggleMute: () => void;
+  onToggleVideo: () => void;
   onToggleDeafen: () => void;
   onOpenProfile: () => void;
   onOpenUserProfile?: (username: string) => void;
@@ -106,16 +117,25 @@ export function ChatWorkspace({
   isInCall: boolean;
   isMuted: boolean;
   isDeafened: boolean;
+  isVideoEnabled: boolean;
+  isScreenShareEnabled: boolean;
   networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
   participantCount: number;
   participantNames: string[];
   isVoiceConnected: boolean;
   voiceAudioHostRef: RefObject<HTMLDivElement | null>;
+  localVideoTrack: MediaStreamTrack | null;
+  localScreenTrack: MediaStreamTrack | null;
+  canToggleScreenShare: boolean;
+  onToggleScreenShare: () => void;
   typingLabel: string | null;
   callMode: "incoming" | "outgoing" | "active";
   callTitle?: string | null;
   onAcceptCall: () => void;
   onDeclineCall: () => void;
+  isCallOverlayHidden: boolean;
+  onHideCallOverlay: () => void;
+  onShowCallOverlay: () => void;
 }) {
   const [isCallMinimized, setIsCallMinimized] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -274,7 +294,7 @@ export function ChatWorkspace({
 
   return (
     <>
-      {isInCall && !isCallMinimized ? (
+      {isInCall && !isCallMinimized && !isCallOverlayHidden ? (
         <CallScreen
           contactName={callTitle || chat.contact.name || chat.title}
           contactAvatar={chat.contact.avatarUrl ?? undefined}
@@ -287,6 +307,8 @@ export function ChatWorkspace({
           mode={callMode}
           isMuted={isMuted}
           isDeafened={isDeafened}
+          isVideoEnabled={isVideoEnabled}
+          isScreenShareEnabled={isScreenShareEnabled}
           inputDevices={inputDevices}
           outputDevices={outputDevices}
           selectedInputDeviceId={selectedInputDeviceId}
@@ -294,12 +316,18 @@ export function ChatWorkspace({
           onSelectInputDevice={onSelectInputDevice}
           onSelectOutputDevice={onSelectOutputDevice}
           onToggleMute={onToggleMute}
+          onToggleVideo={onToggleVideo}
           onToggleDeafen={onToggleDeafen}
+          onToggleScreenShare={onToggleScreenShare}
+          canToggleScreenShare={canToggleScreenShare}
           onAcceptCall={onAcceptCall}
           onDeclineCall={onDeclineCall}
           onLeaveCall={onLeaveCall}
           onMinimize={() => setIsCallMinimized(true)}
+          onHide={onHideCallOverlay}
           voiceAudioHostRef={voiceAudioHostRef}
+          localVideoTrack={localVideoTrack}
+          localScreenTrack={localScreenTrack}
         />
       ) : null}
       <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)]">
@@ -334,10 +362,13 @@ export function ChatWorkspace({
             ) : null}
           </div>
         ) : null}
-        {isInCall && isCallMinimized ? (
+        {isInCall && (isCallMinimized || isCallOverlayHidden) ? (
           <div className="border-b border-[var(--panel-border)] px-7 py-3">
             <button
-              onClick={() => setIsCallMinimized(false)}
+              onClick={() => {
+                setIsCallMinimized(false);
+                onShowCallOverlay();
+              }}
               className="flex w-full items-center justify-between rounded-2xl border border-[rgba(143,176,255,0.3)] bg-[rgba(143,176,255,0.08)] px-5 py-4 transition hover:bg-[rgba(143,176,255,0.12)]"
             >
               <div className="flex items-center gap-3">

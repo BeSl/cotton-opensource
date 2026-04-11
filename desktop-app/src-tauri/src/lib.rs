@@ -1,28 +1,1101 @@
-#[cfg(target_os = "windows")]
-use window_vibrancy::{apply_acrylic, apply_blur, clear_acrylic, clear_blur};
+use futures_util::{SinkExt, StreamExt};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::Emitter;
+use tokio::sync::{mpsc, Mutex};
+use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-#[tauri::command]
-fn set_acrylic_enabled(window: tauri::Window, enabled: bool) -> Result<(), String> {
-  #[cfg(target_os = "windows")]
-  {
-    let result = if enabled {
-      apply_acrylic(&window, Some((18, 22, 30, 214))).or_else(|_| apply_blur(&window, Some((18, 22, 30, 180))))
-    } else {
-      clear_acrylic(&window).or_else(|_| clear_blur(&window))
-    };
+const DEFAULT_API_BASE_URL: &str = "http://45.131.214.96:8008/api/v1";
+const REALTIME_EVENT_NAME: &str = "realtime:event";
+const REALTIME_STATUS_NAME: &str = "realtime:status";
 
-    return result.map_err(|error| error.to_string());
+#[derive(Clone)]
+struct AuthApiState {
+  client: reqwest::Client,
+  api_base_url: String,
+  app_version: String,
+}
+
+struct RealtimeState {
+  sender: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
+}
+
+struct AppRuntimeState {
+  snapshot: Arc<Mutex<serde_json::Value>>,
+  snapshot_path: PathBuf,
+  uploads: Arc<Mutex<HashMap<String, PendingUpload>>>,
+}
+
+#[derive(Clone)]
+struct PendingUpload {
+  file_name: String,
+  mime_type: String,
+  bytes: Vec<u8>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct User {
+  id: String,
+  username: String,
+  email: String,
+  display_name: Option<String>,
+  avatar_url: Option<String>,
+  bio: Option<String>,
+  accent_color: Option<String>,
+  created_at: Option<String>,
+  updated_at: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct UserSessionSummary {
+  id: String,
+  device_name: String,
+  platform: Option<String>,
+  app_version: Option<String>,
+  ip_address: Option<String>,
+  current: bool,
+  created_at: String,
+  last_used_at: String,
+  expires_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AuthResponse {
+  token: String,
+  refresh_token: String,
+  session: UserSessionSummary,
+  user: User,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SessionMutationResponse {
+  ok: bool,
+  session_id: Option<String>,
+  revoked_count: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiErrorPayload {
+  error: Option<String>,
+  message: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct LoginRequest<'a> {
+  username: &'a str,
+  password: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct RegisterRequest<'a> {
+  username: &'a str,
+  email: &'a str,
+  password: &'a str,
+  display_name: Option<&'a str>,
+}
+
+#[derive(Debug, Serialize)]
+struct RefreshTokenRequest<'a> {
+  refresh_token: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct RevokeSessionRequest<'a> {
+  session_id: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ReadyResponse {
+  ok: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CurrentUserResponse {
+  user: User,
+}
+
+#[derive(Debug, Serialize)]
+struct CurrentUserResult {
+  user: User,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RoomMemberProfile {
+  id: String,
+  username: String,
+  display_name: Option<String>,
+  avatar_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct MessageAttachment {
+  id: String,
+  kind: String,
+  url: String,
+  mime_type: String,
+  file_name: String,
+  size_bytes: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct MessageSummary {
+  id: String,
+  content: String,
+  message_type: Option<String>,
+  attachments: Option<Vec<MessageAttachment>>,
+  created_at: String,
+  sender_id: String,
+  sender_display_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Room {
+  id: String,
+  name: String,
+  topic: Option<String>,
+  creator_id: String,
+  is_direct: bool,
+  room_kind: String,
+  server_id: Option<String>,
+  position: Option<i64>,
+  icon_url: Option<String>,
+  created_at: String,
+  updated_at: String,
+  direct_user: Option<RoomMemberProfile>,
+  participants: Vec<RoomMemberProfile>,
+  unread_count: i64,
+  is_pinned: Option<bool>,
+  pinned_at: Option<String>,
+  last_read_at: Option<String>,
+  last_message: Option<MessageSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RealtimeStatusPayload {
+  status: String,
+  reason: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct UploadSessionResult {
+  session_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AuthCommandPayload {
+  username: String,
+  password: String,
+  email: Option<String>,
+  display_name: Option<String>,
+}
+
+fn default_headers(state: &AuthApiState) -> Result<HeaderMap, String> {
+  let mut headers = HeaderMap::new();
+  headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+  headers.insert(USER_AGENT, HeaderValue::from_str(&format!("CottonDesktop/{}", state.app_version)).map_err(|err| err.to_string())?);
+  headers.insert("x-device-name", HeaderValue::from_static("Cotton Desktop"));
+  headers.insert("x-device-platform", HeaderValue::from_static(std::env::consts::OS));
+  headers.insert("x-app-version", HeaderValue::from_str(&state.app_version).map_err(|err| err.to_string())?);
+  Ok(headers)
+}
+
+fn auth_headers(state: &AuthApiState, token: &str) -> Result<HeaderMap, String> {
+  let mut headers = default_headers(state)?;
+  headers.insert(
+    AUTHORIZATION,
+    HeaderValue::from_str(&format!("Bearer {token}")).map_err(|err| err.to_string())?,
+  );
+  Ok(headers)
+}
+
+async fn parse_json_response<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T, String> {
+  let status = response.status();
+  if status.is_success() {
+    return response.json::<T>().await.map_err(|err| err.to_string());
   }
 
-  #[allow(unreachable_code)]
+  let fallback = format!("request failed with status {}", status.as_u16());
+  match response.json::<ApiErrorPayload>().await {
+    Ok(payload) => Err(
+      payload
+        .message
+        .or(payload.error)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(fallback),
+    ),
+    Err(_) => Err(fallback),
+  }
+}
+
+async fn request_json_value(
+  _client: &reqwest::Client,
+  request: reqwest::RequestBuilder,
+) -> Result<serde_json::Value, String> {
+  let response = request.send().await.map_err(|err| err.to_string())?;
+  parse_json_response::<serde_json::Value>(response).await
+}
+
+fn load_snapshot_from_disk(path: &PathBuf) -> serde_json::Value {
+  std::fs::read_to_string(path)
+    .ok()
+    .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+    .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn save_snapshot_to_disk(path: &PathBuf, snapshot: &serde_json::Value) -> Result<(), String> {
+  if let Some(parent) = path.parent() {
+    std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+  }
+  std::fs::write(path, serde_json::to_vec_pretty(snapshot).map_err(|err| err.to_string())?).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn auth_login(state: tauri::State<'_, AuthApiState>, payload: AuthCommandPayload) -> Result<AuthResponse, String> {
+  let response = state
+    .client
+    .post(format!("{}/auth/login", state.api_base_url))
+    .headers(default_headers(&state)?)
+    .json(&LoginRequest {
+      username: payload.username.trim(),
+      password: &payload.password,
+    })
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn auth_register(state: tauri::State<'_, AuthApiState>, payload: AuthCommandPayload) -> Result<AuthResponse, String> {
+  let display_name = payload.display_name.as_deref().map(str::trim).filter(|value| !value.is_empty());
+  let response = state
+    .client
+    .post(format!("{}/auth/register", state.api_base_url))
+    .headers(default_headers(&state)?)
+    .json(&RegisterRequest {
+      username: payload.username.trim(),
+      email: payload.email.as_deref().unwrap_or_default().trim(),
+      password: &payload.password,
+      display_name,
+    })
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn auth_refresh(state: tauri::State<'_, AuthApiState>, refresh_token: String) -> Result<AuthResponse, String> {
+  let response = state
+    .client
+    .post(format!("{}/auth/refresh", state.api_base_url))
+    .headers(default_headers(&state)?)
+    .json(&RefreshTokenRequest {
+      refresh_token: refresh_token.trim(),
+    })
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn auth_logout(state: tauri::State<'_, AuthApiState>, token: String) -> Result<SessionMutationResponse, String> {
+  let response = state
+    .client
+    .post(format!("{}/auth/logout", state.api_base_url))
+    .headers(auth_headers(&state, token.trim())?)
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn auth_list_sessions(state: tauri::State<'_, AuthApiState>, token: String) -> Result<Vec<UserSessionSummary>, String> {
+  let response = state
+    .client
+    .get(format!("{}/auth/sessions", state.api_base_url))
+    .headers(auth_headers(&state, token.trim())?)
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn auth_revoke_session(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  session_id: String,
+) -> Result<SessionMutationResponse, String> {
+  let response = state
+    .client
+    .post(format!("{}/auth/sessions", state.api_base_url))
+    .headers(auth_headers(&state, token.trim())?)
+    .json(&RevokeSessionRequest {
+      session_id: session_id.trim(),
+    })
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn auth_revoke_other_sessions(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+) -> Result<SessionMutationResponse, String> {
+  let response = state
+    .client
+    .post(format!("{}/auth/sessions/revoke-others", state.api_base_url))
+    .headers(auth_headers(&state, token.trim())?)
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn auth_get_current_user(state: tauri::State<'_, AuthApiState>, token: String) -> Result<CurrentUserResult, String> {
+  let response = state
+    .client
+    .get(format!("{}/users/me", state.api_base_url))
+    .headers(auth_headers(&state, token.trim())?)
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  let parsed: CurrentUserResponse = parse_json_response(response).await?;
+  Ok(CurrentUserResult { user: parsed.user })
+}
+
+#[tauri::command]
+async fn auth_check_ready(state: tauri::State<'_, AuthApiState>) -> Result<ReadyResponse, String> {
+  let response = state
+    .client
+    .get(format!("{}/../ready", state.api_base_url))
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn rooms_list(state: tauri::State<'_, AuthApiState>, token: String) -> Result<Vec<Room>, String> {
+  let response = state
+    .client
+    .get(format!("{}/rooms", state.api_base_url))
+    .headers(auth_headers(&state, token.trim())?)
+    .send()
+    .await
+    .map_err(|err| err.to_string())?;
+
+  parse_json_response(response).await
+}
+
+#[tauri::command]
+async fn rooms_search(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  query: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut url = format!("{}/rooms", state.api_base_url);
+  if let Some(query) = query.as_ref().map(|value| value.trim()).filter(|value| !value.is_empty()) {
+    url.push_str(&format!("?q={}", urlencoding::encode(query)));
+  }
+  request_json_value(
+    &state.client,
+    state.client.get(url).headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn room_get(state: tauri::State<'_, AuthApiState>, token: String, room_id: String) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .get(format!("{}/rooms/{}", state.api_base_url, room_id.trim()))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn room_create(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  payload: serde_json::Value,
+  idempotency_key: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut headers = auth_headers(&state, token.trim())?;
+  if let Some(key) = idempotency_key.as_ref().filter(|value| !value.trim().is_empty()) {
+    headers.insert("x-idempotency-key", HeaderValue::from_str(key.trim()).map_err(|err| err.to_string())?);
+  }
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .post(format!("{}/rooms", state.api_base_url))
+      .headers(headers)
+      .json(&payload),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn room_create_direct(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  user_id: String,
+  idempotency_key: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut headers = auth_headers(&state, token.trim())?;
+  if let Some(key) = idempotency_key.as_ref().filter(|value| !value.trim().is_empty()) {
+    headers.insert("x-idempotency-key", HeaderValue::from_str(key.trim()).map_err(|err| err.to_string())?);
+  }
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .post(format!("{}/rooms/direct", state.api_base_url))
+      .headers(headers)
+      .json(&serde_json::json!({ "user_id": user_id.trim() })),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn room_update(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  payload: serde_json::Value,
+  idempotency_key: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut headers = auth_headers(&state, token.trim())?;
+  if let Some(key) = idempotency_key.as_ref().filter(|value| !value.trim().is_empty()) {
+    headers.insert("x-idempotency-key", HeaderValue::from_str(key.trim()).map_err(|err| err.to_string())?);
+  }
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .patch(format!("{}/rooms/{}", state.api_base_url, room_id.trim()))
+      .headers(headers)
+      .json(&payload),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn room_delete(state: tauri::State<'_, AuthApiState>, token: String, room_id: String) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .delete(format!("{}/rooms/{}", state.api_base_url, room_id.trim()))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn room_set_pinned(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  pinned: bool,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .patch(format!("{}/rooms/{}/pin", state.api_base_url, room_id.trim()))
+      .headers(auth_headers(&state, token.trim())?)
+      .json(&serde_json::json!({ "pinned": pinned })),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn room_add_members(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  member_ids: Vec<String>,
+  idempotency_key: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut headers = auth_headers(&state, token.trim())?;
+  if let Some(key) = idempotency_key.as_ref().filter(|value| !value.trim().is_empty()) {
+    headers.insert("x-idempotency-key", HeaderValue::from_str(key.trim()).map_err(|err| err.to_string())?);
+  }
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .post(format!("{}/rooms/{}/members", state.api_base_url, room_id.trim()))
+      .headers(headers)
+      .json(&serde_json::json!({ "member_ids": member_ids })),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn messages_list(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  query: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let suffix = query.unwrap_or_default();
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .get(format!("{}/messages/{}{}", state.api_base_url, room_id.trim(), suffix))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn messages_search(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  q: String,
+  limit: i64,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .get(format!(
+        "{}/messages/{}/search?q={}&limit={}",
+        state.api_base_url,
+        room_id.trim(),
+        urlencoding::encode(q.trim()),
+        limit
+      ))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn message_context(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  message_id: String,
+  before: i64,
+  after: i64,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .get(format!(
+        "{}/messages/{}/context/{}?before={}&after={}",
+        state.api_base_url,
+        room_id.trim(),
+        message_id.trim(),
+        before,
+        after
+      ))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn thread_messages(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  thread_root_message_id: String,
+  query: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let suffix = query.unwrap_or_default();
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .get(format!(
+        "{}/messages/{}/threads/{}{}",
+        state.api_base_url,
+        room_id.trim(),
+        thread_root_message_id.trim(),
+        suffix
+      ))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn message_send(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  payload: serde_json::Value,
+  idempotency_key: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut headers = auth_headers(&state, token.trim())?;
+  if let Some(key) = idempotency_key.as_ref().filter(|value| !value.trim().is_empty()) {
+    headers.insert("x-idempotency-key", HeaderValue::from_str(key.trim()).map_err(|err| err.to_string())?);
+  }
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .post(format!("{}/messages/{}", state.api_base_url, room_id.trim()))
+      .headers(headers)
+      .json(&payload),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn message_update(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  message_id: String,
+  payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .patch(format!("{}/messages/{}/{}", state.api_base_url, room_id.trim(), message_id.trim()))
+      .headers(auth_headers(&state, token.trim())?)
+      .json(&payload),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn message_delete(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  message_id: String,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .delete(format!("{}/messages/{}/{}", state.api_base_url, room_id.trim(), message_id.trim()))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn messages_mark_delivered(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  message_ids: Vec<String>,
+  idempotency_key: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut headers = auth_headers(&state, token.trim())?;
+  if let Some(key) = idempotency_key.as_ref().filter(|value| !value.trim().is_empty()) {
+    headers.insert("x-idempotency-key", HeaderValue::from_str(key.trim()).map_err(|err| err.to_string())?);
+  }
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .post(format!("{}/messages/{}/receipts/delivered", state.api_base_url, room_id.trim()))
+      .headers(headers)
+      .json(&serde_json::json!({ "message_ids": message_ids })),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn messages_mark_read(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  message_ids: Vec<String>,
+  idempotency_key: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut headers = auth_headers(&state, token.trim())?;
+  if let Some(key) = idempotency_key.as_ref().filter(|value| !value.trim().is_empty()) {
+    headers.insert("x-idempotency-key", HeaderValue::from_str(key.trim()).map_err(|err| err.to_string())?);
+  }
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .post(format!("{}/messages/{}/receipts/read", state.api_base_url, room_id.trim()))
+      .headers(headers)
+      .json(&serde_json::json!({ "message_ids": message_ids })),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn users_search(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  query: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let mut url = format!("{}/users", state.api_base_url);
+  if let Some(query) = query.as_ref().map(|value| value.trim()).filter(|value| !value.is_empty()) {
+    url.push_str(&format!("?q={}", urlencoding::encode(query)));
+  }
+  request_json_value(
+    &state.client,
+    state.client.get(url).headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn user_get(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  user_id: String,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .get(format!("{}/users/{}", state.api_base_url, user_id.trim()))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn current_user_update(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .patch(format!("{}/users/me", state.api_base_url))
+      .headers(auth_headers(&state, token.trim())?)
+      .json(&payload),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn user_profile_media(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  user_id: String,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .get(format!("{}/users/{}/media", state.api_base_url, user_id.trim()))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn state_get_snapshot(state: tauri::State<'_, AppRuntimeState>) -> Result<serde_json::Value, String> {
+  Ok(state.snapshot.lock().await.clone())
+}
+
+#[tauri::command]
+async fn state_set_snapshot(state: tauri::State<'_, AppRuntimeState>, snapshot: serde_json::Value) -> Result<(), String> {
+  save_snapshot_to_disk(&state.snapshot_path, &snapshot)?;
+  let mut guard = state.snapshot.lock().await;
+  *guard = snapshot;
+  Ok(())
+}
+
+#[tauri::command]
+async fn upload_begin(
+  state: tauri::State<'_, AppRuntimeState>,
+  file_name: String,
+  mime_type: String,
+) -> Result<UploadSessionResult, String> {
+  let session_id = uuid::Uuid::new_v4().to_string();
+  let mut uploads = state.uploads.lock().await;
+  uploads.insert(
+    session_id.clone(),
+    PendingUpload {
+      file_name,
+      mime_type,
+      bytes: Vec::new(),
+    },
+  );
+  Ok(UploadSessionResult { session_id })
+}
+
+#[tauri::command]
+async fn upload_append_chunk(
+  state: tauri::State<'_, AppRuntimeState>,
+  session_id: String,
+  chunk: Vec<u8>,
+) -> Result<(), String> {
+  let mut uploads = state.uploads.lock().await;
+  let upload = uploads.get_mut(session_id.trim()).ok_or_else(|| "upload session not found".to_string())?;
+  upload.bytes.extend_from_slice(&chunk);
+  Ok(())
+}
+
+#[tauri::command]
+async fn upload_commit_message_attachment(
+  app_state: tauri::State<'_, AppRuntimeState>,
+  auth_state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+  session_id: String,
+  kind: Option<String>,
+) -> Result<serde_json::Value, String> {
+  let upload = {
+    let mut uploads = app_state.uploads.lock().await;
+    uploads.remove(session_id.trim()).ok_or_else(|| "upload session not found".to_string())?
+  };
+
+  let part = reqwest::multipart::Part::bytes(upload.bytes)
+    .file_name(upload.file_name.clone())
+    .mime_str(&upload.mime_type)
+    .map_err(|err| err.to_string())?;
+  let mut form = reqwest::multipart::Form::new().part("file", part);
+  if let Some(kind) = kind.as_ref().filter(|value| !value.trim().is_empty()) {
+    form = form.text("kind", kind.trim().to_string());
+  }
+  request_json_value(
+    &auth_state.client,
+    auth_state
+      .client
+      .post(format!("{}/messages/{}/attachments", auth_state.api_base_url, room_id.trim()))
+      .headers(auth_headers(&auth_state, token.trim())?)
+      .multipart(form),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn upload_commit_avatar(
+  app_state: tauri::State<'_, AppRuntimeState>,
+  auth_state: tauri::State<'_, AuthApiState>,
+  token: String,
+  session_id: String,
+) -> Result<serde_json::Value, String> {
+  let upload = {
+    let mut uploads = app_state.uploads.lock().await;
+    uploads.remove(session_id.trim()).ok_or_else(|| "upload session not found".to_string())?
+  };
+
+  let part = reqwest::multipart::Part::bytes(upload.bytes)
+    .file_name(upload.file_name.clone())
+    .mime_str(&upload.mime_type)
+    .map_err(|err| err.to_string())?;
+  let form = reqwest::multipart::Form::new().part("avatar", part);
+  request_json_value(
+    &auth_state.client,
+    auth_state
+      .client
+      .post(format!("{}/users/me/avatar", auth_state.api_base_url))
+      .headers(auth_headers(&auth_state, token.trim())?)
+      .multipart(form),
+  )
+  .await
+}
+
+#[tauri::command]
+async fn livekit_create_token(
+  state: tauri::State<'_, AuthApiState>,
+  token: String,
+  room_id: String,
+) -> Result<serde_json::Value, String> {
+  request_json_value(
+    &state.client,
+    state
+      .client
+      .post(format!("{}/livekit/rooms/{}/token", state.api_base_url, room_id.trim()))
+      .headers(auth_headers(&state, token.trim())?),
+  )
+  .await
+}
+
+fn ws_base_url(api_base_url: &str) -> String {
+  api_base_url
+    .replace("https://", "wss://")
+    .replace("http://", "ws://")
+    .replace("/api/v1", "/ws")
+}
+
+async fn emit_status(app: &tauri::AppHandle, status: &str, reason: Option<String>) {
+  let _ = app.emit(
+    REALTIME_STATUS_NAME,
+    RealtimeStatusPayload {
+      status: status.to_string(),
+      reason,
+    },
+  );
+}
+
+#[tauri::command]
+async fn realtime_connect(
+  app: tauri::AppHandle,
+  auth_state: tauri::State<'_, AuthApiState>,
+  realtime_state: tauri::State<'_, RealtimeState>,
+  token: String,
+) -> Result<(), String> {
+  let ws_url = format!("{}?token={}", ws_base_url(&auth_state.api_base_url), urlencoding::encode(token.trim()));
+  emit_status(&app, "connecting", None).await;
+
+  let (socket, _) = connect_async(&ws_url).await.map_err(|err| err.to_string())?;
+  let (mut writer, mut reader) = socket.split();
+  let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+  {
+    let mut guard = realtime_state.sender.lock().await;
+    *guard = Some(tx);
+  }
+
+  let app_writer = app.clone();
+  tauri::async_runtime::spawn(async move {
+    emit_status(&app_writer, "connected", None).await;
+    while let Some(payload) = rx.recv().await {
+      if writer.send(Message::Text(payload)).await.is_err() {
+        emit_status(&app_writer, "degraded", Some("send_failed".to_string())).await;
+        break;
+      }
+    }
+  });
+
+  let app_reader = app.clone();
+  let realtime_state_reader = realtime_state.sender.clone();
+  tauri::async_runtime::spawn(async move {
+    while let Some(next) = reader.next().await {
+      match next {
+        Ok(Message::Text(text)) => {
+          let _ = app_reader.emit(REALTIME_EVENT_NAME, text);
+        }
+        Ok(Message::Close(_)) => {
+          emit_status(&app_reader, "reconnecting", Some("closed".to_string())).await;
+          break;
+        }
+        Ok(_) => {}
+        Err(err) => {
+          emit_status(&app_reader, "degraded", Some(err.to_string())).await;
+          break;
+        }
+      }
+    }
+
+    let mut guard = realtime_state_reader.lock().await;
+    *guard = None;
+  });
+
+  Ok(())
+}
+
+#[tauri::command]
+async fn realtime_send(realtime_state: tauri::State<'_, RealtimeState>, payload: String) -> Result<(), String> {
+  let guard = realtime_state.sender.lock().await;
+  let sender = guard.as_ref().ok_or_else(|| "realtime is not connected".to_string())?;
+  sender.send(payload).map_err(|_| "realtime send failed".to_string())
+}
+
+#[tauri::command]
+async fn realtime_disconnect(realtime_state: tauri::State<'_, RealtimeState>) -> Result<(), String> {
+  let mut guard = realtime_state.sender.lock().await;
+  *guard = None;
   Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  let app_version = env!("CARGO_PKG_VERSION").to_string();
+  let api_base_url = std::env::var("COTTON_API_BASE_URL").unwrap_or_else(|_| DEFAULT_API_BASE_URL.to_string());
+  let snapshot_path = dirs::data_local_dir()
+    .unwrap_or_else(std::env::temp_dir)
+    .join("cotton-desktop")
+    .join("desktop-state.json");
+  let initial_snapshot = load_snapshot_from_disk(&snapshot_path);
+  let auth_state = AuthApiState {
+    client: reqwest::Client::new(),
+    api_base_url,
+    app_version,
+  };
+
   tauri::Builder::default()
+    .manage(auth_state)
+    .manage(RealtimeState {
+      sender: Arc::new(Mutex::new(None)),
+    })
+    .manage(AppRuntimeState {
+      snapshot: Arc::new(Mutex::new(initial_snapshot)),
+      snapshot_path,
+      uploads: Arc::new(Mutex::new(HashMap::new())),
+    })
     .plugin(tauri_plugin_http::init())
-    .invoke_handler(tauri::generate_handler![set_acrylic_enabled])
+    .invoke_handler(tauri::generate_handler![
+      auth_login,
+      auth_register,
+      auth_refresh,
+      auth_logout,
+      auth_list_sessions,
+      auth_revoke_session,
+      auth_revoke_other_sessions,
+      auth_get_current_user,
+      auth_check_ready,
+      rooms_list,
+      rooms_search,
+      room_get,
+      room_create,
+      room_create_direct,
+      room_update,
+      room_delete,
+      room_set_pinned,
+      room_add_members,
+      messages_list,
+      messages_search,
+      message_context,
+      thread_messages,
+      message_send,
+      message_update,
+      message_delete,
+      messages_mark_delivered,
+      messages_mark_read,
+      users_search,
+      user_get,
+      current_user_update,
+      user_profile_media,
+      state_get_snapshot,
+      state_set_snapshot,
+      upload_begin,
+      upload_append_chunk,
+      upload_commit_message_attachment,
+      upload_commit_avatar,
+      livekit_create_token,
+      realtime_connect,
+      realtime_send,
+      realtime_disconnect
+    ])
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(

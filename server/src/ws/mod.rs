@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
+    rate_limit::{is_allowed_for_headers, websocket_connect_policy},
     auth::verify_token,
     models::{CallEvent, TypingEvent, WsClientCommand, WsClientCommandKind, WsEvent, WsEventKind},
     AppState,
@@ -43,7 +44,17 @@ async fn ws_handler(
         return StatusCode::FORBIDDEN.into_response();
     }
 
-    let claims = match verify_token(&query.token, &state.config.jwt_secret) {
+    if !is_allowed_for_headers(
+        &state.rate_limiter,
+        &headers,
+        websocket_connect_policy(state.config.ws_connect_rate_limit_per_minute),
+    )
+    .await
+    {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+
+    let claims = match verify_token(&query.token, &state.config) {
         Ok(claims) => claims,
         Err(_) => return StatusCode::UNAUTHORIZED.into_response(),
     };
@@ -124,6 +135,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
     let heartbeat_interval = Duration::from_secs(state.config.ws_heartbeat_interval_secs);
     let idle_timeout = Duration::from_secs(state.config.ws_idle_timeout_secs);
     let max_message_size = state.config.ws_max_message_size;
+    let max_binary_size = state.config.ws_max_binary_size;
 
     let mut heartbeat = tokio::time::interval(heartbeat_interval);
     let mut last_seen = Instant::now();
@@ -185,7 +197,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
                     }
                     Some(Ok(Message::Binary(bytes))) => {
                         last_seen = Instant::now();
-                        if bytes.len() > max_message_size {
+                        if bytes.len() > max_binary_size {
                             break;
                         }
                     }
@@ -363,7 +375,9 @@ async fn handle_client_message(
                         candidate: call.candidate,
                         mid: call.mid,
                         mline_index: call.mline_index,
-                        audio_only: true,
+                        audio_only: call.audio_only.unwrap_or(true),
+                        with_video: call.with_video.unwrap_or(false),
+                        with_screen_share: call.with_screen_share.unwrap_or(false),
                     }),
                     voice: None,
                 })
@@ -400,6 +414,8 @@ async fn handle_client_message(
                         user_id,
                         voice.muted,
                         voice.preferred_input_id.clone(),
+                        voice.video_enabled.unwrap_or(false),
+                        voice.screen_share_enabled.unwrap_or(false),
                         Some("ws"),
                     )
                     .await?

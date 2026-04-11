@@ -1,6 +1,8 @@
 import { getChatSubtitleFromMessage, getChatSubtitleFromSummary, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { parseRealtimeEvent } from "@cotton/chat-core/realtime";
 import { backend, fetchPresenceSnapshot } from "../services/backend";
+import { tauriBackend } from "../services/tauriBackend";
+import { tauriRealtime } from "../services/tauriRealtime";
 import { applyPresenceToChats, buildChats, mergeRoom } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 
@@ -35,54 +37,72 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
       if (!token || ws) return;
 
       set({ networkStatus: navigator.onLine ? "connecting" : "offline" });
-      const socket = backend.connectWebSocket(token);
-      socket.onopen = () => {
-        set({ networkStatus: "connected" });
-        void fetchPresenceSnapshot(token)
-          .then((snapshot) => {
-            const presenceByUserId = Object.fromEntries(
-              Object.values(snapshot.presence_by_user_id).map((presence) => [
-                presence.user_id,
-                {
-                  state: normalizePresenceState(presence.state),
-                  lastSeenAt: presence.last_seen_at ?? null,
-                },
-              ]),
-            );
+      set({ ws: { readyState: 0 } });
+      void tauriRealtime.connect(
+        token,
+        (message) => {
+          const payload = parseRealtimeEvent(message);
+          if (payload) {
+            get().applyRealtimeEvent(payload);
+          }
+        },
+        (status) => {
+          if (status.status === "connected") {
+            set({ networkStatus: "connected", ws: { readyState: 1 } });
+            void fetchPresenceSnapshot(token)
+              .then((snapshot) => {
+                const presenceByUserId = Object.fromEntries(
+                  Object.values(snapshot.presence_by_user_id).map((presence) => [
+                    presence.user_id,
+                    {
+                      state: normalizePresenceState(presence.state),
+                      lastSeenAt: presence.last_seen_at ?? null,
+                    },
+                  ]),
+                );
 
-            set((state) => ({
-              presenceByUserId: {
-                ...state.presenceByUserId,
-                ...presenceByUserId,
-              },
-              chats: applyPresenceToChats(state.chats, {
-                ...state.presenceByUserId,
-                ...presenceByUserId,
-              }),
-            }));
-          })
-          .catch(() => undefined);
-      };
-      socket.onmessage = (event) => {
-        const payload = parseRealtimeEvent(event.data);
-        if (payload) {
-          get().applyRealtimeEvent(payload);
-        }
-      };
-      socket.onclose = () => {
-        set({ ws: null, networkStatus: navigator.onLine ? "reconnecting" : "offline" });
-        if (get().token) {
-          window.setTimeout(() => {
-            if (!get().ws && get().token) {
-              get().connectRealtime();
+                set((state) => ({
+                  presenceByUserId: {
+                    ...state.presenceByUserId,
+                    ...presenceByUserId,
+                  },
+                  chats: applyPresenceToChats(state.chats, {
+                    ...state.presenceByUserId,
+                    ...presenceByUserId,
+                  }),
+                }));
+              })
+              .catch(() => undefined);
+            return;
+          }
+
+          if (status.status === "connecting") {
+            set({ networkStatus: "connecting", ws: { readyState: 0 } });
+            return;
+          }
+
+          if (status.status === "reconnecting") {
+            set({ ws: null, networkStatus: navigator.onLine ? "reconnecting" : "offline" });
+            if (get().token) {
+              window.setTimeout(() => {
+                if (!get().ws && get().token) {
+                  get().connectRealtime();
+                }
+              }, 1500);
             }
-          }, 1500);
-        }
-      };
-      socket.onerror = () => {
-        set({ networkStatus: navigator.onLine ? "degraded" : "offline" });
-      };
-      set({ ws: socket });
+            return;
+          }
+
+          if (status.status === "degraded") {
+            set({ networkStatus: navigator.onLine ? "degraded" : "offline" });
+            return;
+          }
+
+          set({ ws: null, networkStatus: "offline" });
+        },
+      ).catch(() => {
+        set({ ws: null, networkStatus: navigator.onLine ? "degraded" : "offline" });
+      });
     },
     applyRealtimeEvent: (event) => {
       const { currentUser, selectedChatId, token, language, roomsById, chats } = get();
@@ -135,8 +155,8 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           },
         }));
         if (mapped.author === "contact" && isActiveChat && token) {
-          void backend.markMessagesDelivered(token, mapped.chatId, [mapped.id]).catch(() => undefined);
-          void backend.markMessagesRead(token, mapped.chatId, [mapped.id]).catch(() => undefined);
+          void tauriBackend.markMessagesDelivered(token, mapped.chatId, [mapped.id]).catch(() => undefined);
+          void tauriBackend.markMessagesRead(token, mapped.chatId, [mapped.id]).catch(() => undefined);
         }
       }
 
@@ -262,6 +282,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           set({
             voicePendingRoomId: call.room_id,
             voiceRoomId: null,
+            isCallOverlayHidden: false,
             selectedChatId: call.room_id,
             activeCall: {
               roomId: call.room_id,
@@ -280,6 +301,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
               ? {
                   voicePendingRoomId: null,
                   voiceRoomId: call.room_id,
+                  isCallOverlayHidden: false,
                   activeCall: {
                     ...state.activeCall,
                     direction: "active",
@@ -298,6 +320,9 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
                   voicePendingRoomId: null,
                   voiceRoomId: null,
                   activeCall: null,
+                  isVideoEnabled: false,
+                  isScreenShareEnabled: false,
+                  isCallOverlayHidden: false,
                   voiceError: `${title}: call declined.`,
                   chats: state.chats.map((chat) =>
                     chat.id === call.room_id ? { ...chat, subtitle: "Missed call" } : chat,
@@ -321,6 +346,9 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
                   voicePendingRoomId: null,
                   voiceRoomId: null,
                   activeCall: null,
+                  isVideoEnabled: false,
+                  isScreenShareEnabled: false,
+                  isCallOverlayHidden: false,
                   voiceError: null,
                 }
               : state,

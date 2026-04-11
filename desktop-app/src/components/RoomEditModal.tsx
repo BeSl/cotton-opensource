@@ -1,6 +1,6 @@
 import { Search, UserPlus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { backend } from "../services/backend";
+import { tauriBackend } from "../services/tauriBackend";
 import type { BackendRoomSummary, BackendUser } from "../types/chat";
 
 function userLabel(user: BackendUser) {
@@ -52,7 +52,7 @@ export function RoomEditModal({
       setLoading(true);
       try {
         const existingIds = new Set(room.participants.map((member) => member.id));
-        const users = await backend.getUsers(token, query);
+        const users = await tauriBackend.getUsers(token, query);
         if (!cancelled) {
           setResults(users.filter((user) => !existingIds.has(user.id)));
           setStatus(null);

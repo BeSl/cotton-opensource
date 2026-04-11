@@ -1,6 +1,8 @@
 import { mapUserToCurrentUser, mapUserToProfileUser } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
+import { tauriBackend } from "../services/tauriBackend";
+import { tauriUpload } from "../services/tauriUpload";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 
 export function createProfileActions({ set, get }: ChatActionContext): ChatActionSlice<
@@ -41,7 +43,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
         });
 
         try {
-          const user = await backend.getUserById(token, chatContact.id);
+          const user = await tauriBackend.getUserById(token, chatContact.id);
           set({
             isSettingsOpen: false,
             isProfileOpen: true,
@@ -85,7 +87,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
       });
 
       try {
-        const user = await backend.getUserById(token, userId);
+        const user = await tauriBackend.getUserById(token, userId);
         set({
           isSettingsOpen: false,
           isProfileOpen: true,
@@ -107,7 +109,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
 
       set({ isProfileSaving: true, authError: null });
       try {
-        const user = await backend.updateCurrentUser(token, {
+        const user = await tauriBackend.updateCurrentUser(token, {
           display_name: payload.displayName.trim() || null,
           bio: payload.bio.trim() || null,
           accent_color: payload.accentColor.trim() || null,
@@ -158,7 +160,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
 
       set({ isProfileSaving: true, authError: null });
       try {
-        const user = await backend.uploadAvatar(token, file);
+        const user = await tauriUpload.uploadAvatar(token, file);
         set({
           currentUser: {
             ...mapUserToCurrentUser(user, backend.resolveMediaUrl),

@@ -8,6 +8,7 @@ import type {
 } from "@cotton/chat-core/presenters";
 import type {
   AuthResponse as SharedAuthResponse,
+  DeleteMessageResponse as SharedDeleteMessageResponse,
   LiveKitTokenResponse as SharedLiveKitTokenResponse,
   Message as SharedMessage,
   MessageReceiptSummary as SharedMessageReceiptSummary,
@@ -16,6 +17,8 @@ import type {
   Room as SharedRoomSummary,
   RoomMemberProfile as SharedRoomMemberProfile,
   User as SharedUser,
+  UserProfileMediaResponse as SharedUserProfileMediaResponse,
+  UserSessionSummary as SharedUserSessionSummary,
   WsClientCommand as SharedWsClientCommand,
   WsEvent as SharedWsEvent,
 } from "@cotton/chat-core/types";
@@ -45,7 +48,10 @@ export interface AuthFormState {
 }
 
 export type BackendUser = SharedUser;
+export type BackendUserSessionSummary = SharedUserSessionSummary;
 export type BackendAuthResponse = SharedAuthResponse;
+export type DeleteMessageResponse = SharedDeleteMessageResponse;
+export type UserProfileMediaResponse = SharedUserProfileMediaResponse;
 export type BackendRoomMemberProfile = SharedRoomMemberProfile;
 export type BackendMessageSummary = SharedMessageSummary;
 export type BackendRoomSummary = SharedRoomSummary;

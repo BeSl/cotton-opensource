@@ -2,6 +2,9 @@ import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { createIdempotencyKey, getChatSubtitleFromMessage, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
+import { tauriBackend } from "../services/tauriBackend";
+import { tauriRealtime } from "../services/tauriRealtime";
+import { tauriUpload } from "../services/tauriUpload";
 import { applyPresenceToChats, buildChats, mergeRoom } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 
@@ -50,10 +53,13 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "leaveVoice"
   | "toggleVoiceMute"
   | "toggleVoiceDeafen"
+  | "toggleVideoEnabled"
+  | "toggleScreenShareEnabled"
+  | "hideCallOverlay"
+  | "showCallOverlay"
   | "toggleTheme"
   | "setLanguage"
   | "setFramelessWindow"
-  | "setWindowsAcrylicEnabled"
 > {
   return {
     selectChat: async (chatId) => {
@@ -75,7 +81,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
       if (!token || !currentUser) return;
 
-      const messages = await backend.getMessages(token, resolvedChatId);
+      const messages = await tauriBackend.getMessages(token, resolvedChatId);
       set((state) => ({
         messagesByChatId: {
           ...state.messagesByChatId,
@@ -85,8 +91,8 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
       const pendingIds = getPendingReceiptMessageIds(messages, currentUser.id);
       if (pendingIds.length > 0) {
-        void backend.markMessagesDelivered(token, resolvedChatId, pendingIds).catch(() => undefined);
-        void backend.markMessagesRead(token, resolvedChatId, pendingIds).catch(() => undefined);
+        void tauriBackend.markMessagesDelivered(token, resolvedChatId, pendingIds).catch(() => undefined);
+        void tauriBackend.markMessagesRead(token, resolvedChatId, pendingIds).catch(() => undefined);
       }
     },
 
@@ -97,8 +103,8 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
     setTyping: (chatId, isTyping, activity = "typing") => {
       const { ws } = get();
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      ws.send(JSON.stringify(makeTypingCommand(chatId, isTyping, activity)));
+      if (!ws || ws.readyState !== 1) return;
+      void tauriRealtime.sendCommand(makeTypingCommand(chatId, isTyping, activity));
     },
 
     sendMessage: async () => {
@@ -150,7 +156,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
                 : file.type.startsWith("audio/")
                   ? "audio"
                   : "file";
-          const uploaded = await backend.uploadAttachment(token, selectedChatId, file, uploadKind);
+          const uploaded = await tauriUpload.uploadMessageAttachment(token, selectedChatId, file, uploadKind);
           uploadedAttachments.push(uploaded.attachment);
           set((state) => ({
             composerUploadProgress: {
@@ -167,7 +173,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         
         const inferredType =
           uploadedAttachments[0]?.kind ?? "text";
-        const nextMessage = await backend.sendMessage(
+        const nextMessage = await tauriBackend.sendMessage(
           token,
           selectedChatId,
           {
@@ -176,7 +182,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
             attachments: uploadedAttachments,
             reply_to_message_id: replyToMessage?.id,
           },
-          { idempotencyKey },
+          idempotencyKey,
         );
 
         set((state) => ({
@@ -212,7 +218,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token || !selectedChatId || !currentUser) return;
 
       try {
-        const nextMessage = await backend.updateMessage(token, selectedChatId, messageId, { content: content.trim() });
+        const nextMessage = await tauriBackend.updateMessage(token, selectedChatId, messageId, { content: content.trim() });
         const mapped = mapMessageToUiMessage(nextMessage, currentUser.id, backend.resolveMediaUrl);
         set((state) => ({
           messagesByChatId: {
@@ -247,7 +253,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token || !selectedChatId) return;
 
       try {
-        await backend.deleteMessage(token, selectedChatId, messageId);
+        await tauriBackend.deleteMessage(token, selectedChatId, messageId);
         set((state) => ({
           messagesByChatId: {
             ...state.messagesByChatId,
@@ -294,9 +300,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        const room = await backend.createDirectRoom(token, userId, {
-          idempotencyKey: createIdempotencyKey(`room:direct:${userId}`),
-        });
+        const room = await tauriBackend.createDirectRoom(token, userId, createIdempotencyKey(`room:direct:${userId}`));
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
@@ -321,7 +325,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        const room = await backend.createRoom(
+        const room = await tauriBackend.createRoom(
           token,
           {
             name: name.trim(),
@@ -331,7 +335,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
             room_kind: "group",
             icon_url: iconUrl?.trim() || undefined,
           },
-          { idempotencyKey: createIdempotencyKey(`room:create:group:${name.trim()}`) },
+          createIdempotencyKey(`room:create:group:${name.trim()}`),
         );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
@@ -357,7 +361,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        const room = await backend.createRoom(
+        const room = await tauriBackend.createRoom(
           token,
           {
             name: name.trim(),
@@ -367,7 +371,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
             room_kind: "server",
             icon_url: iconUrl?.trim() || undefined,
           },
-          { idempotencyKey: createIdempotencyKey(`room:create:server:${name.trim()}`) },
+          createIdempotencyKey(`room:create:server:${name.trim()}`),
         );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
@@ -393,14 +397,14 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        const room = await backend.updateRoom(
+        const room = await tauriBackend.updateRoom(
           token,
           roomId,
           {
             name: payload.name.trim(),
             topic: payload.topic.trim() || undefined,
           },
-          { idempotencyKey: createIdempotencyKey(`room:update:${roomId}`) },
+          createIdempotencyKey(`room:update:${roomId}`),
         );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
@@ -424,9 +428,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        const room = await backend.addRoomMembers(token, roomId, memberIds, {
-          idempotencyKey: createIdempotencyKey(`room:add-members:${roomId}`),
-        });
+        const room = await tauriBackend.addRoomMembers(token, roomId, memberIds, createIdempotencyKey(`room:add-members:${roomId}`));
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
@@ -449,7 +451,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        await backend.deleteRoom(token, roomId);
+        await tauriBackend.deleteRoom(token, roomId);
         set((state) => {
           const nextRoomsById = { ...state.roomsById };
           delete nextRoomsById[roomId];
@@ -495,7 +497,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       }
 
       try {
-        const room = await backend.setRoomPinned(token, roomId, pinned);
+        const room = await tauriBackend.setRoomPinned(token, roomId, pinned);
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
@@ -550,6 +552,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         set({
           voicePendingRoomId: null,
           voiceRoomId: targetRoomId,
+          isCallOverlayHidden: false,
           activeCall: {
             roomId: targetRoomId,
             title: targetRoom.name,
@@ -563,12 +566,12 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         return;
       }
 
-      if (!token || !currentUser || !ws || ws.readyState !== WebSocket.OPEN) {
+      if (!token || !currentUser || !ws || ws.readyState !== 1) {
         set({ voiceError: "Realtime connection is not ready for calling." });
         return;
       }
 
-      const fullRoom = await backend.getRoom(token, selectedChatId);
+      const fullRoom = await tauriBackend.getRoom(token, selectedChatId);
       const targets = fullRoom.participants
         .map((participant) => participant.id)
         .filter((participantId) => participantId !== currentUser.id);
@@ -579,12 +582,13 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       }
 
       targets.forEach((targetUserId) => {
-        ws.send(JSON.stringify(makeCallSignalCommand(selectedChatId, targetUserId, "invite")));
+        void tauriRealtime.sendCommand(makeCallSignalCommand(selectedChatId, targetUserId, "invite"));
       });
 
       set({
         voicePendingRoomId: selectedChatId,
         voiceRoomId: null,
+        isCallOverlayHidden: false,
         activeCall: {
           roomId: selectedChatId,
           title: targetRoom.name,
@@ -600,15 +604,16 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     acceptIncomingCall: async () => {
       const { activeCall, ws } = get();
       if (!activeCall || activeCall.direction !== "incoming" || !activeCall.counterpartUserId) return;
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
+      if (!ws || ws.readyState !== 1) {
         set({ voiceError: "Realtime connection is not ready for calling." });
         return;
       }
 
-      ws.send(JSON.stringify(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "accept")));
+      void tauriRealtime.sendCommand(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "accept"));
       set({
         voicePendingRoomId: null,
         voiceRoomId: activeCall.roomId,
+        isCallOverlayHidden: false,
         activeCall: {
           ...activeCall,
           direction: "active",
@@ -620,24 +625,46 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
     declineIncomingCall: () => {
       const { activeCall, ws } = get();
-      if (activeCall?.direction === "incoming" && activeCall.counterpartUserId && ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "decline")));
+      if (activeCall?.direction === "incoming" && activeCall.counterpartUserId && ws && ws.readyState === 1) {
+        void tauriRealtime.sendCommand(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "decline"));
       }
-      set({ voicePendingRoomId: null, voiceRoomId: null, activeCall: null, voiceError: null });
+      set({
+        voicePendingRoomId: null,
+        voiceRoomId: null,
+        activeCall: null,
+        voiceError: null,
+        isVideoEnabled: false,
+        isScreenShareEnabled: false,
+        isCallOverlayHidden: false,
+      });
     },
 
     leaveVoice: () => {
       const { activeCall, ws } = get();
-      if (activeCall?.counterpartUserId && ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "end")));
+      if (activeCall?.counterpartUserId && ws && ws.readyState === 1) {
+        void tauriRealtime.sendCommand(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "end"));
       }
-      set({ voicePendingRoomId: null, voiceRoomId: null, activeCall: null, voiceError: null });
+      set({
+        voicePendingRoomId: null,
+        voiceRoomId: null,
+        activeCall: null,
+        voiceError: null,
+        isVideoEnabled: false,
+        isScreenShareEnabled: false,
+        isCallOverlayHidden: false,
+      });
     },
     toggleVoiceMute: () => set((state) => ({ isVoiceMuted: !state.isVoiceMuted })),
     toggleVoiceDeafen: () => set((state) => ({ isVoiceDeafened: !state.isVoiceDeafened })),
+    toggleVideoEnabled: () => set((state) => ({ isVideoEnabled: !state.isVideoEnabled })),
+    toggleScreenShareEnabled: async () => {
+      const nextValue = !get().isScreenShareEnabled;
+      set({ isScreenShareEnabled: nextValue, isVideoEnabled: nextValue ? true : get().isVideoEnabled });
+    },
+    hideCallOverlay: () => set({ isCallOverlayHidden: true }),
+    showCallOverlay: () => set({ isCallOverlayHidden: false }),
     toggleTheme: () => set((state) => ({ theme: state.theme === "light" ? "dark" : "light" })),
     setFramelessWindow: (value) => set({ isFramelessWindow: value }),
-    setWindowsAcrylicEnabled: (value) => set({ isWindowsAcrylicEnabled: value }),
     setLanguage: (language) =>
       set((state) => ({
         language,

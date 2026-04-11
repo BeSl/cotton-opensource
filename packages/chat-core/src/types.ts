@@ -16,6 +16,18 @@ export interface User {
   updated_at?: string;
 }
 
+export interface UserSessionSummary {
+  id: string;
+  device_name: string;
+  platform?: string | null;
+  app_version?: string | null;
+  ip_address?: string | null;
+  current: boolean;
+  created_at: string;
+  last_used_at: string;
+  expires_at: string;
+}
+
 export interface UserProfileAttachmentItem {
   id: string;
   message_id: string;
@@ -157,6 +169,8 @@ export interface CallEvent {
   mid?: string | null;
   mline_index?: number | null;
   audio_only: boolean;
+  with_video: boolean;
+  with_screen_share: boolean;
 }
 
 export interface VoiceEvent {
@@ -165,6 +179,8 @@ export interface VoiceEvent {
   joined: boolean;
   muted: boolean;
   preferred_input_id?: string | null;
+  video_enabled: boolean;
+  screen_share_enabled: boolean;
   participant_user_ids?: string[];
   participant_count?: number;
   source?: string | null;
@@ -218,6 +234,9 @@ export interface CallSignalCommandPayload {
     candidate?: string | null;
     mid?: string | null;
     mline_index?: number | null;
+    audio_only?: boolean | null;
+    with_video?: boolean | null;
+    with_screen_share?: boolean | null;
   };
 }
 
@@ -228,6 +247,8 @@ export interface VoiceStateCommandPayload {
     joined: boolean;
     muted: boolean;
     preferred_input_id?: string | null;
+    video_enabled?: boolean | null;
+    screen_share_enabled?: boolean | null;
   };
 }
 
@@ -238,6 +259,8 @@ export type WsClientCommand =
 
 export interface AuthResponse {
   token: string;
+  refresh_token: string;
+  session: UserSessionSummary;
   user: User;
 }
 

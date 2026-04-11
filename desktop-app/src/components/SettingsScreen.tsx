@@ -18,7 +18,7 @@ import {
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import { Avatar } from "./Avatar";
-import type { CurrentUser, Language, ThemeMode } from "../types/chat";
+import type { BackendUserSessionSummary, CurrentUser, Language, ThemeMode } from "../types/chat";
 
 type Section = "profile" | "appearance" | "account";
 const APP_VERSION = "v1.0.0";
@@ -185,35 +185,43 @@ function ProfileEditor({
 export function SettingsScreen({
   isOpen,
   currentUser,
+  sessions,
+  currentSessionId,
   theme,
   language,
   isFramelessWindow,
-  isWindowsAcrylicEnabled,
+  isSessionsLoading,
   isSaving,
   error,
   onClose,
   onLogout,
+  onLoadSessions,
+  onRevokeSession,
+  onRevokeOtherSessions,
   onToggleTheme,
   onChangeLanguage,
   onToggleFramelessWindow,
-  onToggleWindowsAcrylic,
   onSaveProfile,
   onUploadAvatar,
 }: {
   isOpen: boolean;
   currentUser: CurrentUser;
+  sessions: BackendUserSessionSummary[];
+  currentSessionId: string | null;
   theme: ThemeMode;
   language: Language;
   isFramelessWindow: boolean;
-  isWindowsAcrylicEnabled: boolean;
+  isSessionsLoading: boolean;
   isSaving: boolean;
   error: string | null;
   onClose: () => void;
   onLogout: () => void;
+  onLoadSessions: () => void;
+  onRevokeSession: (sessionId: string) => void;
+  onRevokeOtherSessions: () => void;
   onToggleTheme: () => void;
   onChangeLanguage: (language: Language) => void;
   onToggleFramelessWindow: (value: boolean) => void;
-  onToggleWindowsAcrylic: (value: boolean) => void;
   onSaveProfile: (payload: { displayName: string; bio: string; accentColor: string }) => void;
   onUploadAvatar: (file: File) => void;
 }) {
@@ -423,44 +431,6 @@ export function SettingsScreen({
                 className="overflow-hidden rounded-[28px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-6 shadow-sm"
               >
                 <label className="mb-4 flex items-center gap-2 text-sm font-semibold text-[var(--text-strong)]">
-                  <Sparkles size={16} />
-                  Windows acrylic blur
-                </label>
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-base text-[var(--text-strong)]">Use native acrylic background</div>
-                    <div className="mt-1 text-sm text-[var(--text-muted)]">
-                      Optional Windows vibrancy blur behind the app surfaces.
-                    </div>
-                  </div>
-                  <motion.button
-                    type="button"
-                    onClick={() => onToggleWindowsAcrylic(!isWindowsAcrylicEnabled)}
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    className={`relative h-10 w-20 rounded-full shadow-[0_4px_16px_rgba(143,176,255,0.18)] transition ${
-                      isWindowsAcrylicEnabled
-                        ? "bg-gradient-to-r from-[#8fb0ff] to-[#7698ef]"
-                        : "bg-[rgba(255,255,255,0.08)]"
-                    }`}
-                    aria-pressed={isWindowsAcrylicEnabled}
-                  >
-                    <motion.div
-                      animate={{ x: isWindowsAcrylicEnabled ? 42 : 2 }}
-                      transition={{ type: "spring", stiffness: 500, damping: 30 }}
-                      className="absolute top-1 flex h-8 w-8 items-center justify-center rounded-full bg-white shadow-md"
-                    >
-                      <Sparkles size={14} className={isWindowsAcrylicEnabled ? "text-[#7698ef]" : "text-[var(--text-muted)]"} />
-                    </motion.div>
-                  </motion.button>
-                </div>
-              </motion.div>
-
-              <motion.div 
-                whileHover={{ scale: 1.01 }}
-                className="overflow-hidden rounded-[28px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-6 shadow-sm"
-              >
-                <label className="mb-4 flex items-center gap-2 text-sm font-semibold text-[var(--text-strong)]">
                   <SquareDashedBottomCode size={16} />
                   Frameless windows
                 </label>
@@ -522,6 +492,69 @@ export function SettingsScreen({
                   </div>
                 </div>
               </div>
+
+              <motion.div 
+                whileHover={{ scale: 1.01 }}
+                className="overflow-hidden rounded-[28px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-6 shadow-sm"
+              >
+                <div className="mb-4 flex items-center justify-between gap-4">
+                  <label className="flex items-center gap-2 text-sm font-semibold text-[var(--text-strong)]">
+                    <Shield size={16} />
+                    Active Sessions
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onLoadSessions}
+                      className="rounded-full border border-[var(--panel-border)] px-4 py-2 text-sm text-[var(--text-strong)] transition hover:bg-[rgba(255,255,255,0.06)]"
+                    >
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onRevokeOtherSessions}
+                      className="rounded-full border border-[rgba(232,106,118,0.22)] px-4 py-2 text-sm text-[#f28a94] transition hover:bg-[rgba(232,106,118,0.08)]"
+                    >
+                      Log out others
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  {isSessionsLoading ? (
+                    <div className="text-sm text-[var(--text-muted)]">Loading devices…</div>
+                  ) : sessions.length === 0 ? (
+                    <div className="text-sm text-[var(--text-muted)]">No active sessions.</div>
+                  ) : (
+                    sessions.map((session) => (
+                      <div key={session.id} className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--panel-border)] bg-[var(--window-bg)]/40 px-4 py-4">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <div className="text-sm font-semibold text-[var(--text-strong)]">{session.device_name}</div>
+                            {session.current || session.id === currentSessionId ? (
+                              <span className="rounded-full bg-[rgba(143,176,255,0.14)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#8fb0ff]">
+                                Current
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-1 text-xs text-[var(--text-muted)]">
+                            {[session.platform, session.app_version, session.ip_address].filter(Boolean).join(" · ") || "Unknown device details"}
+                          </div>
+                          <div className="mt-1 text-xs text-[var(--text-soft)]">
+                            Last active {new Date(session.last_used_at).toLocaleString()}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onRevokeSession(session.id)}
+                          className="rounded-full border border-[rgba(232,106,118,0.22)] px-4 py-2 text-sm text-[#f28a94] transition hover:bg-[rgba(232,106,118,0.08)]"
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </motion.div>
 
               <motion.div 
                 whileHover={{ scale: 1.01 }}

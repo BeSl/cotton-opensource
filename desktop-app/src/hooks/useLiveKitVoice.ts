@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { backend } from "../services/backend";
+import { tauriBackend } from "../services/tauriBackend";
 
 type LiveKitModule = typeof import("livekit-client");
 type LiveKitRoom = import("livekit-client").Room;
 type LiveKitRemoteParticipant = import("livekit-client").RemoteParticipant;
 type LiveKitRemoteTrack = import("livekit-client").RemoteTrack;
+type LiveKitLocalTrackPublication = import("livekit-client").LocalTrackPublication;
 
 interface UseLiveKitVoiceOptions {
   token: string | null;
@@ -12,9 +13,11 @@ interface UseLiveKitVoiceOptions {
   enabled: boolean;
   muted: boolean;
   deafened: boolean;
+  videoEnabled: boolean;
+  screenShareEnabled: boolean;
 }
 
-export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: UseLiveKitVoiceOptions) {
+export function useLiveKitVoice({ token, roomId, enabled, muted, deafened, videoEnabled, screenShareEnabled }: UseLiveKitVoiceOptions) {
   const [connected, setConnected] = useState(false);
   const [participantCount, setParticipantCount] = useState(0);
   const [participantIds, setParticipantIds] = useState<string[]>([]);
@@ -26,9 +29,19 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
   const [selectedInputDeviceId, setSelectedInputDeviceId] = useState<string | null>(null);
   const [selectedOutputDeviceId, setSelectedOutputDeviceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [screenShareSupported, setScreenShareSupported] = useState<boolean>(typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia);
   const roomRef = useRef<LiveKitRoom | null>(null);
   const audioElementsRef = useRef<Map<string, HTMLMediaElement>>(new Map());
   const audioHostRef = useRef<HTMLDivElement | null>(null);
+  const localVideoTrack = useRef<MediaStreamTrack | null>(null);
+  const localScreenTrack = useRef<MediaStreamTrack | null>(null);
+
+  function findLocalTrack(room: LiveKitRoom | null, sourceName: string) {
+    if (!room) return null;
+    const publications = Array.from(room.localParticipant.trackPublications.values()) as LiveKitLocalTrackPublication[];
+    const publication = publications.find((entry) => String(entry.source).toLowerCase().includes(sourceName));
+    return publication?.track?.mediaStreamTrack ?? null;
+  }
 
   function syncParticipantCount(room: LiveKitRoom | null) {
     setParticipantCount(room ? room.remoteParticipants.size + 1 : 0);
@@ -55,6 +68,10 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
     setConnectionState("idle");
     setDeviceLabel(null);
     setError(null);
+    localVideoTrack.current?.stop();
+    localScreenTrack.current?.stop();
+    localVideoTrack.current = null;
+    localScreenTrack.current = null;
   }
 
   async function syncDevices() {
@@ -77,7 +94,7 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
         setConnectionState("connecting");
         if (!token) throw new Error("Missing auth token");
         if (!roomId) throw new Error("Missing room id");
-        const credentials = await backend.createLiveKitToken(token, roomId);
+        const credentials = await tauriBackend.createLiveKitToken(token, roomId);
         if (cancelled) return;
         const livekit = (await import("livekit-client")) as LiveKitModule;
         if (cancelled) return;
@@ -132,6 +149,9 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
 
         await room.connect(credentials.url, credentials.token);
         await room.localParticipant.setMicrophoneEnabled(!muted);
+        if (videoEnabled) {
+          await room.localParticipant.setCameraEnabled(true).catch(() => undefined);
+        }
         await syncDevices();
         const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
         const preferredInput = devices.find((device) => device.kind === "audioinput" && device.label);
@@ -156,13 +176,48 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
       cancelled = true;
       void disconnect();
     };
-  }, [deafened, enabled, roomId, token, muted]);
+  }, [deafened, enabled, roomId, token, muted, videoEnabled]);
 
   useEffect(() => {
     const room = roomRef.current;
     if (!room || mode !== "livekit" || !connected) return;
     void room.localParticipant.setMicrophoneEnabled(!muted);
   }, [connected, mode, muted]);
+
+  useEffect(() => {
+    const room = roomRef.current;
+    if (!room || mode !== "livekit" || !connected) return;
+
+    void room.localParticipant.setCameraEnabled(videoEnabled).then(() => {
+      localVideoTrack.current = findLocalTrack(room, "camera");
+    }).catch(() => {
+      setError("Unable to access camera");
+    });
+  }, [connected, mode, videoEnabled]);
+
+  useEffect(() => {
+    const room = roomRef.current;
+    if (!room || mode !== "livekit" || !connected) return;
+
+    if (!screenShareEnabled) {
+      void room.localParticipant.setScreenShareEnabled(false).catch(() => undefined);
+      localScreenTrack.current?.stop();
+      localScreenTrack.current = null;
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setScreenShareSupported(false);
+      setError("Screen sharing is not available on this device");
+      return;
+    }
+
+    void room.localParticipant.setScreenShareEnabled(true).then(() => {
+      localScreenTrack.current = findLocalTrack(room, "screen");
+    }).catch(() => {
+      setError("Unable to start screen sharing");
+    });
+  }, [connected, mode, screenShareEnabled]);
 
   useEffect(() => {
     audioElementsRef.current.forEach((element) => {
@@ -221,5 +276,8 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
     error,
     disconnect,
     audioHostRef,
+    screenShareSupported,
+    localVideoTrack: localVideoTrack.current,
+    localScreenTrack: localScreenTrack.current,
   };
 }

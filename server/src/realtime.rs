@@ -136,6 +136,8 @@ impl RealtimeBus {
         user_id: Uuid,
         muted: bool,
         preferred_input_id: Option<String>,
+        video_enabled: bool,
+        screen_share_enabled: bool,
         source: Option<&str>,
     ) -> anyhow::Result<VoiceEvent> {
         let mut connection = self.connection().await?;
@@ -145,9 +147,20 @@ impl RealtimeBus {
         let payload = serde_json::to_string(&serde_json::json!({
             "muted": muted,
             "preferred_input_id": preferred_input_id,
+            "video_enabled": video_enabled,
+            "screen_share_enabled": screen_share_enabled,
         }))?;
         let _: () = connection.set(&state_key, payload).await?;
-        self.voice_snapshot(room_id, user_id, true, muted, preferred_input_id, source)
+        self.voice_snapshot(
+            room_id,
+            user_id,
+            true,
+            muted,
+            preferred_input_id,
+            video_enabled,
+            screen_share_enabled,
+            source,
+        )
             .await
     }
 
@@ -162,7 +175,7 @@ impl RealtimeBus {
         let state_key = self.voice_state_key(room_id, user_id);
         let _: usize = connection.srem(&members_key, user_id.to_string()).await?;
         let _: usize = connection.del(&state_key).await?;
-        self.voice_snapshot(room_id, user_id, false, false, None, source)
+        self.voice_snapshot(room_id, user_id, false, false, None, false, false, source)
             .await
     }
 
@@ -173,6 +186,8 @@ impl RealtimeBus {
         joined: bool,
         muted: bool,
         preferred_input_id: Option<String>,
+        video_enabled: bool,
+        screen_share_enabled: bool,
         source: Option<&str>,
     ) -> anyhow::Result<VoiceEvent> {
         let mut connection = self.connection().await?;
@@ -190,6 +205,8 @@ impl RealtimeBus {
             joined,
             muted,
             preferred_input_id,
+            video_enabled,
+            screen_share_enabled,
             participant_count: participant_user_ids.len() as i64,
             participant_user_ids,
             source: source.map(str::to_string),

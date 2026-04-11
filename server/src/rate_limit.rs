@@ -21,6 +21,13 @@ pub struct RateLimiter {
     fallback_buckets: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
 }
 
+#[derive(Clone, Copy)]
+pub struct BucketPolicy {
+    pub name: &'static str,
+    pub limit: usize,
+    pub window: Duration,
+}
+
 impl RateLimiter {
     pub fn new(redis_url: &str) -> anyhow::Result<Self> {
         Ok(Self {
@@ -126,6 +133,25 @@ fn bucket_for_path(path: &str) -> (&'static str, usize, Duration) {
     } else {
         ("api", 120, Duration::from_secs(60))
     }
+}
+
+pub fn websocket_connect_policy(limit: usize) -> BucketPolicy {
+    BucketPolicy {
+        name: "ws-connect",
+        limit,
+        window: Duration::from_secs(60),
+    }
+}
+
+pub async fn is_allowed_for_headers(
+    limiter: &RateLimiter,
+    headers: &HeaderMap,
+    policy: BucketPolicy,
+) -> bool {
+    let actor = resolve_actor(headers);
+    limiter
+        .allow(&actor, policy.name, policy.limit, policy.window)
+        .await
 }
 
 pub async fn middleware(

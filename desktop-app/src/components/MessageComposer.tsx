@@ -1,6 +1,8 @@
 import { Paperclip, SendHorizontal, SmilePlus, X, Mic, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import data from "@emoji-mart/data";
+import Picker from "@emoji-mart/react";
 import { useI18n } from "../i18n/useI18n";
 import styles from "./MessageComposer.module.scss";
 
@@ -43,7 +45,9 @@ export function MessageComposer({
   const [recording, setRecording] = useState(false);
   const [recordingTime, setRecordingTime] = useState(0);
   const [attachmentPreviews, setAttachmentPreviews] = useState<AttachmentPreview[]>([]);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const emojiPickerRef = useRef<HTMLDivElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -68,6 +72,24 @@ export function MessageComposer({
     };
   }, [attachments]);
 
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (emojiPickerRef.current && !emojiPickerRef.current.contains(event.target as Node)) {
+        setShowEmojiPicker(false);
+      }
+    }
+
+    if (showEmojiPicker) {
+      document.addEventListener("mousedown", handleClickOutside);
+      return () => document.removeEventListener("mousedown", handleClickOutside);
+    }
+  }, [showEmojiPicker]);
+
+  function handleEmojiClick(emoji: { native: string }) {
+    onChange(value + emoji.native);
+    inputRef.current?.focus();
+  }
+
   async function startRecording() {
     try {
       onTypingChange?.(true, "recording_voice");
@@ -79,12 +101,13 @@ export function MessageComposer({
       mediaRecorderRef.current = recorder;
       
       recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunksRef.current.push(event.data);
+        if (event.data.size > 0) {
+          console.log("Recording chunk received:", event.data.size, "bytes");
+          chunksRef.current.push(event.data);
+        }
       };
       
-      // Remove the onstop handler from here since we'll handle it in stopRecording
-      
-      recorder.start();
+      recorder.start(100); // Collect data every 100ms
       setRecording(true);
       recordingStartTimeRef.current = Date.now();
       setRecordingTime(0);
@@ -95,17 +118,45 @@ export function MessageComposer({
     } catch (error) {
       onTypingChange?.(false, "recording_voice");
       console.error("Failed to start recording:", error);
+      alert("Failed to access microphone. Please check permissions.");
     }
   }
 
   function stopRecording() {
     if (!mediaRecorderRef.current || mediaRecorderRef.current.state === "inactive") return;
     
+    const recordingDuration = Date.now() - recordingStartTimeRef.current;
+    
+    // Check minimum duration (at least 500ms)
+    if (recordingDuration < 500) {
+      console.warn("Recording too short, canceling");
+      cancelRecording();
+      return;
+    }
+    
     mediaRecorderRef.current.addEventListener("stop", () => {
+      console.log("Recording stopped, chunks:", chunksRef.current.length);
       const blob = new Blob(chunksRef.current, { type: mediaRecorderRef.current?.mimeType || "audio/webm" });
+      
+      // Check if recording has data
+      if (blob.size === 0 || blob.size < 100) {
+        console.warn("Voice recording is too small or empty:", blob.size, "bytes");
+        alert("Recording failed. Please try again.");
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        chunksRef.current = [];
+        if (recordingIntervalRef.current) {
+          window.clearInterval(recordingIntervalRef.current);
+          recordingIntervalRef.current = null;
+        }
+        return;
+      }
+      
+      console.log("Voice recording blob size:", blob.size, "type:", blob.type);
       const file = new File([blob], `voice-note-${Date.now()}.webm`, { type: blob.type || "audio/webm" });
       
-      // Immediately send the voice message instead of adding to attachments
+      // Immediately send the voice message
       onAttachmentsChange([file]);
       setTimeout(() => {
         onSend();
@@ -166,50 +217,7 @@ export function MessageComposer({
         }}
       />
       
-      <AnimatePresence>
-        {recording ? (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className={styles.recordingOverlay}
-          >
-            <div className={styles.recordingContent}>
-              <button
-                type="button"
-                onClick={cancelRecording}
-                className={styles.cancelButton}
-                aria-label="Cancel recording"
-              >
-                <Trash2 size={20} />
-              </button>
-              
-              <div className={styles.recordingInfo}>
-                <motion.div
-                  animate={{ scale: [1, 1.2, 1] }}
-                  transition={{ repeat: Infinity, duration: 1.5 }}
-                  className={styles.recordingDot}
-                />
-                <span className={styles.recordingTime}>{formatTime(recordingTime)}</span>
-                <span className={styles.recordingHint}>Slide to cancel</span>
-              </div>
-              
-              <button
-                type="button"
-                onClick={stopRecording}
-                className={styles.sendVoiceButton}
-                aria-label="Send voice message"
-              >
-                <SendHorizontal size={20} />
-              </button>
-            </div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-      
-      {!recording ? (
-        <>
-          {editingMessage ? (
+      {editingMessage ? (
         <div className={styles.editBar}>
           <div className={styles.editContent}>
             <div className={styles.editMeta}>Edit message</div>
@@ -230,6 +238,7 @@ export function MessageComposer({
           </button>
         </div>
       ) : null}
+      
       {attachmentPreviews.length > 0 ? (
         <div className={styles.attachments}>
           {attachmentPreviews.map((file, index) => (
@@ -256,60 +265,116 @@ export function MessageComposer({
           ))}
         </div>
       ) : null}
+      
       <div className={styles.row}>
-        <div className={styles.field}>
-          <button type="button" onClick={() => inputRef.current?.click()} className={styles.fieldAction} aria-label="Attach file">
-            <Paperclip size={18} strokeWidth={2} />
-          </button>
-          <SmilePlus size={18} className={styles.smile} strokeWidth={2} />
-          <input
-            value={value}
-            onChange={(event) => {
-              onChange(event.target.value);
-              onTypingChange?.(event.target.value.trim().length > 0, "typing");
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                onSend();
-              }
-            }}
-            placeholder={editingMessage ? "Edit your message..." : attachmentPreviews.length ? "Add a caption or send as-is" : t("composer.placeholder")}
-            className={styles.input}
-            onBlur={() => onTypingChange?.(false, "typing")}
-          />
-        </div>
+        {!recording ? (
+          <>
+            <div className={styles.field}>
+              <button type="button" onClick={() => inputRef.current?.click()} className={styles.fieldAction} aria-label="Attach file">
+                <Paperclip size={18} strokeWidth={2} />
+              </button>
+              <div style={{ position: "relative" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                  className={styles.fieldAction}
+                  aria-label="Add emoji"
+                >
+                  <SmilePlus size={18} strokeWidth={2} />
+                </button>
+              </div>
+              <input
+                value={value}
+                onChange={(event) => {
+                  onChange(event.target.value);
+                  onTypingChange?.(event.target.value.trim().length > 0, "typing");
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    onSend();
+                  }
+                }}
+                placeholder={editingMessage ? "Edit your message..." : attachmentPreviews.length ? "Add a caption or send as-is" : t("composer.placeholder")}
+                className={styles.input}
+                onBlur={() => onTypingChange?.(false, "typing")}
+              />
+            </div>
 
-        <div className={styles.iconGroup}>
-          <button
-            type="button"
-            onMouseDown={startRecording}
-            onMouseUp={stopRecording}
-            onMouseLeave={(e) => {
-              if (recording && e.buttons === 1) {
-                cancelRecording();
-              }
-            }}
-            onTouchStart={startRecording}
-            onTouchEnd={stopRecording}
-            className={styles.iconButton}
-            aria-label="Record voice message"
-          >
-            <Mic size={18} strokeWidth={2} />
-          </button>
-          <button
-            type="button"
-            onClick={onSend}
-            disabled={isSending || (!value.trim() && attachments.length === 0)}
-            className={styles.sendButton}
-            aria-label="Send message"
-          >
-            <SendHorizontal size={17} strokeWidth={2.2} />
-          </button>
-        </div>
+            <div className={styles.iconGroup}>
+              <button
+                type="button"
+                onMouseDown={startRecording}
+                onTouchStart={startRecording}
+                className={styles.iconButton}
+                aria-label="Record voice message"
+              >
+                <Mic size={18} strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onClick={onSend}
+                disabled={isSending || (!value.trim() && attachments.length === 0)}
+                className={styles.sendButton}
+                aria-label="Send message"
+              >
+                <SendHorizontal size={17} strokeWidth={2.2} />
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className={styles.recordingBar}>
+            <button
+              type="button"
+              onClick={cancelRecording}
+              className={styles.recordingCancel}
+              aria-label="Cancel recording"
+            >
+              <Trash2 size={18} />
+            </button>
+            
+            <div className={styles.recordingIndicator}>
+              <motion.div
+                animate={{ scale: [1, 1.2, 1] }}
+                transition={{ repeat: Infinity, duration: 1.5 }}
+                className={styles.recordingDot}
+              />
+              <span className={styles.recordingTime}>{formatTime(recordingTime)}</span>
+            </div>
+            
+            <button
+              type="button"
+              onMouseUp={stopRecording}
+              onTouchEnd={stopRecording}
+              className={styles.recordingSend}
+              aria-label="Send voice message"
+            >
+              <SendHorizontal size={18} />
+            </button>
+          </div>
+        )}
       </div>
-        </>
-      ) : null}
+
+      <AnimatePresence>
+        {showEmojiPicker && !recording && (
+          <motion.div
+            ref={emojiPickerRef}
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className={styles.emojiPicker}
+          >
+            <Picker
+              data={data}
+              onEmojiSelect={handleEmojiClick}
+              theme="auto"
+              previewPosition="none"
+              skinTonePosition="none"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

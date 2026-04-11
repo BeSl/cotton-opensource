@@ -2,20 +2,23 @@ import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { mapMessageToUiMessage, mapUserToCurrentUser } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend, fetchPresenceSnapshot } from "../services/backend";
+import { tauriBackend } from "../services/tauriBackend";
+import { tauriAuth } from "../services/tauriAuth";
+import { tauriRealtime } from "../services/tauriRealtime";
 import { applyPresenceToChats, buildChats, indexRooms, initialChatState } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 import type { PresenceEntry } from "../types/chat";
 
-export function createAuthActions({ set, get }: ChatActionContext): ChatActionSlice<"initialize" | "login" | "register" | "logout"> {
+export function createAuthActions({ set, get }: ChatActionContext): ChatActionSlice<"initialize" | "login" | "register" | "logout" | "loadSessions" | "revokeSession" | "revokeOtherSessions"> {
   return {
     initialize: async () => {
-      const { token, currentUser } = get();
+      let { token, currentUser, refreshToken } = get();
       if (!token || !currentUser) {
         set({ isReady: true });
         return;
       }
       try {
-        const [user, rooms] = await Promise.all([backend.getCurrentUser(token), backend.getRooms(token)]);
+        const [{ user }, rooms] = await Promise.all([tauriAuth.getCurrentUser(token), tauriBackend.getRooms(token)]);
         const roomsById = indexRooms(rooms);
         const presenceSnapshot = await fetchPresenceSnapshot(token).catch(() => ({ presence_by_user_id: {} }));
         const presenceByUserId = Object.fromEntries(
@@ -36,7 +39,7 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           (persistedSelectedChatId && chats.some((chat) => chat.id === persistedSelectedChatId) ? persistedSelectedChatId : null) ??
           chats[0]?.id ??
           null;
-        const initialMessages = selectedChatId ? await backend.getMessages(token, selectedChatId) : [];
+        const initialMessages = selectedChatId ? await tauriBackend.getMessages(token, selectedChatId) : [];
         const unreadMessageIds =
           selectedChatId && currentUser ? getPendingReceiptMessageIds(initialMessages, currentUser.id) : [];
         const nextCurrentUser = mapUserToCurrentUser(user, backend.resolveMediaUrl);
@@ -60,17 +63,35 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           isAuthLoading: false,
           authError: null,
         });
+        void get().loadSessions();
 
         if (selectedChatId && unreadMessageIds.length > 0) {
-          void backend.markMessagesDelivered(token, selectedChatId, unreadMessageIds).catch(() => undefined);
-          void backend.markMessagesRead(token, selectedChatId, unreadMessageIds).catch(() => undefined);
+          void tauriBackend.markMessagesDelivered(token, selectedChatId, unreadMessageIds).catch(() => undefined);
+          void tauriBackend.markMessagesRead(token, selectedChatId, unreadMessageIds).catch(() => undefined);
           set((state) => ({
             chats: state.chats.map((chat) => (chat.id === selectedChatId ? { ...chat, unreadCount: 0 } : chat)),
           }));
-        }
+          }
 
         get().connectRealtime();
       } catch (error) {
+        if (refreshToken && error instanceof Error && error.message.toLowerCase().includes("session")) {
+          try {
+            const refreshed = await tauriAuth.refresh(refreshToken);
+            token = refreshed.token;
+            refreshToken = refreshed.refresh_token;
+            set({
+              token,
+              refreshToken,
+              currentSessionId: refreshed.session.id,
+              currentUser: mapUserToCurrentUser(refreshed.user, backend.resolveMediaUrl),
+            });
+            await get().initialize();
+            return;
+          } catch {
+            // fall through to reset state
+          }
+        }
         const { language, theme, isFramelessWindow } = get();
         set({
           ...initialChatState,
@@ -91,10 +112,12 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
       const { language } = get();
       set({ isAuthLoading: true, authError: null });
       try {
-        const response = await backend.login(form.username.trim(), form.password);
+        const response = await tauriAuth.login(form.username.trim(), form.password);
         set({
           ...initialChatState,
           token: response.token,
+          refreshToken: response.refresh_token,
+          currentSessionId: response.session.id,
           currentUser: mapUserToCurrentUser(response.user, backend.resolveMediaUrl),
           theme: get().theme,
           language: get().language,
@@ -115,7 +138,7 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
       const { language } = get();
       set({ isAuthLoading: true, authError: null });
       try {
-        const response = await backend.register({
+        const response = await tauriAuth.register({
           username: form.username.trim(),
           email: form.email.trim(),
           password: form.password,
@@ -124,6 +147,8 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         set({
           ...initialChatState,
           token: response.token,
+          refreshToken: response.refresh_token,
+          currentSessionId: response.session.id,
           currentUser: mapUserToCurrentUser(response.user, backend.resolveMediaUrl),
           theme: get().theme,
           language: get().language,
@@ -140,8 +165,12 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
       }
     },
 
-    logout: () => {
-      get().ws?.close();
+    logout: async () => {
+      const { token } = get();
+      await tauriRealtime.disconnect().catch(() => undefined);
+      if (token) {
+        await tauriAuth.logout(token).catch(() => undefined);
+      }
       set({
         ...initialChatState,
         theme: get().theme,
@@ -149,6 +178,33 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         isReady: true,
         networkStatus: navigator.onLine ? "connecting" : "offline",
       });
+    },
+    loadSessions: async () => {
+      const { token } = get();
+      if (!token) return;
+      set({ isSessionsLoading: true });
+      try {
+        const sessions = await tauriAuth.listSessions(token);
+        set({ sessions, isSessionsLoading: false });
+      } catch {
+        set({ isSessionsLoading: false });
+      }
+    },
+    revokeSession: async (sessionId) => {
+      const { token, currentSessionId } = get();
+      if (!token) return;
+      await tauriAuth.revokeSession(token, sessionId);
+      if (sessionId === currentSessionId) {
+        await get().logout();
+        return;
+      }
+      await get().loadSessions();
+    },
+    revokeOtherSessions: async () => {
+      const { token } = get();
+      if (!token) return;
+      await tauriAuth.revokeOtherSessions(token);
+      await get().loadSessions();
     },
   };
 }

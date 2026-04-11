@@ -6,11 +6,18 @@ pub struct Config {
     pub redis_url: String,
     pub port: u16,
     pub jwt_secret: String,
+    pub jwt_issuer: String,
+    pub jwt_audience: String,
+    pub jwt_ttl_hours: i64,
+    pub refresh_token_ttl_days: i64,
+    pub auth_min_password_length: usize,
     pub max_upload_size: usize,
     pub upload_dir: String,
     pub ws_max_message_size: usize,
+    pub ws_max_binary_size: usize,
     pub ws_idle_timeout_secs: u64,
     pub ws_heartbeat_interval_secs: u64,
+    pub ws_connect_rate_limit_per_minute: usize,
     pub ws_allowed_origins: Vec<String>,
     pub event_stream_name: String,
     pub ws_presence_ttl_secs: u64,
@@ -76,6 +83,19 @@ impl Config {
                 .unwrap_or_else(|_| "8008".to_string())
                 .parse()?,
             jwt_secret,
+            jwt_issuer: std::env::var("JWT_ISSUER")
+                .unwrap_or_else(|_| "cotton-backend".to_string()),
+            jwt_audience: std::env::var("JWT_AUDIENCE")
+                .unwrap_or_else(|_| "cotton-clients".to_string()),
+            jwt_ttl_hours: std::env::var("JWT_TTL_HOURS")
+                .unwrap_or_else(|_| "168".to_string())
+                .parse()?,
+            refresh_token_ttl_days: std::env::var("REFRESH_TOKEN_TTL_DAYS")
+                .unwrap_or_else(|_| "30".to_string())
+                .parse()?,
+            auth_min_password_length: std::env::var("AUTH_MIN_PASSWORD_LENGTH")
+                .unwrap_or_else(|_| "10".to_string())
+                .parse()?,
             max_upload_size: std::env::var("MAX_UPLOAD_SIZE")
                 .unwrap_or_else(|_| "10485760".to_string()) // 10MB
                 .parse()?,
@@ -83,10 +103,16 @@ impl Config {
             ws_max_message_size: std::env::var("WS_MAX_MESSAGE_SIZE")
                 .unwrap_or_else(|_| "65536".to_string())
                 .parse()?,
+            ws_max_binary_size: std::env::var("WS_MAX_BINARY_SIZE")
+                .unwrap_or_else(|_| "8192".to_string())
+                .parse()?,
             ws_idle_timeout_secs: std::env::var("WS_IDLE_TIMEOUT_SECS")
                 .unwrap_or_else(|_| "60".to_string())
                 .parse()?,
             ws_heartbeat_interval_secs: std::env::var("WS_HEARTBEAT_INTERVAL_SECS")
+                .unwrap_or_else(|_| "20".to_string())
+                .parse()?,
+            ws_connect_rate_limit_per_minute: std::env::var("WS_CONNECT_RATE_LIMIT_PER_MINUTE")
                 .unwrap_or_else(|_| "20".to_string())
                 .parse()?,
             ws_allowed_origins,

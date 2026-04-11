@@ -2,6 +2,7 @@ import type { StoreApi } from "zustand";
 import type {
   AuthFormState,
   BackendRoomSummary,
+  BackendUserSessionSummary,
   BackendWsEvent,
   ChatPreview,
   CurrentUser,
@@ -16,7 +17,10 @@ export type ChatActivity = "typing" | "recording_voice";
 
 export interface ChatState {
   token: string | null;
+  refreshToken: string | null;
   currentUser: CurrentUser | null;
+  sessions: BackendUserSessionSummary[];
+  currentSessionId: string | null;
   roomsById: Record<string, BackendRoomSummary>;
   chats: ChatPreview[];
   messagesByChatId: Record<string, Message[]>;
@@ -33,9 +37,9 @@ export interface ChatState {
   theme: ThemeMode;
   language: Language;
   isFramelessWindow: boolean;
-  isWindowsAcrylicEnabled: boolean;
   isReady: boolean;
   isAuthLoading: boolean;
+  isSessionsLoading: boolean;
   isSending: boolean;
   chatError: string | null;
   isSettingsOpen: boolean;
@@ -45,6 +49,9 @@ export interface ChatState {
   isProfileSaving: boolean;
   isVoiceMuted: boolean;
   isVoiceDeafened: boolean;
+  isVideoEnabled: boolean;
+  isScreenShareEnabled: boolean;
+  isCallOverlayHidden: boolean;
   voiceRoomId: string | null;
   voicePendingRoomId: string | null;
   voiceError: string | null;
@@ -59,14 +66,17 @@ export interface ChatState {
     | null;
   networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
   authError: string | null;
-  ws: WebSocket | null;
+  ws: { readyState: number } | null;
 }
 
 export interface ChatActions {
   initialize: () => Promise<void>;
   login: (form: AuthFormState) => Promise<void>;
   register: (form: AuthFormState) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  loadSessions: () => Promise<void>;
+  revokeSession: (sessionId: string) => Promise<void>;
+  revokeOtherSessions: () => Promise<void>;
   selectChat: (chatId: string) => Promise<void>;
   setSearchQuery: (value: string) => void;
   setComposerValue: (value: string) => void;
@@ -89,10 +99,13 @@ export interface ChatActions {
   leaveVoice: () => void;
   toggleVoiceMute: () => void;
   toggleVoiceDeafen: () => void;
+  toggleVideoEnabled: () => void;
+  toggleScreenShareEnabled: () => Promise<void>;
+  hideCallOverlay: () => void;
+  showCallOverlay: () => void;
   toggleTheme: () => void;
   setLanguage: (language: Language) => void;
   setFramelessWindow: (value: boolean) => void;
-  setWindowsAcrylicEnabled: (value: boolean) => void;
   openSettings: () => void;
   closeSettings: () => void;
   closeProfile: () => void;

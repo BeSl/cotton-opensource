@@ -38,6 +38,36 @@ pub struct User {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct UserSession {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub device_name: String,
+    pub platform: Option<String>,
+    pub app_version: Option<String>,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    pub refresh_token_hash: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub last_used_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserSessionSummary {
+    pub id: Uuid,
+    pub device_name: String,
+    pub platform: Option<String>,
+    pub app_version: Option<String>,
+    pub ip_address: Option<String>,
+    pub current: bool,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserProfileAttachmentItem {
     pub id: String,
@@ -241,6 +271,9 @@ pub struct CallSignalPayload {
     pub candidate: Option<String>,
     pub mid: Option<String>,
     pub mline_index: Option<u16>,
+    pub audio_only: Option<bool>,
+    pub with_video: Option<bool>,
+    pub with_screen_share: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -254,6 +287,8 @@ pub struct CallEvent {
     pub mid: Option<String>,
     pub mline_index: Option<u16>,
     pub audio_only: bool,
+    pub with_video: bool,
+    pub with_screen_share: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -262,6 +297,8 @@ pub struct VoiceStateCommand {
     pub joined: bool,
     pub muted: bool,
     pub preferred_input_id: Option<String>,
+    pub video_enabled: Option<bool>,
+    pub screen_share_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,6 +308,8 @@ pub struct VoiceEvent {
     pub joined: bool,
     pub muted: bool,
     pub preferred_input_id: Option<String>,
+    pub video_enabled: bool,
+    pub screen_share_enabled: bool,
     #[serde(default)]
     pub participant_user_ids: Vec<Uuid>,
     pub participant_count: i64,
@@ -301,7 +340,26 @@ pub struct LoginRequest {
 #[derive(Debug, Serialize)]
 pub struct AuthResponse {
     pub token: String,
+    pub refresh_token: String,
+    pub session: UserSessionSummary,
     pub user: User,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RefreshTokenRequest {
+    pub refresh_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RevokeSessionRequest {
+    pub session_id: Uuid,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SessionMutationResponse {
+    pub ok: bool,
+    pub session_id: Option<Uuid>,
+    pub revoked_count: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

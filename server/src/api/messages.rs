@@ -268,6 +268,88 @@ fn is_allowed_upload(kind: &str, mime_type: &str, extension: &str) -> bool {
     }
 }
 
+fn matches_file_signature(kind: &str, mime_type: &str, data: &[u8]) -> bool {
+    match kind {
+        "image" => match mime_type {
+            "image/jpeg" => data.starts_with(&[0xFF, 0xD8, 0xFF]),
+            "image/png" => data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+            "image/webp" => data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP",
+            "image/gif" => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
+            "image/avif" => data.len() >= 12 && &data[4..8] == b"ftyp",
+            _ => false,
+        },
+        "video" => match mime_type {
+            "video/mp4" | "video/quicktime" => data.len() >= 12 && &data[4..8] == b"ftyp",
+            "video/webm" => data.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
+            "video/ogg" => data.starts_with(b"OggS"),
+            _ => false,
+        },
+        "audio" | "voice_note" => match mime_type {
+            "audio/mpeg" => (data.len() >= 3 && &data[0..3] == b"ID3") || data.first() == Some(&0xFF),
+            "audio/mp4" | "audio/aac" => data.len() >= 8 && &data[4..8] == b"ftyp",
+            "audio/wav" | "audio/x-wav" => data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WAVE",
+            "audio/webm" => data.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
+            "audio/ogg" | "audio/opus" => data.starts_with(b"OggS"),
+            "audio/flac" => data.starts_with(b"fLaC"),
+            _ => false,
+        },
+        "file" => match mime_type {
+            "application/pdf" => data.starts_with(b"%PDF-"),
+            "application/zip" => data.starts_with(&[0x50, 0x4B, 0x03, 0x04]),
+            "application/x-7z-compressed" => data.starts_with(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]),
+            "application/vnd.rar" => data.starts_with(b"Rar!"),
+            "text/plain" | "text/markdown" | "text/csv" | "application/json" => true,
+            "application/msword"
+            | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            | "application/vnd.ms-excel"
+            | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            | "application/vnd.ms-powerpoint"
+            | "application/vnd.openxmlformats-officedocument.presentationml.presentation" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+async fn audit_upload_failure(
+    state: &AppState,
+    user_id: Uuid,
+    room_id: Uuid,
+    headers: &HeaderMap,
+    file_name: Option<&str>,
+    mime_type: Option<&str>,
+    reason: &str,
+) {
+    let ip_address = headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .or_else(|| headers.get("x-real-ip").and_then(|value| value.to_str().ok()))
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let user_agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    let _ = crate::db::insert_audit_log(
+        &state.db,
+        Some(user_id),
+        None,
+        "messages.upload_failed",
+        ip_address,
+        user_agent,
+        json!({
+            "room_id": room_id,
+            "file_name": file_name,
+            "mime_type": mime_type,
+            "reason": reason,
+        }),
+    )
+    .await;
+}
+
 async fn publish_room_updated_for_members(state: &AppState, room_id: Uuid) -> Result<()> {
     let member_ids = room_member_ids(state, room_id).await?;
     if member_ids.is_empty() {
@@ -1167,6 +1249,7 @@ async fn delete_message(
 async fn upload_attachment(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
+    headers: HeaderMap,
     Path(room_id): Path<Uuid>,
     mut multipart: Multipart,
 ) -> Result<Json<UploadedAttachmentResponse>> {
@@ -1206,15 +1289,23 @@ async fn upload_attachment(
             .map_err(|_| AppError::BadRequest("Failed to read uploaded file".to_string()))?;
 
         if data.is_empty() {
+            audit_upload_failure(&state, user_id, room_id, &headers, Some(&file_name), Some(&mime_type), "empty_file").await;
             return Err(AppError::BadRequest("Uploaded file is empty".to_string()));
         }
         if data.len() > state.config.max_upload_size {
+            audit_upload_failure(&state, user_id, room_id, &headers, Some(&file_name), Some(&mime_type), "file_too_large").await;
             return Err(AppError::BadRequest(
                 "Uploaded file is too large".to_string(),
             ));
         }
 
-        let kind = normalize_upload_kind(requested_kind.as_deref(), &file_name, &mime_type)?;
+        let kind = match normalize_upload_kind(requested_kind.as_deref(), &file_name, &mime_type) {
+            Ok(kind) => kind,
+            Err(error) => {
+                audit_upload_failure(&state, user_id, room_id, &headers, Some(&file_name), Some(&mime_type), "invalid_upload_kind").await;
+                return Err(error);
+            }
+        };
         let extension =
             extension_from_filename(&file_name).unwrap_or_else(|| match kind.as_str() {
                 "image" => "jpg".to_string(),
@@ -1225,8 +1316,15 @@ async fn upload_attachment(
             });
 
         if !is_allowed_upload(&kind, &mime_type, &extension) {
+            audit_upload_failure(&state, user_id, room_id, &headers, Some(&file_name), Some(&mime_type), "unsupported_file_type").await;
             return Err(AppError::BadRequest(
                 "This file type is not supported for upload".to_string(),
+            ));
+        }
+        if !matches_file_signature(&kind, &mime_type, &data) {
+            audit_upload_failure(&state, user_id, room_id, &headers, Some(&file_name), Some(&mime_type), "signature_mismatch").await;
+            return Err(AppError::BadRequest(
+                "Uploaded file content does not match declared media type".to_string(),
             ));
         }
 
@@ -1261,6 +1359,7 @@ async fn upload_attachment(
         return Ok(Json(UploadedAttachmentResponse { attachment }));
     }
 
+    audit_upload_failure(&state, user_id, room_id, &headers, None, None, "missing_file_field").await;
     Err(AppError::BadRequest("File field is required".to_string()))
 }
 

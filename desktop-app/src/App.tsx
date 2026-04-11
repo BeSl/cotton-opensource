@@ -1,22 +1,24 @@
 import { motion } from "framer-motion";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useMemo, useState } from "react";
-import type { UserProfileMediaResponse } from "@cotton/chat-core/types";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import type { UserProfileAttachmentItem, UserProfileMediaResponse } from "@cotton/chat-core/types";
 import { AuthScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
 import { ConfirmDialog } from "./components/ConfirmDialog";
-import { ProfilePanel } from "./components/ProfilePanel";
-import { SettingsScreen } from "./components/SettingsScreen";
-import { RoomCreateModal } from "./components/RoomCreateModal";
-import { RoomEditModal } from "./components/RoomEditModal";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Logo } from "./components/Logo";
-import { UserProfileScreen } from "./components/UserProfileScreen";
 import { useLiveKitVoice } from "./hooks/useLiveKitVoice";
-import { backend, fetchUserProfileMedia } from "./services/backend";
+import { backend } from "./services/backend";
+import { tauriBackend } from "./services/tauriBackend";
 import { useChatStore } from "./store/useChatStore";
+
+// Lazy load heavy components
+const ProfilePanel = lazy(() => import("./components/ProfilePanel").then(m => ({ default: m.ProfilePanel })));
+const SettingsScreen = lazy(() => import("./components/SettingsScreen").then(m => ({ default: m.SettingsScreen })));
+const RoomCreateModal = lazy(() => import("./components/RoomCreateModal").then(m => ({ default: m.RoomCreateModal })));
+const RoomEditModal = lazy(() => import("./components/RoomEditModal").then(m => ({ default: m.RoomEditModal })));
+const UserProfileScreen = lazy(() => import("./components/UserProfileScreen").then(m => ({ default: m.UserProfileScreen })));
 
 const appWindow = getCurrentWindow();
 const EMPTY_MESSAGES: never[] = [];
@@ -49,6 +51,9 @@ export default function App() {
     selectedProfile,
     profileMode,
     token,
+    sessions,
+    currentSessionId,
+    isSessionsLoading,
     typingByChatId,
     voicePresenceByRoomId,
     closeProfile,
@@ -65,11 +70,17 @@ export default function App() {
     voicePendingRoomId,
     isVoiceMuted,
     isVoiceDeafened,
+    isVideoEnabled,
+    isScreenShareEnabled,
+    isCallOverlayHidden,
     activeCall,
     networkStatus,
     language,
     login,
     logout,
+    loadSessions,
+    revokeSession,
+    revokeOtherSessions,
     messagesByChatId,
     presenceByUserId,
     roomsById,
@@ -95,15 +106,17 @@ export default function App() {
     theme,
     toggleTheme,
     isFramelessWindow,
-    isWindowsAcrylicEnabled,
     setFramelessWindow,
-    setWindowsAcrylicEnabled,
     openUserProfile,
     openUserProfileByUsername,
     isSettingsOpen,
     leaveVoice,
     toggleVoiceMute,
     toggleVoiceDeafen,
+    toggleVideoEnabled,
+    toggleScreenShareEnabled,
+    hideCallOverlay,
+    showCallOverlay,
     updateChatRoom,
     updateProfile,
     uploadAvatar,
@@ -164,11 +177,6 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    document.documentElement.dataset.acrylic = isWindowsAcrylicEnabled ? "on" : "off";
-    void invoke("set_acrylic_enabled", { enabled: isWindowsAcrylicEnabled }).catch(() => undefined);
-  }, [isWindowsAcrylicEnabled]);
-
-  useEffect(() => {
     void appWindow.setDecorations(!isFramelessWindow).catch(() => undefined);
   }, [isFramelessWindow]);
 
@@ -178,6 +186,8 @@ export default function App() {
     enabled: Boolean(voiceRoomId),
     muted: isVoiceMuted,
     deafened: isVoiceDeafened,
+    videoEnabled: isVideoEnabled,
+    screenShareEnabled: isScreenShareEnabled,
   });
   const [backendStatus, setBackendStatus] = useState<"checking" | "ready" | "degraded">("checking");
   const isCallOverlayOpen = Boolean(activeCall || voiceRoomId || voicePendingRoomId);
@@ -401,12 +411,12 @@ export default function App() {
     let cancelled = false;
     setProfileMediaLoading(true);
 
-    void fetchUserProfileMedia(token, selectedProfile.id)
+    void tauriBackend.getUserProfileMedia(token, selectedProfile.id)
       .then((payload) => {
         if (cancelled) return;
         setSelectedProfileMedia({
-          media: payload.media.map((item) => ({ ...item, url: backend.resolveMediaUrl(item.url) ?? item.url })),
-          audio: payload.audio.map((item) => ({ ...item, url: backend.resolveMediaUrl(item.url) ?? item.url })),
+          media: payload.media.map((item: UserProfileAttachmentItem) => ({ ...item, url: backend.resolveMediaUrl(item.url) ?? item.url })),
+          audio: payload.audio.map((item: UserProfileAttachmentItem) => ({ ...item, url: backend.resolveMediaUrl(item.url) ?? item.url })),
         });
       })
       .catch(() => {
@@ -561,6 +571,7 @@ export default function App() {
               onStartCall={() => void startCall()}
               onLeaveCall={leaveVoice}
               onToggleMute={toggleVoiceMute}
+              onToggleVideo={toggleVideoEnabled}
               isSending={isSending}
               chatError={chatError}
               voiceError={liveKitVoice.error}
@@ -581,10 +592,19 @@ export default function App() {
               isVoiceConnected={liveKitVoice.connected}
               voiceAudioHostRef={liveKitVoice.audioHostRef}
               onToggleDeafen={toggleVoiceDeafen}
+              isVideoEnabled={isVideoEnabled}
+              isScreenShareEnabled={isScreenShareEnabled}
+              onToggleScreenShare={() => void toggleScreenShareEnabled()}
+              canToggleScreenShare={liveKitVoice.screenShareSupported}
+              localVideoTrack={liveKitVoice.localVideoTrack}
+              localScreenTrack={liveKitVoice.localScreenTrack}
               callMode={activeCall?.direction ?? "active"}
               callTitle={activeCall?.title ?? null}
               onAcceptCall={() => void acceptIncomingCall()}
               onDeclineCall={declineIncomingCall}
+              isCallOverlayHidden={isCallOverlayHidden}
+              onHideCallOverlay={hideCallOverlay}
+              onShowCallOverlay={showCallOverlay}
               onOpenProfile={() => {
                 if (!selectedChat) return;
                 void openUserProfile(selectedChat.contact.id);
@@ -622,99 +642,113 @@ export default function App() {
                   : null
               }
             />
-            <SettingsScreen
-              isOpen={isSettingsOpen}
-              currentUser={currentUser}
-              theme={theme}
-              language={language}
-              isFramelessWindow={isFramelessWindow}
-              isWindowsAcrylicEnabled={isWindowsAcrylicEnabled}
-              isSaving={isProfileSaving}
-              error={authError}
-              onClose={closeSettings}
-              onLogout={logout}
-              onToggleTheme={toggleTheme}
-              onChangeLanguage={setLanguage}
-              onToggleFramelessWindow={setFramelessWindow}
-              onToggleWindowsAcrylic={setWindowsAcrylicEnabled}
-              onSaveProfile={(payload) => void updateProfile(payload)}
-              onUploadAvatar={(file) => void uploadAvatar(file)}
-            />
-            {profileMode === "user" ? (
-              <UserProfileScreen
-                user={selectedProfile!}
-                presence={selectedProfile ? presenceByUserId[selectedProfile.id] ?? null : null}
-                mediaItems={selectedProfileMedia.media}
-                audioItems={selectedProfileMedia.audio}
-                isMediaLoading={isProfileMediaLoading}
-                onClose={closeProfile}
-                onSendMessage={() => {
-                  if (selectedProfile) {
-                    void createDirectChat(selectedProfile.id);
-                    closeProfile();
-                  }
-                }}
-                onStartCall={() => {
-                  if (!selectedProfile) return;
-                  void createDirectChat(selectedProfile.id).then(() => {
-                    void startCall();
-                    closeProfile();
-                  });
-                }}
-              />
-            ) : (
-              <ProfilePanel
-                isOpen={isProfileOpen}
+            <Suspense fallback={null}>
+              <SettingsScreen
+                isOpen={isSettingsOpen}
                 currentUser={currentUser}
-                profileUser={selectedProfile}
-                profileMode={profileMode}
+                sessions={sessions}
+                currentSessionId={currentSessionId}
                 theme={theme}
                 language={language}
+                isFramelessWindow={isFramelessWindow}
+                isSessionsLoading={isSessionsLoading}
                 isSaving={isProfileSaving}
                 error={authError}
-                onClose={closeProfile}
-                onLogout={logout}
+                onClose={closeSettings}
+                onLogout={() => void logout()}
+                onLoadSessions={() => void loadSessions()}
+                onRevokeSession={(sessionId) => void revokeSession(sessionId)}
+                onRevokeOtherSessions={() => void revokeOtherSessions()}
                 onToggleTheme={toggleTheme}
                 onChangeLanguage={setLanguage}
+                onToggleFramelessWindow={setFramelessWindow}
                 onSaveProfile={(payload) => void updateProfile(payload)}
                 onUploadAvatar={(file) => void uploadAvatar(file)}
               />
+            </Suspense>
+            {profileMode === "user" ? (
+              <Suspense fallback={null}>
+                <UserProfileScreen
+                  user={selectedProfile!}
+                  presence={selectedProfile ? presenceByUserId[selectedProfile.id] ?? null : null}
+                  mediaItems={selectedProfileMedia.media}
+                  audioItems={selectedProfileMedia.audio}
+                  isMediaLoading={isProfileMediaLoading}
+                  onClose={closeProfile}
+                  onSendMessage={() => {
+                    if (selectedProfile) {
+                      void createDirectChat(selectedProfile.id);
+                      closeProfile();
+                    }
+                  }}
+                  onStartCall={() => {
+                    if (!selectedProfile) return;
+                    void createDirectChat(selectedProfile.id).then(() => {
+                      void startCall();
+                      closeProfile();
+                    });
+                  }}
+                />
+              </Suspense>
+            ) : (
+              <Suspense fallback={null}>
+                <ProfilePanel
+                  isOpen={isProfileOpen}
+                  currentUser={currentUser}
+                  profileUser={selectedProfile}
+                  profileMode={profileMode}
+                  theme={theme}
+                  language={language}
+                  isSaving={isProfileSaving}
+                  error={authError}
+                  onClose={closeProfile}
+                  onLogout={logout}
+                  onToggleTheme={toggleTheme}
+                  onChangeLanguage={setLanguage}
+                  onSaveProfile={(payload) => void updateProfile(payload)}
+                  onUploadAvatar={(file) => void uploadAvatar(file)}
+                />
+              </Suspense>
             )}
             {token ? (
-              <RoomCreateModal
-                open={isCreateRoomOpen}
-                token={token}
-                currentUserId={currentUser.id}
-                onClose={() => setCreateRoomOpen(false)}
-                onCreateDirect={async (userId) => {
-                  await createDirectChat(userId);
-                  setCreateRoomOpen(false);
-                }}
-                onCreateGroup={async (payload) => {
-                  await createGroupChat(payload);
-                  setCreateRoomOpen(false);
-                }}
-                onCreateServer={async (payload) => {
-                  await createServer(payload);
-                  setCreateRoomOpen(false);
-                }}
-              />
+              <Suspense fallback={null}>
+                <RoomCreateModal
+                  open={isCreateRoomOpen}
+                  token={token}
+                  currentUserId={currentUser.id}
+                  onClose={() => setCreateRoomOpen(false)}
+                  onCreateDirect={async (userId) => {
+                    await createDirectChat(userId);
+                    setCreateRoomOpen(false);
+                  }}
+                  onCreateGroup={async (payload) => {
+                    await createGroupChat(payload);
+                    setCreateRoomOpen(false);
+                  }}
+                  onCreateServer={async (payload) => {
+                    await createServer(payload);
+                    setCreateRoomOpen(false);
+                  }}
+                />
+              </Suspense>
             ) : null}
             {token && selectedRoom && !selectedRoom.is_direct ? (
-              <RoomEditModal
-                open={isEditRoomOpen}
-                token={token}
-                room={selectedRoom}
-                onClose={() => setEditRoomOpen(false)}
-                onSave={async (payload) => {
-                  await updateChatRoom(selectedRoom.id, payload);
-                  setEditRoomOpen(false);
-                }}
-                onAddMembers={async (memberIds) => {
-                  await addChatMembers(selectedRoom.id, memberIds);
-                  setEditRoomOpen(false);
-                }}
-              />
+              <Suspense fallback={null}>
+                <RoomEditModal
+                  open={isEditRoomOpen}
+                  token={token}
+                  room={selectedRoom}
+                  onClose={() => setEditRoomOpen(false)}
+                  onSave={async (payload) => {
+                    await updateChatRoom(selectedRoom.id, payload);
+                    setEditRoomOpen(false);
+                  }}
+                  onAddMembers={async (memberIds) => {
+                    await addChatMembers(selectedRoom.id, memberIds);
+                    setEditRoomOpen(false);
+                  }}
+                />
+              </Suspense>
             ) : null}
             <ConfirmDialog
               open={Boolean(confirmState)}
