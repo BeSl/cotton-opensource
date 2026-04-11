@@ -114,6 +114,38 @@ body {
   background: transparent;
 }
 
+:root[data-acrylic="on"] .settings-shell {
+  background: #f0f2f7;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  --window-bg: #f0f2f7;
+  --sidebar-bg: #f0f2f7;
+  --chat-panel-bg: #f0f2f7;
+  --chat-surface-bg: #f5f6fa;
+  --composer-bg: #f0f2f7;
+  --search-bg: #e6eaf2;
+  --active-chat-bg: #e4e9f2;
+  --surface-hover: #e9edf4;
+  --surface-raised: #f0f2f7;
+  --panel-border: #dde1e8;
+}
+
+:root[data-theme="dark"][data-acrylic="on"] .settings-shell {
+  background: #111a29;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  --window-bg: #111a29;
+  --sidebar-bg: #121c2b;
+  --chat-panel-bg: #111a29;
+  --chat-surface-bg: #0f1724;
+  --composer-bg: #111a29;
+  --search-bg: rgba(255, 255, 255, 0.04);
+  --active-chat-bg: rgba(143, 176, 255, 0.12);
+  --surface-hover: rgba(255, 255, 255, 0.05);
+  --surface-raised: rgba(255, 255, 255, 0.08);
+  --panel-border: rgba(148, 163, 184, 0.12);
+}
+
 .logo-light {
   display: block;
 }

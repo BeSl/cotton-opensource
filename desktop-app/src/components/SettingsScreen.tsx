@@ -229,7 +229,7 @@ export function SettingsScreen({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex flex-col bg-[var(--window-bg)]"
+      className="settings-shell fixed inset-0 z-50 flex flex-col bg-[var(--window-bg)]"
     >
       {/* Header */}
       <div className="flex h-20 items-center justify-between border-b border-[var(--panel-border)] px-8">
@@ -293,7 +293,7 @@ export function SettingsScreen({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-8">
+        <div className="scrollbar-hidden flex-1 overflow-y-auto p-8">
           {activeSection === "profile" && (
             <ProfileEditor
               key={`${currentUser.id}:${currentUser.displayName ?? ""}:${currentUser.bio ?? ""}:${currentUser.accentColor ?? ""}:${currentUser.avatarUrl ?? ""}`}
