@@ -10,6 +10,7 @@ import type {
   Room,
   UploadedAttachmentResponse,
   User,
+  UserProfileMediaResponse,
 } from "./types";
 
 export class ChatApiError extends Error {
@@ -390,6 +391,10 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       }),
     getUserById: (token: string, userId: string) =>
       request<User>(`/users/${userId}`, {
+        token,
+      }),
+    getUserProfileMedia: (token: string, userId: string) =>
+      request<UserProfileMediaResponse>(`/users/${userId}/media`, {
         token,
       }),
   };

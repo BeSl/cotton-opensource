@@ -27,9 +27,9 @@ export function EditMessageDialog({
   const trimmed = value.trim();
 
   return (
-    <div className="absolute inset-0 z-50 grid place-items-center bg-[rgba(6,10,18,0.36)] px-6 backdrop-blur-[10px]" onClick={onClose}>
+    <div className="absolute inset-0 z-50 grid place-items-center bg-[rgba(6,10,18,0.15)] px-6 backdrop-blur-[16px]" onClick={onClose}>
       <div
-        className="w-full max-w-[520px] overflow-hidden rounded-[28px] border border-[rgba(255,255,255,0.12)] bg-[linear-gradient(180deg,rgba(255,255,255,0.1),rgba(255,255,255,0.03)),rgba(17,25,38,0.76)] p-6 shadow-[0_32px_90px_rgba(0,0,0,0.34)] backdrop-blur-[34px] saturate-[160%]"
+        className="w-full max-w-[520px] overflow-hidden rounded-[28px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] p-6 shadow-[0_32px_90px_rgba(0,0,0,0.3)] backdrop-blur-[20px] saturate-[180%]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">

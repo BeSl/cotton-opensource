@@ -6,8 +6,8 @@ on:
     branches:
       - nsvl
     paths:
-      - "backend-simple/**"
-      - "frontend-simple/**"
+      - "server/**"
+      - "web-client/**"
       - ".github/workflows/deploy-simple.yml"
 
 jobs:
@@ -33,25 +33,25 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install frontend dependencies
-        working-directory: frontend-simple
+        working-directory: web-client
         run: pnpm install --frozen-lockfile
 
       - name: Build frontend
-        working-directory: frontend-simple
+        working-directory: web-client
         run: pnpm build
 
       - name: Check backend
-        working-directory: backend-simple
+        working-directory: server
         run: cargo check
 
       - name: Create deployment archives
         run: |
           tar -czf backend-simple-upload.tar.gz \
-            --exclude=backend-simple/target \
-            --exclude=backend-simple/.git \
-            --exclude=backend-simple/.idea \
-            backend-simple
-          tar -czf frontend-simple-dist-upload.tar.gz -C frontend-simple dist
+            --exclude=server/target \
+            --exclude=server/.git \
+            --exclude=server/.idea \
+            server
+          tar -czf frontend-simple-dist-upload.tar.gz -C web-client dist
 
       - name: Install sshpass
         run: sudo apt-get update && sudo apt-get install -y sshpass
@@ -77,7 +77,7 @@ jobs:
           sshpass -p "$SERVER_PASSWORD" ssh -p "$SERVER_PORT" -o StrictHostKeyChecking=no "$SERVER_USER@$SERVER_HOST" <<'EOF'
           set -e
           mkdir -p /opt/cotton-backend-simple/source
-          rm -rf /opt/cotton-backend-simple/source/backend-simple
+          rm -rf /opt/cotton-backend-simple/source/server
           cd /opt/cotton-backend-simple/source
           tar -xzf /root/backend-simple-upload.tar.gz
 

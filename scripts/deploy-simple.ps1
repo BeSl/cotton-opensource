@@ -13,15 +13,15 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $backendArchive = Join-Path $repoRoot "backend-simple-upload.tar.gz"
 $frontendArchive = Join-Path $repoRoot "frontend-simple-dist-upload.tar.gz"
 
-Write-Host "==> Building frontend-simple"
-pnpm --dir (Join-Path $repoRoot "frontend-simple") build
+Write-Host "==> Building web-client"
+pnpm --dir (Join-Path $repoRoot "web-client") build
 
-Write-Host "==> Checking backend-simple"
-cargo check --manifest-path (Join-Path $repoRoot "backend-simple\Cargo.toml")
+Write-Host "==> Checking server"
+cargo check --manifest-path (Join-Path $repoRoot "server\Cargo.toml")
 
 Write-Host "==> Creating deployment archives"
-tar -czf $backendArchive --exclude=backend-simple/target --exclude=backend-simple/.git --exclude=backend-simple/.idea -C $repoRoot backend-simple
-tar -czf $frontendArchive -C (Join-Path $repoRoot "frontend-simple") dist
+tar -czf $backendArchive --exclude=server/target --exclude=server/.git --exclude=server/.idea -C $repoRoot server
+tar -czf $frontendArchive -C (Join-Path $repoRoot "web-client") dist
 
 Write-Host "==> Ensuring Paramiko is available"
 python -c "import paramiko" 2>$null
@@ -55,13 +55,14 @@ sftp.close()
 livekit_api_key = "cotton_" + secrets.token_hex(12)
 livekit_api_secret = secrets.token_urlsafe(36)
 livekit_url = f"ws://{HOST}:7880"
+livekit_health_url = "http://livekit:7880"
 dockerfile_contents = dedent('''
 FROM rust:bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config libssl-dev build-essential ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY source/backend-simple/ /app/
+COPY source/server/ /app/
 RUN cargo build --release
 
 FROM debian:bookworm-slim
@@ -155,7 +156,7 @@ services:
   backend:
     environment:
       LIVEKIT_URL: "{livekit_url}"
-      LIVEKIT_HEALTH_URL: "http://livekit:7880"
+      LIVEKIT_HEALTH_URL: "{livekit_health_url}"
       LIVEKIT_API_KEY: "{livekit_api_key}"
       LIVEKIT_API_SECRET: "{livekit_api_secret}"
   livekit:
@@ -181,7 +182,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/
       UPLOAD_DIR: /data/uploads
-      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://localhost:1420"
+      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://45.131.214.96:4174,http://localhost:1420"
     volumes:
       - /opt/cotton-backend-simple/uploads:/data/uploads
 '''.strip()
@@ -190,7 +191,7 @@ commands = [
     "set -e",
     f"mkdir -p {BACKEND_PATH}/source",
     f"mkdir -p {BACKEND_PATH}/uploads",
-    f"rm -rf {BACKEND_PATH}/source/backend-simple",
+    f"rm -rf {BACKEND_PATH}/source/server",
     f"cd {BACKEND_PATH}/source",
     "tar -xzf /root/backend-simple-upload.tar.gz",
     f"mkdir -p {FRONTEND_PATH}",

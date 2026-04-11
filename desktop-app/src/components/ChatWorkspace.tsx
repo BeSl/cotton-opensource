@@ -18,9 +18,11 @@ export function ChatWorkspace({
   composerAttachments,
   composerUploadProgress,
   replyToMessage,
+  editingMessage,
   onComposerChange,
   onComposerAttachmentsChange,
   onClearReply,
+  onClearEdit,
   onSend,
   onReplyToMessage,
   onEditMessage,
@@ -65,9 +67,11 @@ export function ChatWorkspace({
   composerAttachments: File[];
   composerUploadProgress: Record<string, number>;
   replyToMessage: { id: string; text: string; senderName: string } | null;
+  editingMessage: { id: string; text: string } | null;
   onComposerChange: (value: string) => void;
   onComposerAttachmentsChange: (files: File[]) => void;
   onClearReply: () => void;
+  onClearEdit: () => void;
   onSend: () => void;
   onReplyToMessage?: (messageId: string, text: string, senderName: string) => void;
   onEditMessage?: (messageId: string, currentText: string) => void;
@@ -439,9 +443,11 @@ export function ChatWorkspace({
               attachments={composerAttachments}
               uploadProgress={composerUploadProgress}
               replyToMessage={replyToMessage}
+              editingMessage={editingMessage}
               onChange={onComposerChange}
               onAttachmentsChange={onComposerAttachmentsChange}
               onClearReply={onClearReply}
+              onClearEdit={onClearEdit}
               onSend={onSend}
               onTypingChange={onTypingChange}
               isSending={isSending}

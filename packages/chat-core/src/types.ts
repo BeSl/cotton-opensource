@@ -16,6 +16,23 @@ export interface User {
   updated_at?: string;
 }
 
+export interface UserProfileAttachmentItem {
+  id: string;
+  message_id: string;
+  room_id: string;
+  kind: "image" | "video" | "audio" | "voice_note" | "file";
+  url: string;
+  mime_type: string;
+  file_name: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface UserProfileMediaResponse {
+  media: UserProfileAttachmentItem[];
+  audio: UserProfileAttachmentItem[];
+}
+
 export interface RoomMemberProfile {
   id: string;
   username: string;

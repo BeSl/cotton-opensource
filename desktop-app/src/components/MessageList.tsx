@@ -370,7 +370,7 @@ export function MessageList({
         <button
           type="button"
           onClick={() => scrollContainerRef.current?.scrollTo({ top: scrollContainerRef.current.scrollHeight, behavior: "smooth" })}
-          className="absolute bottom-40 left-1/2 z-20 grid h-10 w-10 -translate-x-1/2 place-items-center rounded-full border border-[rgba(255,255,255,0.12)] bg-[rgba(20,29,44,0.4)] text-[var(--text-strong)] shadow-[0_14px_32px_rgba(0,0,0,0.18)] backdrop-blur-[24px] transition hover:bg-[rgba(28,40,61,0.52)]"
+          className="absolute bottom-40 left-1/2 z-20 grid h-10 w-10 -translate-x-1/2 place-items-center rounded-full border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] text-[var(--text-strong)] shadow-[0_14px_32px_rgba(0,0,0,0.2)] backdrop-blur-[20px] saturate-[180%] transition hover:bg-[rgba(255,255,255,0.06)]"
           aria-label="Jump to latest"
         >
           <ChevronDown size={16} />
@@ -378,7 +378,7 @@ export function MessageList({
       ) : null}
       {contextMenu && contextMenuPosition ? (
         <div
-          className="fixed z-40 min-w-[188px] overflow-hidden rounded-[20px] border border-[rgba(255,255,255,0.1)] bg-[linear-gradient(180deg,rgba(255,255,255,0.08),rgba(255,255,255,0.02)),rgba(17,25,38,0.36)] p-1.5 shadow-[0_22px_54px_rgba(0,0,0,0.24)] backdrop-blur-[30px] saturate-[160%]"
+          className="fixed z-40 min-w-[188px] overflow-hidden rounded-[20px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] p-1.5 shadow-[0_22px_54px_rgba(0,0,0,0.3)] backdrop-blur-[20px] saturate-[180%]"
           style={contextMenuPosition}
           onClick={(event) => event.stopPropagation()}
         >
@@ -440,12 +440,12 @@ export function MessageList({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(4,8,15,0.82)] p-8 backdrop-blur-md"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(4,8,15,0.4)] p-8 backdrop-blur-[20px]"
             onClick={() => setExpandedImageIndex(null)}
           >
             <button
               type="button"
-              className="absolute right-6 top-6 grid h-11 w-11 place-items-center rounded-full bg-white/8 text-white transition hover:bg-white/12"
+              className="absolute right-6 top-6 grid h-11 w-11 place-items-center rounded-full bg-[rgba(255,255,255,0.08)] text-white backdrop-blur-[12px] transition hover:bg-[rgba(255,255,255,0.14)]"
               onClick={(event) => {
                 event.stopPropagation();
                 setExpandedImageIndex(null);
@@ -457,7 +457,7 @@ export function MessageList({
             {imageEntries.length > 1 ? (
               <button
                 type="button"
-                className="absolute left-6 top-1/2 grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full bg-white/8 text-white transition hover:bg-white/12"
+                className="absolute left-6 top-1/2 grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full bg-[rgba(255,255,255,0.08)] text-white backdrop-blur-[12px] transition hover:bg-[rgba(255,255,255,0.14)]"
                 onClick={(event) => {
                   event.stopPropagation();
                   setExpandedImageIndex((current) => {
@@ -484,7 +484,7 @@ export function MessageList({
             {imageEntries.length > 1 ? (
               <button
                 type="button"
-                className="absolute right-6 top-1/2 grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full bg-white/8 text-white transition hover:bg-white/12"
+                className="absolute right-6 top-1/2 grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full bg-[rgba(255,255,255,0.08)] text-white backdrop-blur-[12px] transition hover:bg-[rgba(255,255,255,0.14)]"
                 onClick={(event) => {
                   event.stopPropagation();
                   setExpandedImageIndex((current) => {

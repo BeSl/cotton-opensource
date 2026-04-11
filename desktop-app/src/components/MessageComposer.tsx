@@ -17,9 +17,11 @@ export function MessageComposer({
   attachments,
   uploadProgress,
   replyToMessage,
+  editingMessage,
   onChange,
   onAttachmentsChange,
   onClearReply,
+  onClearEdit,
   onSend,
   onTypingChange,
   isSending,
@@ -28,9 +30,11 @@ export function MessageComposer({
   attachments: File[];
   uploadProgress: Record<string, number>;
   replyToMessage: { id: string; text: string; senderName: string } | null;
+  editingMessage: { id: string; text: string } | null;
   onChange: (value: string) => void;
   onAttachmentsChange: (files: File[]) => void;
   onClearReply: () => void;
+  onClearEdit: () => void;
   onSend: () => void;
   onTypingChange?: (isTyping: boolean, activity?: "typing" | "recording_voice") => void;
   isSending: boolean;
@@ -205,7 +209,17 @@ export function MessageComposer({
       
       {!recording ? (
         <>
-          {replyToMessage ? (
+          {editingMessage ? (
+        <div className={styles.editBar}>
+          <div className={styles.editContent}>
+            <div className={styles.editMeta}>Edit message</div>
+            <div className={styles.editText}>{editingMessage.text}</div>
+          </div>
+          <button type="button" className={styles.editClose} onClick={onClearEdit} aria-label="Cancel editing">
+            <X size={14} />
+          </button>
+        </div>
+      ) : replyToMessage ? (
         <div className={styles.replyBar}>
           <div className={styles.replyContent}>
             <div className={styles.replyMeta}>Replying to {replyToMessage.senderName}</div>
@@ -260,7 +274,7 @@ export function MessageComposer({
                 onSend();
               }
             }}
-            placeholder={attachmentPreviews.length ? "Add a caption or send as-is" : t("composer.placeholder")}
+            placeholder={editingMessage ? "Edit your message..." : attachmentPreviews.length ? "Add a caption or send as-is" : t("composer.placeholder")}
             className={styles.input}
             onBlur={() => onTypingChange?.(false, "typing")}
           />

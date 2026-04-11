@@ -1,8 +1,12 @@
 import { getChatSubtitleFromMessage, getChatSubtitleFromSummary, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { parseRealtimeEvent } from "@cotton/chat-core/realtime";
-import { backend } from "../services/backend";
+import { backend, fetchPresenceSnapshot } from "../services/backend";
 import { applyPresenceToChats, buildChats, mergeRoom } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
+
+function normalizePresenceState(state: string): "online" | "away" {
+  return state === "online" ? "online" : "away";
+}
 
 export function createRealtimeActions({ set, get }: ChatActionContext): ChatActionSlice<"connectRealtime" | "applyRealtimeEvent"> {
   return {
@@ -14,6 +18,30 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
       const socket = backend.connectWebSocket(token);
       socket.onopen = () => {
         set({ networkStatus: "connected" });
+        void fetchPresenceSnapshot(token)
+          .then((snapshot) => {
+            const presenceByUserId = Object.fromEntries(
+              Object.values(snapshot.presence_by_user_id).map((presence) => [
+                presence.user_id,
+                {
+                  state: normalizePresenceState(presence.state),
+                  lastSeenAt: presence.last_seen_at ?? null,
+                },
+              ]),
+            );
+
+            set((state) => ({
+              presenceByUserId: {
+                ...state.presenceByUserId,
+                ...presenceByUserId,
+              },
+              chats: applyPresenceToChats(state.chats, {
+                ...state.presenceByUserId,
+                ...presenceByUserId,
+              }),
+            }));
+          })
+          .catch(() => undefined);
       };
       socket.onmessage = (event) => {
         const payload = parseRealtimeEvent(event.data);
@@ -169,7 +197,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           const presenceByUserId = {
             ...state.presenceByUserId,
             [presence.user_id]: {
-              state: presence.state === "online" ? "online" : "away",
+              state: normalizePresenceState(presence.state),
               lastSeenAt: presence.last_seen_at ?? null,
             },
           } as typeof state.presenceByUserId;

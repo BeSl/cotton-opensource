@@ -111,9 +111,9 @@ export function RoomCreateModal({
   if (!open) return null;
 
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center bg-slate-950/30 px-6" onClick={isSubmitting ? undefined : onClose}>
+    <div className="absolute inset-0 z-40 grid place-items-center bg-[rgba(6,10,18,0.15)] px-6 backdrop-blur-[16px]" onClick={isSubmitting ? undefined : onClose}>
       <div
-        className="w-full max-w-[560px] rounded-[28px] border border-[var(--panel-border)] bg-[var(--window-bg)] p-6 shadow-[0_32px_80px_rgba(15,23,36,0.2)]"
+        className="w-full max-w-[560px] rounded-[28px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] p-6 shadow-[0_32px_90px_rgba(0,0,0,0.3)] backdrop-blur-[20px] saturate-[180%]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between">

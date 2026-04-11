@@ -1,9 +1,9 @@
 # Apps
 
-Active product applications remain in their current top-level folders during the migration:
+Active product applications in the repository:
 
-- `frontend-simple`
-- `Cotton-Desktop`
-- `backend-simple`
+- `web-client` - Web-based client (React/Vite)
+- `desktop-app` - Desktop application (Tauri)
+- `server` - Backend API server (Rust/Axum)
 
 The shared frontend runtime now lives in `packages/chat-core`.

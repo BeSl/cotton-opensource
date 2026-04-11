@@ -1,10 +1,10 @@
 import { motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useMemo, useState } from "react";
+import type { UserProfileMediaResponse } from "@cotton/chat-core/types";
 import { AuthScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
 import { ConfirmDialog } from "./components/ConfirmDialog";
-import { EditMessageDialog } from "./components/EditMessageDialog";
 import { ProfilePanel } from "./components/ProfilePanel";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { RoomCreateModal } from "./components/RoomCreateModal";
@@ -12,8 +12,9 @@ import { RoomEditModal } from "./components/RoomEditModal";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Logo } from "./components/Logo";
+import { UserProfileScreen } from "./components/UserProfileScreen";
 import { useLiveKitVoice } from "./hooks/useLiveKitVoice";
-import { backend } from "./services/backend";
+import { backend, fetchUserProfileMedia } from "./services/backend";
 import { useChatStore } from "./store/useChatStore";
 
 const appWindow = getCurrentWindow();
@@ -31,10 +32,11 @@ export default function App() {
   } | null>(null);
   const [isConfirmSubmitting, setConfirmSubmitting] = useState(false);
   const [editMessageState, setEditMessageState] = useState<{ messageId: string; currentText: string } | null>(null);
-  const [isEditSubmitting, setEditSubmitting] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(
     typeof Notification === "undefined" ? "unsupported" : Notification.permission,
   );
+  const [selectedProfileMedia, setSelectedProfileMedia] = useState<UserProfileMediaResponse>({ media: [], audio: [] });
+  const [isProfileMediaLoading, setProfileMediaLoading] = useState(false);
   const {
     authError,
     chats,
@@ -101,6 +103,13 @@ export default function App() {
     setChatPinned,
     connectRealtime,
   } = useChatStore();
+
+  // Set composer value when editing
+  useEffect(() => {
+    if (editMessageState) {
+      setComposerValue(editMessageState.currentText);
+    }
+  }, [editMessageState, setComposerValue]);
 
   useEffect(() => {
     void initialize();
@@ -240,6 +249,37 @@ export default function App() {
     };
   }, [chats, currentUser, messagesByChatId, notificationPermission, selectedChatId, selectChat]);
 
+  useEffect(() => {
+    if (!token || !isProfileOpen || profileMode !== "user" || !selectedProfile?.id) {
+      setSelectedProfileMedia({ media: [], audio: [] });
+      setProfileMediaLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setProfileMediaLoading(true);
+
+    void fetchUserProfileMedia(token, selectedProfile.id)
+      .then((payload) => {
+        if (cancelled) return;
+        setSelectedProfileMedia({
+          media: payload.media.map((item) => ({ ...item, url: backend.resolveMediaUrl(item.url) ?? item.url })),
+          audio: payload.audio.map((item) => ({ ...item, url: backend.resolveMediaUrl(item.url) ?? item.url })),
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSelectedProfileMedia({ media: [], audio: [] });
+      })
+      .finally(() => {
+        if (!cancelled) setProfileMediaLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isProfileOpen, profileMode, selectedProfile?.id, token]);
+
   if (!currentUser) {
     return (
       <motion.main
@@ -340,13 +380,28 @@ export default function App() {
               composerAttachments={composerAttachments}
               composerUploadProgress={composerUploadProgress}
               replyToMessage={replyToMessage}
+              editingMessage={editMessageState ? { id: editMessageState.messageId, text: editMessageState.currentText } : null}
               onComposerChange={setComposerValue}
               onComposerAttachmentsChange={setComposerAttachments}
               onClearReply={() => setReplyToMessage(null)}
-              onSend={() => void sendMessage()}
+              onClearEdit={() => {
+                setEditMessageState(null);
+                setComposerValue("");
+              }}
+              onSend={() => {
+                if (editMessageState) {
+                  void updateMessage(editMessageState.messageId, composerValue).then(() => {
+                    setEditMessageState(null);
+                    setComposerValue("");
+                  });
+                } else {
+                  void sendMessage();
+                }
+              }}
               onReplyToMessage={(messageId, text, senderName) => setReplyToMessage({ id: messageId, text, senderName })}
               onEditMessage={(messageId, currentText) => {
                 setEditMessageState({ messageId, currentText });
+                setReplyToMessage(null); // Clear reply when editing
               }}
               onDeleteMessage={(messageId) => {
                 openConfirm({
@@ -436,6 +491,28 @@ export default function App() {
               onUploadAvatar={(file) => void uploadAvatar(file)}
             />
             {profileMode === "user" ? (
+              <UserProfileScreen
+                user={selectedProfile!}
+                presence={selectedProfile ? presenceByUserId[selectedProfile.id] ?? null : null}
+                mediaItems={selectedProfileMedia.media}
+                audioItems={selectedProfileMedia.audio}
+                isMediaLoading={isProfileMediaLoading}
+                onClose={closeProfile}
+                onSendMessage={() => {
+                  if (selectedProfile) {
+                    void createDirectChat(selectedProfile.id);
+                    closeProfile();
+                  }
+                }}
+                onStartCall={() => {
+                  if (!selectedProfile) return;
+                  void createDirectChat(selectedProfile.id).then(() => {
+                    void startCall();
+                    closeProfile();
+                  });
+                }}
+              />
+            ) : (
               <ProfilePanel
                 isOpen={isProfileOpen}
                 currentUser={currentUser}
@@ -452,7 +529,7 @@ export default function App() {
                 onSaveProfile={(payload) => void updateProfile(payload)}
                 onUploadAvatar={(file) => void uploadAvatar(file)}
               />
-            ) : null}
+            )}
             {token ? (
               <RoomCreateModal
                 open={isCreateRoomOpen}
@@ -505,26 +582,6 @@ export default function App() {
                   })
                   .finally(() => {
                     setConfirmSubmitting(false);
-                  });
-              }}
-            />
-            <EditMessageDialog
-              open={Boolean(editMessageState)}
-              initialValue={editMessageState?.currentText ?? ""}
-              isSubmitting={isEditSubmitting}
-              onClose={() => {
-                if (isEditSubmitting) return;
-                setEditMessageState(null);
-              }}
-              onSave={(value) => {
-                if (!editMessageState) return;
-                setEditSubmitting(true);
-                void updateMessage(editMessageState.messageId, value)
-                  .then(() => {
-                    setEditMessageState(null);
-                  })
-                  .finally(() => {
-                    setEditSubmitting(false);
                   });
               }}
             />

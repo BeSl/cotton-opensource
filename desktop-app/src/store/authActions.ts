@@ -1,9 +1,10 @@
 import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { mapMessageToUiMessage, mapUserToCurrentUser } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
-import { backend } from "../services/backend";
+import { backend, fetchPresenceSnapshot } from "../services/backend";
 import { applyPresenceToChats, buildChats, indexRooms, initialChatState } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
+import type { PresenceEntry } from "../types/chat";
 
 export function createAuthActions({ set, get }: ChatActionContext): ChatActionSlice<"initialize" | "login" | "register" | "logout"> {
   return {
@@ -16,7 +17,20 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
       try {
         const [user, rooms] = await Promise.all([backend.getCurrentUser(token), backend.getRooms(token)]);
         const roomsById = indexRooms(rooms);
-        const chats = applyPresenceToChats(buildChats(roomsById, get().language), get().presenceByUserId);
+        const presenceSnapshot = await fetchPresenceSnapshot(token).catch(() => ({ presence_by_user_id: {} }));
+        const presenceByUserId = Object.fromEntries(
+          Object.values(presenceSnapshot.presence_by_user_id).map((presence) => [
+            presence.user_id,
+            {
+              state: presence.state === "online" ? "online" : "away",
+              lastSeenAt: presence.last_seen_at ?? null,
+            } satisfies PresenceEntry,
+          ]),
+        ) as Record<string, PresenceEntry>;
+        const chats = applyPresenceToChats(buildChats(roomsById, get().language), {
+          ...get().presenceByUserId,
+          ...presenceByUserId,
+        });
         const persistedSelectedChatId = get().selectedChatId;
         const selectedChatId =
           (persistedSelectedChatId && chats.some((chat) => chat.id === persistedSelectedChatId) ? persistedSelectedChatId : null) ??
@@ -34,6 +48,10 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           },
           roomsById,
           chats,
+          presenceByUserId: {
+            ...get().presenceByUserId,
+            ...presenceByUserId,
+          },
           selectedChatId,
           messagesByChatId: selectedChatId
             ? { [selectedChatId]: initialMessages.reverse().map((message) => mapMessageToUiMessage(message, user.id, backend.resolveMediaUrl)) }
