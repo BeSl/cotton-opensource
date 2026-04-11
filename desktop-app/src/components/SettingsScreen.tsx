@@ -188,6 +188,7 @@ export function SettingsScreen({
   theme,
   language,
   isFramelessWindow,
+  isWindowsAcrylicEnabled,
   isSaving,
   error,
   onClose,
@@ -195,6 +196,7 @@ export function SettingsScreen({
   onToggleTheme,
   onChangeLanguage,
   onToggleFramelessWindow,
+  onToggleWindowsAcrylic,
   onSaveProfile,
   onUploadAvatar,
 }: {
@@ -203,6 +205,7 @@ export function SettingsScreen({
   theme: ThemeMode;
   language: Language;
   isFramelessWindow: boolean;
+  isWindowsAcrylicEnabled: boolean;
   isSaving: boolean;
   error: string | null;
   onClose: () => void;
@@ -210,6 +213,7 @@ export function SettingsScreen({
   onToggleTheme: () => void;
   onChangeLanguage: (language: Language) => void;
   onToggleFramelessWindow: (value: boolean) => void;
+  onToggleWindowsAcrylic: (value: boolean) => void;
   onSaveProfile: (payload: { displayName: string; bio: string; accentColor: string }) => void;
   onUploadAvatar: (file: File) => void;
 }) {
@@ -411,6 +415,44 @@ export function SettingsScreen({
                       {t(`language.${lang}`)}
                     </motion.button>
                   ))}
+                </div>
+              </motion.div>
+
+              <motion.div 
+                whileHover={{ scale: 1.01 }}
+                className="overflow-hidden rounded-[28px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-6 shadow-sm"
+              >
+                <label className="mb-4 flex items-center gap-2 text-sm font-semibold text-[var(--text-strong)]">
+                  <Sparkles size={16} />
+                  Windows acrylic blur
+                </label>
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-base text-[var(--text-strong)]">Use native acrylic background</div>
+                    <div className="mt-1 text-sm text-[var(--text-muted)]">
+                      Optional Windows vibrancy blur behind the app surfaces.
+                    </div>
+                  </div>
+                  <motion.button
+                    type="button"
+                    onClick={() => onToggleWindowsAcrylic(!isWindowsAcrylicEnabled)}
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                    className={`relative h-10 w-20 rounded-full shadow-[0_4px_16px_rgba(143,176,255,0.18)] transition ${
+                      isWindowsAcrylicEnabled
+                        ? "bg-gradient-to-r from-[#8fb0ff] to-[#7698ef]"
+                        : "bg-[rgba(255,255,255,0.08)]"
+                    }`}
+                    aria-pressed={isWindowsAcrylicEnabled}
+                  >
+                    <motion.div
+                      animate={{ x: isWindowsAcrylicEnabled ? 42 : 2 }}
+                      transition={{ type: "spring", stiffness: 500, damping: 30 }}
+                      className="absolute top-1 flex h-8 w-8 items-center justify-center rounded-full bg-white shadow-md"
+                    >
+                      <Sparkles size={14} className={isWindowsAcrylicEnabled ? "text-[#7698ef]" : "text-[var(--text-muted)]"} />
+                    </motion.div>
+                  </motion.button>
                 </div>
               </motion.div>
 

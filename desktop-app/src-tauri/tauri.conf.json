@@ -19,7 +19,7 @@
         "minHeight": 760,
         "center": true,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
         "shadow": true,
         "minimizable": true,
         "maximizable": true,

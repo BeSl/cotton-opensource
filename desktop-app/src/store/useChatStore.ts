@@ -30,6 +30,7 @@ export const useChatStore = create<ChatStore>()(
         theme: state.theme,
         language: state.language,
         isFramelessWindow: state.isFramelessWindow,
+        isWindowsAcrylicEnabled: state.isWindowsAcrylicEnabled,
       }),
     },
   ),

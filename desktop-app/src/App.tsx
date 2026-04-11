@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useMemo, useState } from "react";
 import type { UserProfileMediaResponse } from "@cotton/chat-core/types";
@@ -49,6 +50,7 @@ export default function App() {
     profileMode,
     token,
     typingByChatId,
+    voicePresenceByRoomId,
     closeProfile,
     openSettings,
     closeSettings,
@@ -93,7 +95,9 @@ export default function App() {
     theme,
     toggleTheme,
     isFramelessWindow,
+    isWindowsAcrylicEnabled,
     setFramelessWindow,
+    setWindowsAcrylicEnabled,
     openUserProfile,
     openUserProfileByUsername,
     isSettingsOpen,
@@ -158,6 +162,11 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.acrylic = isWindowsAcrylicEnabled ? "on" : "off";
+    void invoke("set_acrylic_enabled", { enabled: isWindowsAcrylicEnabled }).catch(() => undefined);
+  }, [isWindowsAcrylicEnabled]);
 
   useEffect(() => {
     void appWindow.setDecorations(!isFramelessWindow).catch(() => undefined);
@@ -303,6 +312,32 @@ export default function App() {
               voiceRoomId: null,
               activeCall: null,
               voiceError: activeCall.direction === "incoming" ? `Missed call from ${activeCall.title}.` : `${activeCall.title} did not answer.`,
+              chats: state.chats.map((chat) =>
+                chat.id === activeCall.roomId ? { ...chat, subtitle: "Missed call" } : chat,
+              ),
+              messagesByChatId: {
+                ...state.messagesByChatId,
+                [activeCall.roomId]: [
+                  ...(state.messagesByChatId[activeCall.roomId] ?? []),
+                  {
+                    id: `system-${activeCall.roomId}-${crypto.randomUUID()}`,
+                    chatId: activeCall.roomId,
+                    author: "contact",
+                    senderName: "System",
+                    text: activeCall.direction === "incoming" ? "Missed incoming call" : "No answer",
+                    kind: "text",
+                    mediaUrl: null,
+                    fileName: null,
+                    mimeType: null,
+                    sizeBytes: null,
+                    sentAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                    status: "read",
+                    isEdited: false,
+                    isDeleted: false,
+                    replyTo: null,
+                  },
+                ],
+              },
             }
           : state,
       );
@@ -476,6 +511,7 @@ export default function App() {
                   },
                 });
               }}
+              voicePresenceByRoomId={voicePresenceByRoomId}
             />
             <ChatWorkspace
               chat={selectedChat ?? null}
@@ -592,6 +628,7 @@ export default function App() {
               theme={theme}
               language={language}
               isFramelessWindow={isFramelessWindow}
+              isWindowsAcrylicEnabled={isWindowsAcrylicEnabled}
               isSaving={isProfileSaving}
               error={authError}
               onClose={closeSettings}
@@ -599,6 +636,7 @@ export default function App() {
               onToggleTheme={toggleTheme}
               onChangeLanguage={setLanguage}
               onToggleFramelessWindow={setFramelessWindow}
+              onToggleWindowsAcrylic={setWindowsAcrylicEnabled}
               onSaveProfile={(payload) => void updateProfile(payload)}
               onUploadAvatar={(file) => void uploadAvatar(file)}
             />

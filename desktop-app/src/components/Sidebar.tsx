@@ -28,6 +28,12 @@ function buildCollections(chats: ChatPreview[], searchQuery: string) {
   return { conversations, servers, channelsByServerId };
 }
 
+function summarizeVoicePresence(chat: ChatPreview, voicePresenceCount?: number) {
+  if (chat.roomKind !== "server_voice") return chat.subtitle;
+  if (!voicePresenceCount) return "Join voice room";
+  return `${voicePresenceCount} in voice`;
+}
+
 function ChatRow({
   chat,
   selectedChatId,
@@ -163,6 +169,7 @@ export function Sidebar({
   onOpenNewRoom,
   onTogglePinned,
   onDeleteChat,
+  voicePresenceByRoomId,
 }: {
   chats: ChatPreview[];
   selectedChatId: string | null;
@@ -175,6 +182,7 @@ export function Sidebar({
   onOpenNewRoom: () => void;
   onTogglePinned: (chatId: string, pinned: boolean) => void;
   onDeleteChat: (chatId: string) => void;
+  voicePresenceByRoomId: Record<string, { participantIds: string[]; participantCount: number }>;
 }) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -256,7 +264,7 @@ export function Sidebar({
               {conversations.map((chat) => (
                 <ChatRow
                   key={chat.id}
-                  chat={chat}
+                  chat={{ ...chat, subtitle: summarizeVoicePresence(chat, voicePresenceByRoomId[chat.id]?.participantCount) }}
                   selectedChatId={selectedChatId}
                   onSelectChat={onSelectChat}
                   onOpenChatProfile={onOpenChatProfile}
@@ -309,7 +317,7 @@ export function Sidebar({
                         {textChannels.map((chat) => (
                           <ChatRow
                             key={chat.id}
-                            chat={chat}
+                            chat={{ ...chat, subtitle: summarizeVoicePresence(chat, voicePresenceByRoomId[chat.id]?.participantCount) }}
                             selectedChatId={selectedChatId}
                             onSelectChat={onSelectChat}
                             onOpenChatProfile={onOpenChatProfile}
@@ -327,7 +335,7 @@ export function Sidebar({
                         {voiceChannels.map((chat) => (
                           <ChatRow
                             key={chat.id}
-                            chat={chat}
+                            chat={{ ...chat, subtitle: summarizeVoicePresence(chat, voicePresenceByRoomId[chat.id]?.participantCount) }}
                             selectedChatId={selectedChatId}
                             onSelectChat={onSelectChat}
                             onOpenChatProfile={onOpenChatProfile}

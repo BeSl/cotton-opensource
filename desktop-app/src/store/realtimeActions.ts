@@ -8,6 +8,26 @@ function normalizePresenceState(state: string): "online" | "away" {
   return state === "online" ? "online" : "away";
 }
 
+function createLocalSystemMessage(roomId: string, text: string) {
+  return {
+    id: `system-${roomId}-${crypto.randomUUID()}`,
+    chatId: roomId,
+    author: "contact" as const,
+    senderName: "System",
+    text,
+    kind: "text" as const,
+    mediaUrl: null,
+    fileName: null,
+    mimeType: null,
+    sizeBytes: null,
+    sentAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    status: "read" as const,
+    isEdited: false,
+    isDeleted: false,
+    replyTo: null,
+  };
+}
+
 export function createRealtimeActions({ set, get }: ChatActionContext): ChatActionSlice<"connectRealtime" | "applyRealtimeEvent"> {
   return {
     connectRealtime: () => {
@@ -242,6 +262,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           set({
             voicePendingRoomId: call.room_id,
             voiceRoomId: null,
+            selectedChatId: call.room_id,
             activeCall: {
               roomId: call.room_id,
               title,
@@ -278,6 +299,16 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
                   voiceRoomId: null,
                   activeCall: null,
                   voiceError: `${title}: call declined.`,
+                  chats: state.chats.map((chat) =>
+                    chat.id === call.room_id ? { ...chat, subtitle: "Missed call" } : chat,
+                  ),
+                  messagesByChatId: {
+                    ...state.messagesByChatId,
+                    [call.room_id]: [
+                      ...(state.messagesByChatId[call.room_id] ?? []),
+                      createLocalSystemMessage(call.room_id, "Call declined"),
+                    ],
+                  },
                 }
               : state,
           );
@@ -295,6 +326,19 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
               : state,
           );
         }
+      }
+
+      if (event.kind === "voice.updated" && event.voice && event.room_id) {
+        const voice = event.voice;
+        set((state) => ({
+          voicePresenceByRoomId: {
+            ...state.voicePresenceByRoomId,
+            [event.room_id!]: {
+              participantIds: voice.participant_user_ids ?? [],
+              participantCount: voice.participant_count ?? 0,
+            },
+          },
+        }));
       }
     },
   };

@@ -53,6 +53,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "toggleTheme"
   | "setLanguage"
   | "setFramelessWindow"
+  | "setWindowsAcrylicEnabled"
 > {
   return {
     selectChat: async (chatId) => {
@@ -636,6 +637,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     toggleVoiceDeafen: () => set((state) => ({ isVoiceDeafened: !state.isVoiceDeafened })),
     toggleTheme: () => set((state) => ({ theme: state.theme === "light" ? "dark" : "light" })),
     setFramelessWindow: (value) => set({ isFramelessWindow: value }),
+    setWindowsAcrylicEnabled: (value) => set({ isWindowsAcrylicEnabled: value }),
     setLanguage: (language) =>
       set((state) => ({
         language,

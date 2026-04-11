@@ -33,9 +33,11 @@
   --text-muted: #6f7888;
   --text-soft: #98a1b0;
   --avatar-ring: #f0f2f7;
+  --window-glass: rgba(240, 242, 247, 0.86);
+  --panel-glass: rgba(245, 246, 250, 0.74);
   font-family: var(--font-sans);
   color: var(--color-cotton-text);
-  background: #e5e9f0;
+  background: transparent;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -55,7 +57,7 @@ body,
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--app-bg);
+  background: transparent;
 }
 
 .scrollbar-hidden {
@@ -90,6 +92,21 @@ body {
   --text-muted: #94a3b8;
   --text-soft: #66758e;
   --avatar-ring: #121c2b;
+  --window-glass: rgba(17, 26, 41, 0.78);
+  --panel-glass: rgba(15, 23, 36, 0.68);
+}
+
+:root[data-acrylic="on"] {
+  --window-bg: var(--window-glass);
+  --sidebar-bg: color-mix(in srgb, var(--panel-glass) 88%, transparent);
+  --chat-panel-bg: color-mix(in srgb, var(--panel-glass) 84%, transparent);
+  --chat-surface-bg: color-mix(in srgb, var(--panel-glass) 76%, transparent);
+  --composer-bg: color-mix(in srgb, var(--panel-glass) 82%, transparent);
+  --search-bg: color-mix(in srgb, var(--panel-glass) 74%, transparent);
+  --active-chat-bg: color-mix(in srgb, var(--panel-glass) 88%, rgba(143, 176, 255, 0.14));
+  --surface-hover: color-mix(in srgb, var(--panel-glass) 86%, rgba(255, 255, 255, 0.08));
+  --surface-raised: color-mix(in srgb, var(--panel-glass) 92%, rgba(255, 255, 255, 0.04));
+  --panel-border: color-mix(in srgb, var(--text-soft) 20%, transparent);
 }
 
 .logo-light {

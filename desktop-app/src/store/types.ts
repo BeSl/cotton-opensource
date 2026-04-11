@@ -29,9 +29,11 @@ export interface ChatState {
   composerUploadProgress: Record<string, number>;
   replyToMessage: { id: string; text: string; senderName: string } | null;
   pendingSendIdempotencyByChatId: Record<string, { key: string; signature: string }>;
+  voicePresenceByRoomId: Record<string, { participantIds: string[]; participantCount: number }>;
   theme: ThemeMode;
   language: Language;
   isFramelessWindow: boolean;
+  isWindowsAcrylicEnabled: boolean;
   isReady: boolean;
   isAuthLoading: boolean;
   isSending: boolean;
@@ -90,6 +92,7 @@ export interface ChatActions {
   toggleTheme: () => void;
   setLanguage: (language: Language) => void;
   setFramelessWindow: (value: boolean) => void;
+  setWindowsAcrylicEnabled: (value: boolean) => void;
   openSettings: () => void;
   closeSettings: () => void;
   closeProfile: () => void;
