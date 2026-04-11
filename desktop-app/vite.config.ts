@@ -1,0 +1,52 @@
+import { defineConfig, loadEnv } from "vite";
+import path from "node:path";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  const rawApiBase = env.VITE_API_BASE_URL || "http://45.131.214.96/api/v1";
+  const proxyTarget = rawApiBase.replace(/\/api\/v1\/?$/, "");
+
+  return {
+    plugins: [react(), tailwindcss()],
+    resolve: {
+      alias: {
+        "@cotton/chat-core": path.resolve(__dirname, "../packages/chat-core/src"),
+      },
+    },
+    server: {
+      host: "0.0.0.0",
+      port: 1420,
+      strictPort: true,
+      proxy: {
+        "/api/v1": {
+          target: proxyTarget,
+          changeOrigin: true,
+          secure: false,
+        },
+        "/ws": {
+          target: proxyTarget.replace(/^http/, "ws"),
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+        },
+        "/ready": {
+          target: proxyTarget,
+          changeOrigin: true,
+          secure: false,
+        },
+        "/uploads": {
+          target: proxyTarget,
+          changeOrigin: true,
+          secure: false,
+        },
+      },
+    },
+    preview: {
+      host: "0.0.0.0",
+      port: 4173,
+      strictPort: true,
+    },
+  };
+});
