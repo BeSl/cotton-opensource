@@ -1,12 +1,17 @@
-import { useMemo, useState, type RefObject } from "react";
+import { Search, ChevronDown, ChevronUp, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { ChatHeader } from "./ChatHeader";
 import { MessageComposer } from "./MessageComposer";
 import { MessageList } from "./MessageList";
 import { CallScreen } from "./CallScreen";
+import { backend } from "../services/backend";
 import type { ChatPreview, Message } from "../types/chat";
 
 export function ChatWorkspace({
   chat,
+  token,
+  currentUserId,
   headerStatusLabel,
   messages,
   composerValue,
@@ -27,7 +32,6 @@ export function ChatWorkspace({
   onToggleDeafen,
   onOpenProfile,
   onOpenUserProfile,
-  onEditRoom,
   onPinRoom,
   onDeleteRoom,
   isPinned,
@@ -53,6 +57,8 @@ export function ChatWorkspace({
   typingLabel,
 }: {
   chat: ChatPreview | null;
+  token: string | null;
+  currentUserId: string | null;
   headerStatusLabel: string | null;
   messages: Message[];
   composerValue: string;
@@ -73,7 +79,6 @@ export function ChatWorkspace({
   onToggleDeafen: () => void;
   onOpenProfile: () => void;
   onOpenUserProfile?: (username: string) => void;
-  onEditRoom?: () => void;
   onPinRoom?: () => void;
   onDeleteRoom?: () => void;
   isPinned?: boolean;
@@ -98,8 +103,14 @@ export function ChatWorkspace({
   voiceAudioHostRef: RefObject<HTMLDivElement | null>;
   typingLabel: string | null;
 }) {
-  const [showQuickActions, setShowQuickActions] = useState(false);
   const [isCallMinimized, setIsCallMinimized] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [searchResultMessages, setSearchResultMessages] = useState<Message[]>([]);
+  const [searchContextMessages, setSearchContextMessages] = useState<Message[] | null>(null);
+  const [searchStatus, setSearchStatus] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const networkTone = useMemo(() => {
     if (networkStatus === "degraded") return "Connection is unstable";
     if (networkStatus === "reconnecting") return "Reconnecting chat session";
@@ -114,6 +125,121 @@ export function ChatWorkspace({
     if (voiceConnectionState === "disconnected") return "Call paused";
     return "Starting";
   }, [voiceConnectionState]);
+  const matchedMessageIds = useMemo(() => searchResultMessages.map((entry) => entry.id), [searchResultMessages]);
+  const activeSearchMessageId =
+    matchedMessageIds.length > 0 ? matchedMessageIds[Math.min(activeSearchIndex, matchedMessageIds.length - 1)] : null;
+  const visibleMessages = searchContextMessages ?? messages;
+
+  useEffect(() => {
+    setSearchQuery("");
+    setActiveSearchIndex(0);
+    setIsSearchOpen(false);
+    setSearchResultMessages([]);
+    setSearchContextMessages(null);
+    setSearchStatus("idle");
+  }, [chat?.id]);
+
+  useEffect(() => {
+    if (!isSearchOpen) return;
+    searchInputRef.current?.focus();
+    searchInputRef.current?.select();
+  }, [isSearchOpen]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setIsSearchOpen(true);
+      } else if (event.key === "Escape") {
+        setIsSearchOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  useEffect(() => {
+    setActiveSearchIndex((current) => {
+      if (matchedMessageIds.length === 0) return 0;
+      return Math.min(current, matchedMessageIds.length - 1);
+    });
+  }, [matchedMessageIds.length]);
+
+  useEffect(() => {
+    if (!isSearchOpen || !chat?.id || !token || !currentUserId) return;
+    const normalizedQuery = searchQuery.trim();
+    if (!normalizedQuery) {
+      setSearchResultMessages([]);
+      setSearchContextMessages(null);
+      setSearchStatus("idle");
+      return;
+    }
+
+    let cancelled = false;
+    setSearchStatus("loading");
+    const timeoutId = window.setTimeout(() => {
+      void backend
+        .searchMessages(token, chat.id, normalizedQuery, 80)
+        .then((page) => {
+          if (cancelled) return;
+          const mapped = page.items
+            .slice()
+            .reverse()
+            .map((message) => mapMessageToUiMessage(message, currentUserId, backend.resolveMediaUrl));
+          setSearchResultMessages(mapped);
+          setSearchStatus(mapped.length > 0 ? "ready" : "empty");
+          setActiveSearchIndex(0);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setSearchResultMessages([]);
+          setSearchContextMessages(null);
+          setSearchStatus("error");
+        });
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [chat?.id, currentUserId, isSearchOpen, searchQuery, token]);
+
+  useEffect(() => {
+    if (!chat?.id || !token || !currentUserId || !activeSearchMessageId) {
+      setSearchContextMessages(null);
+      return;
+    }
+
+    let cancelled = false;
+    void backend
+      .getMessageContext(token, chat.id, activeSearchMessageId, 18, 18)
+      .then((context) => {
+        if (cancelled) return;
+        const mapped = context.items.map((message) =>
+          mapMessageToUiMessage(message, currentUserId, backend.resolveMediaUrl),
+        );
+        setSearchContextMessages(mapped);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSearchContextMessages(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSearchMessageId, chat?.id, currentUserId, token]);
+
+  const topInsetClassName = isSearchOpen ? "pt-44" : "pt-24";
+
+  const moveSearch = (direction: "prev" | "next") => {
+    if (matchedMessageIds.length === 0) return;
+    setActiveSearchIndex((current) => {
+      if (direction === "next") return (current + 1) % matchedMessageIds.length;
+      return (current - 1 + matchedMessageIds.length) % matchedMessageIds.length;
+    });
+  };
 
   if (!chat) {
     return (
@@ -162,16 +288,15 @@ export function ChatWorkspace({
           chat={chat}
           statusLabel={headerStatusLabel}
           isOnline={chat.contact.accent === "online"}
+          isSearchOpen={isSearchOpen}
+          isPinned={isPinned}
           onStartCall={onStartCall}
           onLeaveCall={onLeaveCall}
-          onToggleMute={onToggleMute}
           onOpenProfile={onOpenProfile}
-          onOpenSearch={() => {
-            window.dispatchEvent(new CustomEvent("cotton:focus-search"));
-          }}
-          onOpenActions={() => setShowQuickActions((current) => !current)}
+          onOpenSearch={() => setIsSearchOpen((current) => !current)}
+          onPinRoom={onPinRoom}
+          onDeleteRoom={onDeleteRoom}
           isInCall={isInCall}
-          isMuted={isMuted}
         />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--chat-surface-bg)]">
@@ -187,36 +312,6 @@ export function ChatWorkspace({
                 Retry
               </button>
             ) : null}
-          </div>
-        ) : null}
-        {showQuickActions ? (
-          <div className="border-b border-[var(--panel-border)] px-7 py-3">
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={onOpenProfile} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
-                Open profile
-              </button>
-              {onEditRoom ? (
-                <button type="button" onClick={onEditRoom} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
-                  Edit room
-                </button>
-              ) : null}
-              {onPinRoom ? (
-                <button type="button" onClick={onPinRoom} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
-                  {isPinned ? "Unpin chat" : "Pin chat"}
-                </button>
-              ) : null}
-              {onDeleteRoom ? (
-                <button type="button" onClick={onDeleteRoom} className="rounded-full border border-[rgba(232,106,118,0.35)] px-3 py-1.5 text-xs text-[#e86a76] transition hover:bg-[rgba(232,106,118,0.08)]">
-                  Delete chat
-                </button>
-              ) : null}
-              <button type="button" onClick={isInCall ? onLeaveCall : onStartCall} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
-                {isInCall ? "Leave call" : "Start call"}
-              </button>
-              <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("cotton:focus-search"))} className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]">
-                Find chat
-              </button>
-            </div>
           </div>
         ) : null}
         {isInCall && isCallMinimized ? (
@@ -240,15 +335,89 @@ export function ChatWorkspace({
             {typingLabel}
           </div>
         ) : null}
+        {isSearchOpen ? (
+          <div className="absolute inset-x-0 top-[68px] z-20 px-7 pt-3">
+            <div className="flex items-center gap-3 rounded-[26px] border border-[rgba(143,176,255,0.16)] bg-[linear-gradient(180deg,rgba(255,255,255,0.08),rgba(255,255,255,0.02)),rgba(15,22,34,0.48)] px-4 py-3.5 shadow-[0_24px_64px_rgba(0,0,0,0.28)] backdrop-blur-[34px]">
+              <Search size={16} className="text-[var(--text-muted)]" />
+              <input
+                ref={searchInputRef}
+                value={searchQuery}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  setActiveSearchIndex(0);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    moveSearch(event.shiftKey ? "prev" : "next");
+                  }
+                }}
+                placeholder="Search messages"
+                className="min-w-0 flex-1 bg-transparent text-sm font-medium text-[var(--text-strong)] outline-none placeholder:text-[var(--text-soft)]"
+              />
+              <div className="flex items-center gap-2">
+                <span className="min-w-[56px] text-right text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--text-soft)]">
+                  {searchQuery.trim()
+                    ? searchStatus === "loading"
+                      ? "Loading"
+                      : `${matchedMessageIds.length === 0 ? 0 : activeSearchIndex + 1}/${matchedMessageIds.length}`
+                    : "Find"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => moveSearch("prev")}
+                  disabled={matchedMessageIds.length === 0}
+                  className="grid h-8 w-8 place-items-center rounded-full border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] text-[var(--text-strong)] transition hover:bg-[rgba(255,255,255,0.08)] disabled:cursor-not-allowed disabled:opacity-35"
+                  aria-label="Previous result"
+                >
+                  <ChevronUp size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => moveSearch("next")}
+                  disabled={matchedMessageIds.length === 0}
+                  className="grid h-8 w-8 place-items-center rounded-full border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] text-[var(--text-strong)] transition hover:bg-[rgba(255,255,255,0.08)] disabled:cursor-not-allowed disabled:opacity-35"
+                  aria-label="Next result"
+                >
+                  <ChevronDown size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSearchOpen(false);
+                    setSearchQuery("");
+                    setActiveSearchIndex(0);
+                  }}
+                  className="grid h-8 w-8 place-items-center rounded-full border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] text-[var(--text-strong)] transition hover:bg-[rgba(255,255,255,0.08)]"
+                  aria-label="Close search"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+            {searchQuery.trim() ? (
+              <div className="px-2 pt-2 text-[11px] font-medium text-[var(--text-soft)]">
+                {searchStatus === "empty"
+                  ? "No results in this chat"
+                  : searchStatus === "error"
+                    ? "Search failed"
+                    : "Searching full chat history"}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <MessageList
           chatId={chat?.id ?? null}
-          messages={messages}
-          topInsetClassName="pt-24"
+          messages={visibleMessages}
+          topInsetClassName={topInsetClassName}
           bottomInsetClassName="pb-36"
           onReplyToMessage={onReplyToMessage}
           onEditMessage={onEditMessage}
           onDeleteMessage={onDeleteMessage}
           onOpenUserProfile={onOpenUserProfile}
+          searchQuery={searchQuery}
+          matchedMessageIds={matchedMessageIds}
+          activeSearchMessageId={activeSearchMessageId}
         />
         {chatError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{chatError}</div> : null}
         {voiceError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{voiceError}</div> : null}

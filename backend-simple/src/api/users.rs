@@ -113,7 +113,9 @@ async fn update_current_user(
         return Err(AppError::BadRequest("Bio is too long".to_string()));
     }
     if req.accent_color.is_some() && accent_color.is_none() {
-        return Err(AppError::BadRequest("Accent color must be a hex value".to_string()));
+        return Err(AppError::BadRequest(
+            "Accent color must be a hex value".to_string(),
+        ));
     }
 
     let user = sqlx::query_as::<_, User>(
@@ -186,8 +188,9 @@ async fn upload_avatar(
         let filename = field
             .file_name()
             .ok_or_else(|| AppError::BadRequest("Avatar file name is required".to_string()))?;
-        let declared_extension = validate_extension(filename)
-            .ok_or_else(|| AppError::BadRequest("Only png, jpg and webp are allowed".to_string()))?;
+        let declared_extension = validate_extension(filename).ok_or_else(|| {
+            AppError::BadRequest("Only png, jpg and webp are allowed".to_string())
+        })?;
         let data = field
             .bytes()
             .await
@@ -200,10 +203,13 @@ async fn upload_avatar(
         if data.len() > state.config.max_upload_size {
             return Err(AppError::BadRequest("Avatar file is too large".to_string()));
         }
-        let detected_extension = detect_image_extension(&data)
-            .ok_or_else(|| AppError::BadRequest("Uploaded avatar is not a supported image".to_string()))?;
+        let detected_extension = detect_image_extension(&data).ok_or_else(|| {
+            AppError::BadRequest("Uploaded avatar is not a supported image".to_string())
+        })?;
         if detected_extension != declared_extension {
-            return Err(AppError::BadRequest("Avatar content does not match file extension".to_string()));
+            return Err(AppError::BadRequest(
+                "Avatar content does not match file extension".to_string(),
+            ));
         }
 
         let uploads_dir = Path::new(&state.config.upload_dir).join("avatars");
@@ -216,7 +222,9 @@ async fn upload_avatar(
         let mut file = tokio::fs::File::create(&path)
             .await
             .map_err(|_| AppError::Internal)?;
-        file.write_all(&data).await.map_err(|_| AppError::Internal)?;
+        file.write_all(&data)
+            .await
+            .map_err(|_| AppError::Internal)?;
         saved_avatar_url = Some(format!("/uploads/avatars/{file_name}"));
         break;
     }

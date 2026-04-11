@@ -1,4 +1,7 @@
-use std::{collections::HashSet, time::{Duration, Instant}};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use axum::{
     extract::{
@@ -17,10 +20,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::verify_token,
-    models::{
-        CallEvent, TypingEvent, WsClientCommand, WsClientCommandKind, WsEvent,
-        WsEventKind,
-    },
+    models::{CallEvent, TypingEvent, WsClientCommand, WsClientCommandKind, WsEvent, WsEventKind},
     AppState,
 };
 
@@ -64,7 +64,13 @@ fn origin_allowed(state: &AppState, headers: &HeaderMap) -> bool {
     headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
-        .map(|origin| state.config.ws_allowed_origins.iter().any(|allowed| allowed == origin))
+        .map(|origin| {
+            state
+                .config
+                .ws_allowed_origins
+                .iter()
+                .any(|allowed| allowed == origin)
+        })
         .unwrap_or(false)
 }
 
@@ -94,7 +100,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
     state.session_registry.register(user_id, tx).await;
 
     if let Ok(presence) = state.realtime_bus.set_presence(user_id, "online").await {
-        let recipients = presence_recipient_ids(&state, user_id).await.unwrap_or_else(|_| vec![user_id]);
+        let recipients = presence_recipient_ids(&state, user_id)
+            .await
+            .unwrap_or_else(|_| vec![user_id]);
         let _ = state
             .realtime_bus
             .publish_ephemeral(&WsEvent {
@@ -225,7 +233,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
     }
 
     if let Ok(presence) = state.realtime_bus.clear_presence(user_id).await {
-        let recipients = presence_recipient_ids(&state, user_id).await.unwrap_or_else(|_| vec![user_id]);
+        let recipients = presence_recipient_ids(&state, user_id)
+            .await
+            .unwrap_or_else(|_| vec![user_id]);
         let _ = state
             .realtime_bus
             .publish_ephemeral(&WsEvent {
@@ -342,7 +352,13 @@ async fn handle_client_message(
                         room_id: call.room_id,
                         user_id,
                         target_user_id: Some(call.target_user_id),
-                        action: call.action.unwrap_or_else(|| if call.sdp.is_some() { "offer".to_string() } else { "ice".to_string() }),
+                        action: call.action.unwrap_or_else(|| {
+                            if call.sdp.is_some() {
+                                "offer".to_string()
+                            } else {
+                                "ice".to_string()
+                            }
+                        }),
                         sdp: call.sdp,
                         candidate: call.candidate,
                         mid: call.mid,

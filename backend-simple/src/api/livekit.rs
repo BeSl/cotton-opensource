@@ -39,11 +39,10 @@ async fn create_room_token(
         .livekit_api_key
         .clone()
         .ok_or_else(|| AppError::BadRequest("LiveKit API key is not configured".to_string()))?;
-    let api_secret = state
-        .config
-        .livekit_api_secret
-        .clone()
-        .ok_or_else(|| AppError::BadRequest("LiveKit API secret is not configured".to_string()))?;
+    let api_secret =
+        state.config.livekit_api_secret.clone().ok_or_else(|| {
+            AppError::BadRequest("LiveKit API secret is not configured".to_string())
+        })?;
 
     let room = sqlx::query_as::<_, Room>("SELECT * FROM rooms WHERE id = $1")
         .bind(room_id)
@@ -64,7 +63,8 @@ async fn create_room_token(
     }
     if matches!(room.room_kind.as_str(), "server" | "server_text") {
         return Err(AppError::BadRequest(
-            "LiveKit tokens can only be issued for direct chats, groups, or voice rooms".to_string(),
+            "LiveKit tokens can only be issued for direct chats, groups, or voice rooms"
+                .to_string(),
         ));
     }
 
@@ -111,11 +111,10 @@ async fn livekit_webhook(
         .livekit_api_key
         .clone()
         .ok_or_else(|| AppError::BadRequest("LiveKit API key is not configured".to_string()))?;
-    let api_secret = state
-        .config
-        .livekit_api_secret
-        .clone()
-        .ok_or_else(|| AppError::BadRequest("LiveKit API secret is not configured".to_string()))?;
+    let api_secret =
+        state.config.livekit_api_secret.clone().ok_or_else(|| {
+            AppError::BadRequest("LiveKit API secret is not configured".to_string())
+        })?;
 
     let authorization = headers
         .get(axum::http::header::AUTHORIZATION)

@@ -2,8 +2,8 @@ use axum::Router;
 
 mod auth;
 mod livekit;
-mod rooms;
 mod messages;
+mod rooms;
 mod users;
 
 pub fn routes() -> Router<crate::AppState> {

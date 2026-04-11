@@ -38,14 +38,20 @@ impl RateLimiter {
                 let now = Instant::now();
                 let mut guard = buckets.lock().await;
                 guard.retain(|_, entries| {
-                    entries.retain(|instant| now.duration_since(*instant) <= Duration::from_secs(300));
+                    entries
+                        .retain(|instant| now.duration_since(*instant) <= Duration::from_secs(300));
                     !entries.is_empty()
                 });
             }
         });
     }
 
-    async fn allow_via_redis(&self, key: &str, limit: usize, window: Duration) -> anyhow::Result<bool> {
+    async fn allow_via_redis(
+        &self,
+        key: &str,
+        limit: usize,
+        window: Duration,
+    ) -> anyhow::Result<bool> {
         let mut connection = self.redis_client.get_multiplexed_async_connection().await?;
         let count: i64 = connection.incr(key, 1).await?;
         if count == 1 {
@@ -78,7 +84,12 @@ impl RateLimiter {
         match self.allow_via_redis(&redis_key, limit, window).await {
             Ok(result) => result,
             Err(error) => {
-                tracing::warn!(?error, bucket, actor, "redis rate limit unavailable, using in-memory fallback");
+                tracing::warn!(
+                    ?error,
+                    bucket,
+                    actor,
+                    "redis rate limit unavailable, using in-memory fallback"
+                );
                 self.allow_via_memory(&redis_key, limit, window).await
             }
         }
@@ -90,7 +101,11 @@ fn resolve_actor(headers: &HeaderMap) -> String {
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(',').next())
-        .or_else(|| headers.get("x-real-ip").and_then(|value| value.to_str().ok()))
+        .or_else(|| {
+            headers
+                .get("x-real-ip")
+                .and_then(|value| value.to_str().ok())
+        })
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or("anonymous")

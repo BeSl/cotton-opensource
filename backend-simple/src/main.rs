@@ -1,5 +1,5 @@
-use std::net::SocketAddr;
 use cotton_backend::{build_app, config, init_tracing};
+use std::net::SocketAddr;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

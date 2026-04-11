@@ -18,10 +18,10 @@ use crate::{
     error::{AppError, Result},
     idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
-        DeleteMessageResponse, Message, MessageAttachment, MessagePage, MessagePageCursor,
-        MessageReceiptSummary, MessageSender, MessageWithSender, SendMessageRequest,
-        UpdateMessageRequest, UpdateReceiptsRequest, UploadedAttachmentResponse, WsEvent,
-        WsEventKind,
+        DeleteMessageResponse, Message, MessageAttachment, MessageContext, MessagePage,
+        MessagePageCursor, MessageReceiptSummary, MessageSender, MessageWithSender,
+        SendMessageRequest, UpdateMessageRequest, UpdateReceiptsRequest,
+        UploadedAttachmentResponse, WsEvent, WsEventKind,
     },
     AppState,
 };
@@ -29,10 +29,24 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/{room_id}", post(send_message).get(get_messages))
-        .route("/{room_id}/threads/{thread_root_message_id}", axum::routing::get(get_thread_messages))
-        .route("/{room_id}/{message_id}", axum::routing::patch(update_message).delete(delete_message))
+        .route("/{room_id}/search", axum::routing::get(search_messages))
+        .route(
+            "/{room_id}/context/{message_id}",
+            axum::routing::get(get_message_context),
+        )
+        .route(
+            "/{room_id}/threads/{thread_root_message_id}",
+            axum::routing::get(get_thread_messages),
+        )
+        .route(
+            "/{room_id}/{message_id}",
+            axum::routing::patch(update_message).delete(delete_message),
+        )
         .route("/{room_id}/attachments", post(upload_attachment))
-        .route("/{room_id}/receipts/delivered", post(mark_messages_delivered))
+        .route(
+            "/{room_id}/receipts/delivered",
+            post(mark_messages_delivered),
+        )
         .route("/{room_id}/receipts/read", post(mark_messages_read))
 }
 
@@ -46,6 +60,21 @@ struct MessageQuery {
     before_id: Option<Uuid>,
 }
 
+#[derive(Deserialize)]
+struct SearchMessagesQuery {
+    q: String,
+    #[serde(default = "default_search_limit")]
+    limit: i64,
+}
+
+#[derive(Deserialize)]
+struct MessageContextQuery {
+    #[serde(default = "default_context_before")]
+    before: i64,
+    #[serde(default = "default_context_after")]
+    after: i64,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct MessagePermissions {
     can_edit: bool,
@@ -56,9 +85,24 @@ fn default_limit() -> i64 {
     100
 }
 
+fn default_search_limit() -> i64 {
+    50
+}
+
+fn default_context_before() -> i64 {
+    18
+}
+
+fn default_context_after() -> i64 {
+    18
+}
+
 const MAX_PAGE_SIZE: i64 = 200;
 
-fn build_message_page(limit: i64, messages: Vec<MessageWithSender>) -> MessagePage<MessageWithSender> {
+fn build_message_page(
+    limit: i64,
+    messages: Vec<MessageWithSender>,
+) -> MessagePage<MessageWithSender> {
     let has_more = messages.len() as i64 >= limit;
     let next_cursor = messages.last().map(|message| MessagePageCursor {
         before_created_at: message.created_at,
@@ -237,16 +281,29 @@ fn validate_attachment(attachment: &MessageAttachment) -> Result<()> {
     let mime = attachment.mime_type.trim().to_lowercase();
 
     if attachment.url.trim().is_empty() || attachment.file_name.trim().is_empty() {
-        return Err(AppError::BadRequest("Attachment metadata is incomplete".to_string()));
+        return Err(AppError::BadRequest(
+            "Attachment metadata is incomplete".to_string(),
+        ));
     }
     if attachment.size_bytes <= 0 {
-        return Err(AppError::BadRequest("Attachment size must be positive".to_string()));
+        return Err(AppError::BadRequest(
+            "Attachment size must be positive".to_string(),
+        ));
     }
-    if kind != "image" && kind != "video" && kind != "audio" && kind != "voice_note" && kind != "file" {
-        return Err(AppError::BadRequest("Unsupported attachment type".to_string()));
+    if kind != "image"
+        && kind != "video"
+        && kind != "audio"
+        && kind != "voice_note"
+        && kind != "file"
+    {
+        return Err(AppError::BadRequest(
+            "Unsupported attachment type".to_string(),
+        ));
     }
     if kind == "voice_note" && !mime.starts_with("audio/") {
-        return Err(AppError::BadRequest("Voice notes must use an audio mime type".to_string()));
+        return Err(AppError::BadRequest(
+            "Voice notes must use an audio mime type".to_string(),
+        ));
     }
     Ok(())
 }
@@ -277,15 +334,19 @@ fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSe
             avatar_url: row.sender_avatar_url,
         },
         receipts: receipt,
-        reply_to: row.reply_to_message_id.map(|id| crate::models::MessageSummary {
-            id,
-            content: row.reply_to_content.unwrap_or_default(),
-            message_type: None,
-            attachments: Vec::new(),
-            created_at: row.reply_to_created_at.expect("reply_to_created_at present"),
-            sender_id: row.reply_to_sender_id.expect("reply_to_sender_id present"),
-            sender_display_name: row.reply_to_sender_display_name,
-        }),
+        reply_to: row
+            .reply_to_message_id
+            .map(|id| crate::models::MessageSummary {
+                id,
+                content: row.reply_to_content.unwrap_or_default(),
+                message_type: None,
+                attachments: Vec::new(),
+                created_at: row
+                    .reply_to_created_at
+                    .expect("reply_to_created_at present"),
+                sender_id: row.reply_to_sender_id.expect("reply_to_sender_id present"),
+                sender_display_name: row.reply_to_sender_display_name,
+            }),
         thread_root_message_id: row.thread_root_message_id,
     }
 }
@@ -307,20 +368,22 @@ fn receipt_map(rows: Vec<ReceiptRow>) -> HashMap<Uuid, MessageReceiptSummary> {
 }
 
 async fn room_member_ids(state: &AppState, room_id: Uuid) -> Result<Vec<Uuid>> {
-    Ok(sqlx::query_scalar::<_, Uuid>(
-        "SELECT user_id FROM room_members WHERE room_id = $1",
+    Ok(
+        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+            .bind(room_id)
+            .fetch_all(&state.db)
+            .await?,
     )
-    .bind(room_id)
-    .fetch_all(&state.db)
-    .await?)
 }
 
 async fn fetch_room_parent_server_id(state: &AppState, room_id: Uuid) -> Result<Option<Uuid>> {
-    Ok(sqlx::query_scalar::<_, Option<Uuid>>("SELECT server_id FROM rooms WHERE id = $1")
-        .bind(room_id)
-        .fetch_optional(&state.db)
-        .await?
-        .flatten())
+    Ok(
+        sqlx::query_scalar::<_, Option<Uuid>>("SELECT server_id FROM rooms WHERE id = $1")
+            .bind(room_id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten(),
+    )
 }
 
 async fn publish_room_updates_for_message_activity(state: &AppState, room_id: Uuid) -> Result<()> {
@@ -331,7 +394,11 @@ async fn publish_room_updates_for_message_activity(state: &AppState, room_id: Uu
     Ok(())
 }
 
-async fn publish_room_updated_for_user(state: &AppState, room_id: Uuid, user_id: Uuid) -> Result<()> {
+async fn publish_room_updated_for_user(
+    state: &AppState,
+    room_id: Uuid,
+    user_id: Uuid,
+) -> Result<()> {
     crate::api::rooms::publish_room_updated_event(state, room_id, &[user_id]).await
 }
 
@@ -397,8 +464,8 @@ async fn message_permissions(
     };
 
     let is_sender = row.sender_id == user_id;
-    let can_moderate = !row.is_direct
-        && (row.room_creator_id == user_id || server_creator_id == Some(user_id));
+    let can_moderate =
+        !row.is_direct && (row.room_creator_id == user_id || server_creator_id == Some(user_id));
 
     Ok(MessagePermissions {
         can_edit: is_sender,
@@ -450,7 +517,10 @@ async fn fetch_receipt_summaries(
     Ok(receipt_map(rows))
 }
 
-async fn fetch_messages_by_ids(state: &AppState, message_ids: &[Uuid]) -> Result<Vec<MessageWithSender>> {
+async fn fetch_messages_by_ids(
+    state: &AppState,
+    message_ids: &[Uuid],
+) -> Result<Vec<MessageWithSender>> {
     if message_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -493,12 +563,15 @@ async fn fetch_messages_by_ids(state: &AppState, message_ids: &[Uuid]) -> Result
     Ok(rows
         .into_iter()
         .map(|row| {
-            let receipt = receipts.get(&row.id).cloned().unwrap_or(MessageReceiptSummary {
-                message_id: row.id,
-                total_recipients: 0,
-                delivered_count: 0,
-                read_count: 0,
-            });
+            let receipt = receipts
+                .get(&row.id)
+                .cloned()
+                .unwrap_or(MessageReceiptSummary {
+                    message_id: row.id,
+                    total_recipients: 0,
+                    delivered_count: 0,
+                    read_count: 0,
+                });
             map_message(row, receipt)
         })
         .collect())
@@ -565,18 +638,195 @@ async fn fetch_room_messages(
     Ok(rows
         .into_iter()
         .map(|row| {
-            let receipt = receipts.get(&row.id).cloned().unwrap_or(MessageReceiptSummary {
-                message_id: row.id,
-                total_recipients: 0,
-                delivered_count: 0,
-                read_count: 0,
-            });
+            let receipt = receipts
+                .get(&row.id)
+                .cloned()
+                .unwrap_or(MessageReceiptSummary {
+                    message_id: row.id,
+                    total_recipients: 0,
+                    delivered_count: 0,
+                    read_count: 0,
+                });
             map_message(row, receipt)
         })
         .collect())
 }
 
-async fn broadcast_receipt_updates(state: &AppState, room_id: Uuid, message_ids: &[Uuid]) -> Result<()> {
+async fn search_room_messages(
+    state: &AppState,
+    room_id: Uuid,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<MessageWithSender>> {
+    let pattern = format!("%{}%", query.trim().to_lowercase());
+    let rows = sqlx::query_as::<_, MessageRow>(
+        r#"
+        SELECT
+            m.id,
+            m.room_id,
+            m.sender_id,
+            m.content,
+            m.message_type,
+            m.attachments,
+            m.created_at,
+            m.updated_at,
+            m.deleted_at,
+            u.username AS sender_username,
+            u.display_name AS sender_display_name,
+            u.avatar_url AS sender_avatar_url,
+            parent.id AS reply_to_message_id,
+            parent.content AS reply_to_content,
+            parent.created_at AS reply_to_created_at,
+            parent.sender_id AS reply_to_sender_id,
+            parent_sender.display_name AS reply_to_sender_display_name,
+            m.thread_root_message_id
+        FROM messages m
+        INNER JOIN users u ON u.id = m.sender_id
+        LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
+        LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
+        WHERE m.room_id = $1
+          AND (
+            LOWER(m.content) LIKE $2
+            OR EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(COALESCE(m.attachments, '[]'::jsonb)) AS attachment
+                WHERE LOWER(COALESCE(attachment->>'file_name', '')) LIKE $2
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM messages reply_source
+                WHERE reply_source.id = m.reply_to_message_id
+                  AND LOWER(reply_source.content) LIKE $2
+            )
+          )
+        ORDER BY m.created_at DESC, m.id DESC
+        LIMIT $3
+        "#,
+    )
+    .bind(room_id)
+    .bind(pattern)
+    .bind(limit.clamp(1, MAX_PAGE_SIZE))
+    .fetch_all(&state.db)
+    .await?;
+
+    let message_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let receipts = fetch_receipt_summaries(state, &message_ids).await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let receipt = receipts
+                .get(&row.id)
+                .cloned()
+                .unwrap_or(MessageReceiptSummary {
+                    message_id: row.id,
+                    total_recipients: 0,
+                    delivered_count: 0,
+                    read_count: 0,
+                });
+            map_message(row, receipt)
+        })
+        .collect())
+}
+
+async fn fetch_message_context(
+    state: &AppState,
+    room_id: Uuid,
+    message_id: Uuid,
+    before: i64,
+    after: i64,
+) -> Result<MessageContext<MessageWithSender>> {
+    let anchor = sqlx::query_as::<_, (DateTime<Utc>, Uuid)>(
+        r#"
+        SELECT created_at, id
+        FROM messages
+        WHERE id = $1 AND room_id = $2
+        "#,
+    )
+    .bind(message_id)
+    .bind(room_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Message not found".to_string()))?;
+
+    let before_rows = fetch_room_messages(
+        state,
+        room_id,
+        before.clamp(0, MAX_PAGE_SIZE),
+        Some(anchor.0),
+        Some(anchor.1),
+        None,
+    )
+    .await?;
+
+    let anchor_and_after_rows = sqlx::query_as::<_, MessageRow>(
+        r#"
+        SELECT
+            m.id,
+            m.room_id,
+            m.sender_id,
+            m.content,
+            m.message_type,
+            m.attachments,
+            m.created_at,
+            m.updated_at,
+            m.deleted_at,
+            u.username AS sender_username,
+            u.display_name AS sender_display_name,
+            u.avatar_url AS sender_avatar_url,
+            parent.id AS reply_to_message_id,
+            parent.content AS reply_to_content,
+            parent.created_at AS reply_to_created_at,
+            parent.sender_id AS reply_to_sender_id,
+            parent_sender.display_name AS reply_to_sender_display_name,
+            m.thread_root_message_id
+        FROM messages m
+        INNER JOIN users u ON u.id = m.sender_id
+        LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
+        LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
+        WHERE m.room_id = $1
+          AND (m.created_at, m.id) >= ($2, $3)
+        ORDER BY m.created_at ASC, m.id ASC
+        LIMIT $4
+        "#,
+    )
+    .bind(room_id)
+    .bind(anchor.0)
+    .bind(anchor.1)
+    .bind(after.clamp(0, MAX_PAGE_SIZE) + 1)
+    .fetch_all(&state.db)
+    .await?;
+
+    let before_rows = before_rows.into_iter().rev().collect::<Vec<_>>();
+    let mut message_ids: Vec<Uuid> = before_rows.iter().map(|row| row.id).collect();
+    message_ids.extend(anchor_and_after_rows.iter().map(|row| row.id));
+    let receipts = fetch_receipt_summaries(state, &message_ids).await?;
+
+    let mut items = before_rows;
+    items.extend(anchor_and_after_rows.into_iter().map(|row| {
+        let receipt = receipts
+            .get(&row.id)
+            .cloned()
+            .unwrap_or(MessageReceiptSummary {
+                message_id: row.id,
+                total_recipients: 0,
+                delivered_count: 0,
+                read_count: 0,
+            });
+        map_message(row, receipt)
+    }));
+
+    Ok(MessageContext {
+        items,
+        anchor_message_id: message_id,
+    })
+}
+
+async fn broadcast_receipt_updates(
+    state: &AppState,
+    room_id: Uuid,
+    message_ids: &[Uuid],
+) -> Result<()> {
     let summaries = fetch_receipt_summaries(state, message_ids).await?;
     let member_ids = room_member_ids(state, room_id).await?;
 
@@ -634,7 +884,9 @@ async fn send_message(
         return Err(AppError::BadRequest("Message is too large".to_string()));
     }
     if attachments.len() > 8 {
-        return Err(AppError::BadRequest("Too many attachments in one message".to_string()));
+        return Err(AppError::BadRequest(
+            "Too many attachments in one message".to_string(),
+        ));
     }
     for attachment in &attachments {
         validate_attachment(attachment)?;
@@ -655,12 +907,11 @@ async fn send_message(
 
     let mut thread_root_message_id = None;
     if let Some(reply_to_message_id) = req.reply_to_message_id {
-        let reply_room_id = sqlx::query_scalar::<_, Uuid>(
-            "SELECT room_id FROM messages WHERE id = $1",
-        )
-        .bind(reply_to_message_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let reply_room_id =
+            sqlx::query_scalar::<_, Uuid>("SELECT room_id FROM messages WHERE id = $1")
+                .bind(reply_to_message_id)
+                .fetch_optional(&mut *tx)
+                .await?;
 
         match reply_room_id {
             Some(existing_room_id) if existing_room_id == room_id => {
@@ -678,9 +929,7 @@ async fn send_message(
                     "Reply target belongs to another room".to_string(),
                 ))
             }
-            None => {
-                return Err(AppError::NotFound("Reply target not found".to_string()))
-            }
+            None => return Err(AppError::NotFound("Reply target not found".to_string())),
         }
     }
 
@@ -781,7 +1030,9 @@ async fn update_message(
     ensure_room_member(&state, room_id, user_id).await?;
     let permissions = message_permissions(&state, room_id, message_id, user_id).await?;
     if !permissions.can_edit {
-        return Err(AppError::Auth("Only the sender can edit this message".to_string()));
+        return Err(AppError::Auth(
+            "Only the sender can edit this message".to_string(),
+        ));
     }
     let content = req.content.trim();
     if content.is_empty() {
@@ -847,7 +1098,7 @@ async fn delete_message(
     State(state): State<AppState>,
     AuthUser(user_id): AuthUser,
     Path((room_id, message_id)): Path<(Uuid, Uuid)>,
- ) -> Result<Json<DeleteMessageResponse>> {
+) -> Result<Json<DeleteMessageResponse>> {
     ensure_room_member(&state, room_id, user_id).await?;
     let permissions = message_permissions(&state, room_id, message_id, user_id).await?;
     if !permissions.can_delete_for_all {
@@ -958,17 +1209,20 @@ async fn upload_attachment(
             return Err(AppError::BadRequest("Uploaded file is empty".to_string()));
         }
         if data.len() > state.config.max_upload_size {
-            return Err(AppError::BadRequest("Uploaded file is too large".to_string()));
+            return Err(AppError::BadRequest(
+                "Uploaded file is too large".to_string(),
+            ));
         }
 
         let kind = normalize_upload_kind(requested_kind.as_deref(), &file_name, &mime_type)?;
-        let extension = extension_from_filename(&file_name).unwrap_or_else(|| match kind.as_str() {
-            "image" => "jpg".to_string(),
-            "video" => "mp4".to_string(),
-            "audio" => "mp3".to_string(),
-            "voice_note" => "ogg".to_string(),
-            _ => "bin".to_string(),
-        });
+        let extension =
+            extension_from_filename(&file_name).unwrap_or_else(|| match kind.as_str() {
+                "image" => "jpg".to_string(),
+                "video" => "mp4".to_string(),
+                "audio" => "mp3".to_string(),
+                "voice_note" => "ogg".to_string(),
+                _ => "bin".to_string(),
+            });
 
         if !is_allowed_upload(&kind, &mime_type, &extension) {
             return Err(AppError::BadRequest(
@@ -991,7 +1245,9 @@ async fn upload_attachment(
         let mut file = tokio::fs::File::create(&path)
             .await
             .map_err(|_| AppError::Internal)?;
-        file.write_all(&data).await.map_err(|_| AppError::Internal)?;
+        file.write_all(&data)
+            .await
+            .map_err(|_| AppError::Internal)?;
 
         let attachment = MessageAttachment {
             id: attachment_id,
@@ -1026,6 +1282,45 @@ async fn get_messages(
     )
     .await?;
     Ok(Json(build_message_page(limit, messages)))
+}
+
+async fn search_messages(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path(room_id): Path<Uuid>,
+    Query(query): Query<SearchMessagesQuery>,
+) -> Result<Json<MessagePage<MessageWithSender>>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    let search = query.q.trim();
+    if search.is_empty() {
+        return Ok(Json(MessagePage {
+            items: Vec::new(),
+            limit: query.limit.clamp(1, MAX_PAGE_SIZE),
+            has_more: false,
+            next_cursor: None,
+        }));
+    }
+
+    let limit = query.limit.clamp(1, MAX_PAGE_SIZE);
+    let items = search_room_messages(&state, room_id, search, limit).await?;
+    Ok(Json(MessagePage {
+        items,
+        limit,
+        has_more: false,
+        next_cursor: None,
+    }))
+}
+
+async fn get_message_context(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path((room_id, message_id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<MessageContextQuery>,
+) -> Result<Json<MessageContext<MessageWithSender>>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    let context =
+        fetch_message_context(&state, room_id, message_id, query.before, query.after).await?;
+    Ok(Json(context))
 }
 
 async fn get_thread_messages(
@@ -1235,11 +1530,12 @@ async fn mark_messages_read(
     .execute(&mut *tx)
     .await?;
 
-    if let Some(server_id) = sqlx::query_scalar::<_, Option<Uuid>>("SELECT server_id FROM rooms WHERE id = $1")
-        .bind(room_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .flatten()
+    if let Some(server_id) =
+        sqlx::query_scalar::<_, Option<Uuid>>("SELECT server_id FROM rooms WHERE id = $1")
+            .bind(room_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten()
     {
         sqlx::query(
             r#"

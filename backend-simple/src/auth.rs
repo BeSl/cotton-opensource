@@ -20,7 +20,7 @@ pub struct Claims {
 pub fn hash_password(password: &str) -> Result<String, AppError> {
     let salt = SaltString::generate(&mut OsRng);
     let argon2 = Argon2::default();
-    
+
     argon2
         .hash_password(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())
@@ -68,7 +68,10 @@ pub struct AuthUser(pub Uuid);
 impl FromRequestParts<crate::AppState> for AuthUser {
     type Rejection = AppError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &crate::AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &crate::AppState,
+    ) -> Result<Self, Self::Rejection> {
         let auth_header = parts
             .headers
             .get(header::AUTHORIZATION)
@@ -81,8 +84,8 @@ impl FromRequestParts<crate::AppState> for AuthUser {
 
         let claims = verify_token(bearer, &state.config.jwt_secret)?;
 
-        let user_id =
-            Uuid::parse_str(&claims.sub).map_err(|_| AppError::Auth("Invalid user ID".to_string()))?;
+        let user_id = Uuid::parse_str(&claims.sub)
+            .map_err(|_| AppError::Auth("Invalid user ID".to_string()))?;
 
         Ok(AuthUser(user_id))
     }

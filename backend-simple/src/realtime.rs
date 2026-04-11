@@ -5,7 +5,10 @@ use tokio::sync::{mpsc, RwLock};
 use tokio_stream::StreamExt;
 use uuid::Uuid;
 
-use crate::{config::Config, models::{PresenceEvent, VoiceEvent, WsEvent}};
+use crate::{
+    config::Config,
+    models::{PresenceEvent, VoiceEvent, WsEvent},
+};
 
 #[derive(Default)]
 pub struct SessionRegistry {
@@ -149,7 +152,8 @@ impl RealtimeBus {
         let state_key = self.voice_state_key(room_id, user_id);
         let _: usize = connection.srem(&members_key, user_id.to_string()).await?;
         let _: usize = connection.del(&state_key).await?;
-        self.voice_snapshot(room_id, user_id, false, false, None, source).await
+        self.voice_snapshot(room_id, user_id, false, false, None, source)
+            .await
     }
 
     pub async fn voice_snapshot(
@@ -163,7 +167,8 @@ impl RealtimeBus {
     ) -> anyhow::Result<VoiceEvent> {
         let mut connection = self.connection().await?;
         let members_key = self.voice_members_key(room_id);
-        let participant_ids: Vec<String> = connection.smembers(&members_key).await.unwrap_or_default();
+        let participant_ids: Vec<String> =
+            connection.smembers(&members_key).await.unwrap_or_default();
         let participant_user_ids = participant_ids
             .into_iter()
             .filter_map(|value| Uuid::parse_str(&value).ok())

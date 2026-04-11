@@ -42,7 +42,9 @@ fn integration_config() -> Option<Config> {
 }
 
 async fn response_json(response: axum::response::Response) -> Value {
-    let bytes = to_bytes(response.into_body(), usize::MAX).await.expect("body bytes");
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body bytes");
     serde_json::from_slice(&bytes).expect("json body")
 }
 
@@ -95,7 +97,12 @@ async fn register_user(client: &Client, base_url: &str, username: &str) -> (Stri
     )
 }
 
-async fn create_direct_room(client: &Client, base_url: &str, token: &str, target_user_id: &str) -> Value {
+async fn create_direct_room(
+    client: &Client,
+    base_url: &str,
+    token: &str,
+    target_user_id: &str,
+) -> Value {
     let body = json!({ "user_id": target_user_id }).to_string();
     let response = client
         .post(format!("{base_url}/api/v1/rooms/direct"))
@@ -110,7 +117,13 @@ async fn create_direct_room(client: &Client, base_url: &str, token: &str, target
     serde_json::from_str::<Value>(&response.text().await.expect("room text")).expect("room json")
 }
 
-async fn send_message(client: &Client, base_url: &str, token: &str, room_id: &str, content: &str) -> Value {
+async fn send_message(
+    client: &Client,
+    base_url: &str,
+    token: &str,
+    room_id: &str,
+    content: &str,
+) -> Value {
     let body = json!({
         "content": content,
         "message_type": "text"
@@ -126,7 +139,8 @@ async fn send_message(client: &Client, base_url: &str, token: &str, room_id: &st
         .expect("send message");
 
     assert_eq!(response.status(), StatusCode::OK);
-    serde_json::from_str::<Value>(&response.text().await.expect("message text")).expect("message json")
+    serde_json::from_str::<Value>(&response.text().await.expect("message text"))
+        .expect("message json")
 }
 
 async fn get_message_page(client: &Client, base_url: &str, token: &str, room_id: &str) -> Value {
@@ -143,7 +157,9 @@ async fn get_message_page(client: &Client, base_url: &str, token: &str, room_id:
 }
 
 async fn read_ws_event_until<F>(
-    socket: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    socket: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
     predicate: F,
 ) -> Value
 where
@@ -182,14 +198,24 @@ async fn health_and_ready_endpoints_report_status() {
 
     let health = app
         .clone()
-        .oneshot(Request::builder().uri("/health").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .expect("health response");
     assert_eq!(health.status(), StatusCode::OK);
     assert_eq!(response_json(health).await, json!({ "status": "ok" }));
 
     let ready = app
-        .oneshot(Request::builder().uri("/ready").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/ready")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .expect("ready response");
     assert_eq!(ready.status(), StatusCode::OK);
@@ -272,10 +298,18 @@ async fn receipts_and_websocket_events_follow_expected_contract() {
     let server = spawn_test_server().await;
     let client = Client::new();
 
-    let (alice_token, alice_user) =
-        register_user(&client, &server.base_url, &format!("alice-{}", uuid::Uuid::new_v4().simple())).await;
-    let (bob_token, bob_user) =
-        register_user(&client, &server.base_url, &format!("bob-{}", uuid::Uuid::new_v4().simple())).await;
+    let (alice_token, alice_user) = register_user(
+        &client,
+        &server.base_url,
+        &format!("alice-{}", uuid::Uuid::new_v4().simple()),
+    )
+    .await;
+    let (bob_token, bob_user) = register_user(
+        &client,
+        &server.base_url,
+        &format!("bob-{}", uuid::Uuid::new_v4().simple()),
+    )
+    .await;
     let room = create_direct_room(
         &client,
         &server.base_url,
@@ -303,7 +337,8 @@ async fn receipts_and_websocket_events_follow_expected_contract() {
         .await
         .expect("send typing command");
 
-    let typing_event = read_ws_event_until(&mut alice_ws, |payload| payload["kind"] == "typing.updated").await;
+    let typing_event =
+        read_ws_event_until(&mut alice_ws, |payload| payload["kind"] == "typing.updated").await;
     assert_eq!(typing_event["typing"]["room_id"], room_id);
     assert_eq!(
         typing_event["typing"]["user_id"],
@@ -311,7 +346,14 @@ async fn receipts_and_websocket_events_follow_expected_contract() {
     );
     assert_eq!(typing_event["typing"]["is_typing"], true);
 
-    let message = send_message(&client, &server.base_url, &alice_token, room_id, "Hello Bob").await;
+    let message = send_message(
+        &client,
+        &server.base_url,
+        &alice_token,
+        room_id,
+        "Hello Bob",
+    )
+    .await;
     let message_id = message["id"].as_str().expect("message id");
 
     let initial_page = get_message_page(&client, &server.base_url, &bob_token, room_id).await;
@@ -324,7 +366,10 @@ async fn receipts_and_websocket_events_follow_expected_contract() {
     assert!(initial_page.get("next_cursor").is_some());
 
     let delivered_response = client
-        .post(format!("{}/api/v1/messages/{}/receipts/delivered", server.base_url, room_id))
+        .post(format!(
+            "{}/api/v1/messages/{}/receipts/delivered",
+            server.base_url, room_id
+        ))
         .bearer_auth(&bob_token)
         .header("content-type", "application/json")
         .body(json!({ "message_ids": [message_id, message_id] }).to_string())
@@ -343,7 +388,10 @@ async fn receipts_and_websocket_events_follow_expected_contract() {
     assert_eq!(delivered_event["receipt"]["read_count"], 0);
 
     let read_response = client
-        .post(format!("{}/api/v1/messages/{}/receipts/read", server.base_url, room_id))
+        .post(format!(
+            "{}/api/v1/messages/{}/receipts/read",
+            server.base_url, room_id
+        ))
         .bearer_auth(&bob_token)
         .header("content-type", "application/json")
         .body(json!({ "message_ids": [message_id] }).to_string())
@@ -361,7 +409,10 @@ async fn receipts_and_websocket_events_follow_expected_contract() {
     assert_eq!(read_event["receipt"]["delivered_count"], 1);
 
     let after_read_page = get_message_page(&client, &server.base_url, &bob_token, room_id).await;
-    assert_eq!(after_read_page["items"][0]["receipts"]["delivered_count"], 1);
+    assert_eq!(
+        after_read_page["items"][0]["receipts"]["delivered_count"],
+        1
+    );
     assert_eq!(after_read_page["items"][0]["receipts"]["read_count"], 1);
 
     let _ = alice_user;

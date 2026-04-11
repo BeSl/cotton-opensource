@@ -1,4 +1,4 @@
-import { Ellipsis, Mic, MicOff, Phone, PhoneOff, Search, ShieldCheck } from "lucide-react";
+import { Phone, PhoneOff, Pin, Search, ShieldCheck, Trash2 } from "lucide-react";
 import type { ChatPreview } from "../types/chat";
 import styles from "./ChatHeader.module.scss";
 
@@ -6,26 +6,28 @@ export function ChatHeader({
   chat,
   statusLabel,
   isOnline,
+  isSearchOpen,
+  isPinned,
   onStartCall,
   onLeaveCall,
-  onToggleMute,
   onOpenProfile,
   onOpenSearch,
-  onOpenActions,
+  onPinRoom,
+  onDeleteRoom,
   isInCall,
-  isMuted,
 }: {
   chat: ChatPreview;
   statusLabel: string | null;
   isOnline: boolean;
+  isSearchOpen?: boolean;
+  isPinned?: boolean;
   onStartCall: () => void;
   onLeaveCall: () => void;
-  onToggleMute: () => void;
   onOpenProfile: () => void;
   onOpenSearch: () => void;
-  onOpenActions: () => void;
+  onPinRoom?: () => void;
+  onDeleteRoom?: () => void;
   isInCall: boolean;
-  isMuted: boolean;
 }) {
   return (
     <header className={styles.header}>
@@ -43,7 +45,11 @@ export function ChatHeader({
       </button>
 
       <div className={`${styles.content} ${styles.actions}`}>
-        <button type="button" onClick={onOpenSearch} className={styles.iconButton}>
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          className={`${styles.iconButton} ${isSearchOpen ? styles.iconButtonActive : ""}`}
+        >
           <Search size={18} strokeWidth={2.05} />
         </button>
         <button
@@ -53,18 +59,16 @@ export function ChatHeader({
         >
           {isInCall ? <PhoneOff size={17} strokeWidth={2} /> : <Phone size={17} strokeWidth={2} />}
         </button>
-        <button
-          onClick={onToggleMute}
-          className={styles.iconButton}
-          aria-label={isMuted ? "Unmute" : "Mute"}
-          disabled={!isInCall}
-        >
-          {isMuted ? <MicOff size={17} strokeWidth={2} /> : <Mic size={17} strokeWidth={2} />}
-        </button>
-        <div className={styles.divider} />
-        <button type="button" onClick={onOpenActions} className={styles.iconButton}>
-          <Ellipsis size={18} strokeWidth={2.2} />
-        </button>
+        {onPinRoom ? (
+          <button type="button" onClick={onPinRoom} className={styles.iconButton} aria-label={isPinned ? "Unpin chat" : "Pin chat"}>
+            <Pin size={17} strokeWidth={2} className={isPinned ? "fill-current" : ""} />
+          </button>
+        ) : null}
+        {onDeleteRoom ? (
+          <button type="button" onClick={onDeleteRoom} className={`${styles.iconButton} ${styles.iconButtonDanger}`} aria-label="Delete chat">
+            <Trash2 size={17} strokeWidth={2} />
+          </button>
+        ) : null}
       </div>
     </header>
   );

@@ -332,6 +332,8 @@ export default function App() {
             />
             <ChatWorkspace
               chat={selectedChat ?? null}
+              token={token}
+              currentUserId={currentUser.id}
               headerStatusLabel={headerStatusLabel}
               messages={selectedMessages}
               composerValue={composerValue}
@@ -385,7 +387,6 @@ export default function App() {
                 void openUserProfile(selectedChat.contact.id);
               }}
               onOpenUserProfile={(username) => void openUserProfileByUsername(username)}
-              onEditRoom={!selectedRoom?.is_direct ? () => setEditRoomOpen(true) : undefined}
               onPinRoom={selectedRoom ? () => void setChatPinned(selectedRoom.id, !(selectedRoom.is_pinned ?? false)) : undefined}
               onDeleteRoom={
                 selectedRoom

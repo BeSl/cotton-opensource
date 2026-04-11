@@ -23,8 +23,14 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", post(create_room).get(list_rooms))
         .route("/direct", post(create_direct_room))
-        .route("/{room_id}", get(get_room).patch(update_room).delete(delete_room))
-        .route("/{room_id}/pin", post(set_room_pinned).patch(set_room_pinned))
+        .route(
+            "/{room_id}",
+            get(get_room).patch(update_room).delete(delete_room),
+        )
+        .route(
+            "/{room_id}/pin",
+            post(set_room_pinned).patch(set_room_pinned),
+        )
         .route("/{room_id}/members", post(add_room_members))
         .route("/{room_id}/join", post(join_room))
 }
@@ -119,7 +125,10 @@ async fn fetch_server_channel_ids(state: &AppState, server_id: Uuid) -> Result<V
     .await?)
 }
 
-async fn fetch_room_participants(state: &AppState, room_id: Uuid) -> Result<Vec<RoomMemberProfile>> {
+async fn fetch_room_participants(
+    state: &AppState,
+    room_id: Uuid,
+) -> Result<Vec<RoomMemberProfile>> {
     Ok(sqlx::query_as::<_, RoomMemberProfile>(
         r#"
         SELECT u.id, u.username, u.display_name, u.avatar_url
@@ -134,7 +143,11 @@ async fn fetch_room_participants(state: &AppState, room_id: Uuid) -> Result<Vec<
     .await?)
 }
 
-async fn fetch_room_summary_for_user(state: &AppState, user_id: Uuid, room_id: Uuid) -> Result<RoomSummary> {
+async fn fetch_room_summary_for_user(
+    state: &AppState,
+    user_id: Uuid,
+    room_id: Uuid,
+) -> Result<RoomSummary> {
     let mut room = fetch_room_summaries(state, user_id, None)
         .await?
         .into_iter()
@@ -283,8 +296,13 @@ async fn create_room(
     Json(req): Json<CreateRoomRequest>,
 ) -> Result<Json<RoomSummary>> {
     let idempotency_key = extract_idempotency_key(&headers)?;
-    if let Some(existing) =
-        load_idempotent_response::<RoomSummary>(&state, user_id, "create_room", idempotency_key.as_deref()).await?
+    if let Some(existing) = load_idempotent_response::<RoomSummary>(
+        &state,
+        user_id,
+        "create_room",
+        idempotency_key.as_deref(),
+    )
+    .await?
     {
         return Ok(Json(existing));
     }
@@ -292,7 +310,10 @@ async fn create_room(
     if name.is_empty() {
         return Err(AppError::BadRequest("Room name is required".to_string()));
     }
-    let room_kind = req.room_kind.as_deref().unwrap_or(if req.is_direct { "dm" } else { "group" });
+    let room_kind = req
+        .room_kind
+        .as_deref()
+        .unwrap_or(if req.is_direct { "dm" } else { "group" });
     let server_id = req.server_id;
     let icon_url = req
         .icon_url
@@ -301,15 +322,22 @@ async fn create_room(
         .filter(|value| !value.is_empty());
 
     if req.is_direct && room_kind != "dm" {
-        return Err(AppError::BadRequest("Direct chats must use dm room kind".to_string()));
+        return Err(AppError::BadRequest(
+            "Direct chats must use dm room kind".to_string(),
+        ));
     }
 
-    if !matches!(room_kind, "group" | "server" | "server_text" | "server_voice" | "dm") {
+    if !matches!(
+        room_kind,
+        "group" | "server" | "server_text" | "server_voice" | "dm"
+    ) {
         return Err(AppError::BadRequest("Unsupported room kind".to_string()));
     }
 
     if matches!(room_kind, "server_text" | "server_voice") && server_id.is_none() {
-        return Err(AppError::BadRequest("Server channels require server_id".to_string()));
+        return Err(AppError::BadRequest(
+            "Server channels require server_id".to_string(),
+        ));
     }
 
     let room_id = Uuid::new_v4();
@@ -328,10 +356,14 @@ async fn create_room(
             .ok_or_else(|| AppError::NotFound("Parent server not found".to_string()))?;
 
         if parent_server.room_kind != "server" {
-            return Err(AppError::BadRequest("Channels can only be created inside a server".to_string()));
+            return Err(AppError::BadRequest(
+                "Channels can only be created inside a server".to_string(),
+            ));
         }
         if parent_server.creator_id != user_id {
-            return Err(AppError::Auth("Only the server creator can create channels".to_string()));
+            return Err(AppError::Auth(
+                "Only the server creator can create channels".to_string(),
+            ));
         }
 
         sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
@@ -396,13 +428,11 @@ async fn create_room(
     } else {
         vec![user_id]
     };
-    sqlx::query(
-        "INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NOW())",
-    )
-    .bind(room_id)
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("INSERT INTO room_members (room_id, user_id, last_read_at) VALUES ($1, $2, NOW())")
+        .bind(room_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
 
     for member_id in member_ids {
         sqlx::query(
@@ -472,7 +502,14 @@ async fn create_room(
         }
     }
     let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;
-    store_idempotent_response(&state, user_id, "create_room", idempotency_key.as_deref(), &response).await?;
+    store_idempotent_response(
+        &state,
+        user_id,
+        "create_room",
+        idempotency_key.as_deref(),
+        &response,
+    )
+    .await?;
     Ok(Json(response))
 }
 
@@ -481,7 +518,9 @@ async fn list_rooms(
     AuthUser(user_id): AuthUser,
     Query(query): Query<RoomQuery>,
 ) -> Result<Json<Vec<RoomSummary>>> {
-    Ok(Json(fetch_room_summaries(&state, user_id, query.q.as_deref()).await?))
+    Ok(Json(
+        fetch_room_summaries(&state, user_id, query.q.as_deref()).await?,
+    ))
 }
 
 async fn get_room(
@@ -489,7 +528,9 @@ async fn get_room(
     AuthUser(user_id): AuthUser,
     Path(room_id): Path<Uuid>,
 ) -> Result<Json<RoomSummary>> {
-    Ok(Json(fetch_room_summary_for_user(&state, user_id, room_id).await?))
+    Ok(Json(
+        fetch_room_summary_for_user(&state, user_id, room_id).await?,
+    ))
 }
 
 async fn create_direct_room(
@@ -515,12 +556,11 @@ async fn create_direct_room(
         ));
     }
 
-    let target_exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)",
-    )
-    .bind(req.user_id)
-    .fetch_one(&state.db)
-    .await?;
+    let target_exists =
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+            .bind(req.user_id)
+            .fetch_one(&state.db)
+            .await?;
 
     if !target_exists {
         return Err(AppError::NotFound("User not found".to_string()));
@@ -559,12 +599,10 @@ async fn create_direct_room(
         .execute(&mut *tx)
         .await?;
 
-        sqlx::query(
-            "UPDATE rooms SET room_kind = 'dm', position = 0 WHERE id = $1",
-        )
-        .bind(room_id)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("UPDATE rooms SET room_kind = 'dm', position = 0 WHERE id = $1")
+            .bind(room_id)
+            .execute(&mut *tx)
+            .await?;
 
         sqlx::query(
             r#"
@@ -608,7 +646,9 @@ async fn join_room(
         .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
 
     if room.is_direct {
-        return Err(AppError::BadRequest("Direct chats cannot be joined".to_string()));
+        return Err(AppError::BadRequest(
+            "Direct chats cannot be joined".to_string(),
+        ));
     }
     if room.server_id.is_some() {
         return Err(AppError::BadRequest(
@@ -651,8 +691,13 @@ async fn update_room(
     Json(req): Json<UpdateRoomRequest>,
 ) -> Result<Json<RoomSummary>> {
     let idempotency_key = extract_idempotency_key(&headers)?;
-    if let Some(existing) =
-        load_idempotent_response::<RoomSummary>(&state, user_id, "update_room", idempotency_key.as_deref()).await?
+    if let Some(existing) = load_idempotent_response::<RoomSummary>(
+        &state,
+        user_id,
+        "update_room",
+        idempotency_key.as_deref(),
+    )
+    .await?
     {
         return Ok(Json(existing));
     }
@@ -663,10 +708,11 @@ async fn update_room(
         .ok_or_else(|| AppError::NotFound("Chat not found".to_string()))?;
 
     if room.server_id.is_some() {
-        let parent_creator_id = sqlx::query_scalar::<_, Uuid>("SELECT creator_id FROM rooms WHERE id = $1")
-            .bind(room.server_id)
-            .fetch_one(&state.db)
-            .await?;
+        let parent_creator_id =
+            sqlx::query_scalar::<_, Uuid>("SELECT creator_id FROM rooms WHERE id = $1")
+                .bind(room.server_id)
+                .fetch_one(&state.db)
+                .await?;
         if parent_creator_id != user_id {
             return Err(AppError::Auth(
                 "Only the server creator can edit channels".to_string(),
@@ -720,12 +766,20 @@ async fn update_room(
     tx.commit().await?;
 
     let summary = fetch_room_summary_for_user(&state, user_id, room_id).await?;
-    let member_ids = sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
-        .bind(room_id)
-        .fetch_all(&state.db)
-        .await?;
+    let member_ids =
+        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+            .bind(room_id)
+            .fetch_all(&state.db)
+            .await?;
     publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
-    store_idempotent_response(&state, user_id, "update_room", idempotency_key.as_deref(), &summary).await?;
+    store_idempotent_response(
+        &state,
+        user_id,
+        "update_room",
+        idempotency_key.as_deref(),
+        &summary,
+    )
+    .await?;
 
     Ok(Json(summary))
 }
@@ -777,10 +831,11 @@ async fn delete_room(
         .await?
         .ok_or_else(|| AppError::NotFound("Chat not found".to_string()))?;
 
-    let member_ids = sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
-        .bind(room_id)
-        .fetch_all(&state.db)
-        .await?;
+    let member_ids =
+        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+            .bind(room_id)
+            .fetch_all(&state.db)
+            .await?;
     let affected_room_ids = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM rooms WHERE id = $1 OR server_id = $1 ORDER BY created_at ASC",
     )
@@ -815,12 +870,11 @@ async fn delete_room(
                 .await?;
         }
 
-        let remaining_members = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM room_members WHERE room_id = $1",
-        )
-        .bind(room_id)
-        .fetch_one(&state.db)
-        .await?;
+        let remaining_members =
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM room_members WHERE room_id = $1")
+                .bind(room_id)
+                .fetch_one(&state.db)
+                .await?;
 
         if remaining_members == 0 {
             sqlx::query("DELETE FROM rooms WHERE id = $1")
@@ -940,10 +994,11 @@ async fn add_room_members(
         Vec::new()
     };
     for member_id in &member_ids {
-        let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
-            .bind(member_id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let exists =
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+                .bind(member_id)
+                .fetch_one(&mut *tx)
+                .await?;
         if !exists {
             return Err(AppError::NotFound("User not found".to_string()));
         }
@@ -973,10 +1028,11 @@ async fn add_room_members(
         .await?;
     tx.commit().await?;
 
-    let member_ids = sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
-        .bind(room_id)
-        .fetch_all(&state.db)
-        .await?;
+    let member_ids =
+        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+            .bind(room_id)
+            .fetch_all(&state.db)
+            .await?;
     publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
     if room.room_kind == "server" {
         for child_room_id in fetch_server_channel_ids(&state, room_id).await? {

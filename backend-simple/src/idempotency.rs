@@ -21,10 +21,14 @@ pub fn extract_idempotency_key(headers: &HeaderMap) -> Result<Option<String>> {
         .to_string();
 
     if key.is_empty() {
-        return Err(AppError::BadRequest("Idempotency key cannot be empty".to_string()));
+        return Err(AppError::BadRequest(
+            "Idempotency key cannot be empty".to_string(),
+        ));
     }
     if key.len() > 128 {
-        return Err(AppError::BadRequest("Idempotency key is too long".to_string()));
+        return Err(AppError::BadRequest(
+            "Idempotency key is too long".to_string(),
+        ));
     }
     if !key
         .chars()
@@ -106,7 +110,10 @@ mod tests {
     #[test]
     fn accepts_safe_idempotency_key() {
         let mut headers = HeaderMap::new();
-        headers.insert("x-idempotency-key", HeaderValue::from_static("msg_123:abc-def"));
+        headers.insert(
+            "x-idempotency-key",
+            HeaderValue::from_static("msg_123:abc-def"),
+        );
 
         let key = extract_idempotency_key(&headers).expect("valid key");
         assert_eq!(key.as_deref(), Some("msg_123:abc-def"));

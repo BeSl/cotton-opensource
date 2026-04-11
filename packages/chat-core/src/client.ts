@@ -5,6 +5,7 @@ import type {
   Message,
   MessageAttachment,
   DeleteMessageResponse,
+  MessageContext,
   MessagePage,
   Room,
   UploadedAttachmentResponse,
@@ -314,6 +315,16 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         token,
       });
     },
+    searchMessages: (token: string, roomId: string, query: string, limit = 50) =>
+      request<MessagePage<Message>>(
+        `/messages/${roomId}/search?q=${encodeURIComponent(query.trim())}&limit=${encodeURIComponent(String(limit))}`,
+        { token },
+      ),
+    getMessageContext: (token: string, roomId: string, messageId: string, before = 18, after = 18) =>
+      request<MessageContext<Message>>(
+        `/messages/${roomId}/context/${messageId}?before=${encodeURIComponent(String(before))}&after=${encodeURIComponent(String(after))}`,
+        { token },
+      ),
     markMessagesDelivered: (token: string, roomId: string, messageIds: string[], options: RequestMutationOptions = {}) =>
       request<{ ok: boolean }>(`/messages/${roomId}/receipts/delivered`, {
         method: "POST",

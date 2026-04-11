@@ -40,11 +40,9 @@ impl IntoResponse for AppError {
             AppError::Auth(ref msg) => (StatusCode::UNAUTHORIZED, "auth_error", msg.as_str()),
             AppError::NotFound(ref msg) => (StatusCode::NOT_FOUND, "not_found", msg.as_str()),
             AppError::BadRequest(ref msg) => (StatusCode::BAD_REQUEST, "bad_request", msg.as_str()),
-            AppError::RateLimited(ref msg) => (
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limited",
-                msg.as_str(),
-            ),
+            AppError::RateLimited(ref msg) => {
+                (StatusCode::TOO_MANY_REQUESTS, "rate_limited", msg.as_str())
+            }
             AppError::Conflict(ref msg) => (StatusCode::CONFLICT, "conflict", msg.as_str()),
             AppError::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,

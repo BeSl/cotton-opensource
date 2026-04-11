@@ -12,6 +12,37 @@ function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderHighlightedText(
+  text: string,
+  searchQuery: string,
+  onMentionClick?: (username: string) => void,
+) {
+  const normalizedQuery = searchQuery.trim();
+  if (!normalizedQuery) {
+    return parseMessageText(text, onMentionClick);
+  }
+
+  const highlightRegex = new RegExp(`(${escapeRegExp(normalizedQuery)})`, "gi");
+  return text.split(highlightRegex).map((part, index) => {
+    if (!part) return null;
+    if (part.toLowerCase() === normalizedQuery.toLowerCase()) {
+      return (
+        <mark
+          key={`match-${index}`}
+          className="rounded-[8px] bg-[rgba(143,176,255,0.24)] px-1 py-0.5 text-inherit shadow-[0_0_0_1px_rgba(143,176,255,0.12)]"
+        >
+          {part}
+        </mark>
+      );
+    }
+    return <span key={`text-${index}`}>{parseMessageText(part, onMentionClick)}</span>;
+  });
+}
+
 function parseMessageText(text: string, onMentionClick?: (username: string) => void) {
   const mentionRegex = /@(\w+)/g;
   const parts: Array<{ type: "text" | "mention"; content: string }> = [];
@@ -59,6 +90,9 @@ export function MessageList({
   onDeleteMessage,
   onReplyToMessage,
   onOpenUserProfile,
+  searchQuery = "",
+  matchedMessageIds = [],
+  activeSearchMessageId = null,
 }: {
   chatId: string | null;
   messages: Message[];
@@ -68,11 +102,16 @@ export function MessageList({
   onDeleteMessage?: (messageId: string) => void;
   onReplyToMessage?: (messageId: string, text: string, senderName: string) => void;
   onOpenUserProfile?: (username: string) => void;
+  searchQuery?: string;
+  matchedMessageIds?: string[];
+  activeSearchMessageId?: string | null;
 }) {
   const { t } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const previousLastMessageIdRef = useRef<string | null>(null);
   const previousChatIdRef = useRef<string | null>(null);
+  const matchedMessageIdSet = useMemo(() => new Set(matchedMessageIds), [matchedMessageIds]);
   const imageEntries = useMemo(
     () =>
       messages
@@ -174,6 +213,13 @@ export function MessageList({
     };
   }, [contextMenu]);
 
+  useEffect(() => {
+    if (!activeSearchMessageId) return;
+    const node = messageRefs.current[activeSearchMessageId];
+    if (!node) return;
+    node.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [activeSearchMessageId]);
+
   return (
     <>
       <div ref={scrollContainerRef} className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto">
@@ -184,6 +230,9 @@ export function MessageList({
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.05 + index * 0.03, duration: 0.22 }}
+              ref={(node) => {
+                messageRefs.current[entry.id] = node;
+              }}
               className={cn("flex gap-4", entry.author === "me" && "justify-end")}
               onContextMenu={(event) => {
                 event.preventDefault();
@@ -202,27 +251,36 @@ export function MessageList({
                 {entry.replyTo ? (
                   <div
                     className={cn(
-                      "mb-2 rounded-[16px] border px-4 py-3 text-[12px] leading-5 backdrop-blur-md",
+                      "mb-2 rounded-[16px] border px-4 py-3 text-[12px] leading-5 backdrop-blur-md transition-shadow",
                       entry.author === "contact"
                         ? "border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.04)] text-[var(--text-muted)]"
                         : "border-[rgba(255,255,255,0.12)] bg-[rgba(255,255,255,0.08)] text-[rgba(255,255,255,0.76)]",
+                      searchQuery.trim() &&
+                        entry.replyTo.text.toLowerCase().includes(searchQuery.trim().toLowerCase()) &&
+                        "shadow-[0_0_0_1px_rgba(143,176,255,0.18)]",
                     )}
                   >
                     <div className="font-semibold text-[var(--text-strong)]">{entry.replyTo.senderName}</div>
-                    <div className="truncate">{entry.replyTo.text || "Attachment"}</div>
+                    <div className="truncate">
+                      {entry.replyTo.text ? renderHighlightedText(entry.replyTo.text, searchQuery, onOpenUserProfile) : "Attachment"}
+                    </div>
                   </div>
                 ) : null}
 
                 {entry.text ? (
                   <div
                     className={cn(
-                      "rounded-[20px] px-5 py-3 text-[15px] font-medium leading-7",
+                      "rounded-[20px] px-5 py-3 text-[15px] font-medium leading-7 transition-shadow",
                       entry.author === "contact"
                         ? "rounded-tl-[10px] bg-[var(--bubble-left)] text-[var(--text-strong)]"
                         : "rounded-tr-[10px] bg-[var(--bubble-right)] text-[var(--text-strong)]",
+                      matchedMessageIdSet.has(entry.id) &&
+                        "shadow-[0_0_0_1px_rgba(143,176,255,0.18),0_10px_24px_rgba(50,85,150,0.14)]",
+                      activeSearchMessageId === entry.id &&
+                        "shadow-[0_0_0_1px_rgba(143,176,255,0.34),0_16px_36px_rgba(50,85,150,0.2)]",
                     )}
                   >
-                    {parseMessageText(entry.text, onOpenUserProfile)}
+                    {renderHighlightedText(entry.text, searchQuery, onOpenUserProfile)}
                     {entry.isEdited && !entry.isDeleted ? (
                       <span className="ml-2 text-[11px] font-medium text-[var(--text-soft)]">(edited)</span>
                     ) : null}
@@ -284,9 +342,14 @@ export function MessageList({
                       href={entry.mediaUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex w-[315px] max-w-full items-center justify-between rounded-[22px] border border-[var(--panel-border)] bg-[var(--window-bg)] px-4 py-3 text-[13px] text-[var(--text-strong)]"
+                      className={cn(
+                        "flex w-[315px] max-w-full items-center justify-between rounded-[22px] border border-[var(--panel-border)] bg-[var(--window-bg)] px-4 py-3 text-[13px] text-[var(--text-strong)] transition-shadow",
+                        searchQuery.trim() &&
+                          (entry.fileName ?? "").toLowerCase().includes(searchQuery.trim().toLowerCase()) &&
+                          "shadow-[0_0_0_1px_rgba(143,176,255,0.18),0_10px_24px_rgba(50,85,150,0.12)]",
+                      )}
                     >
-                      <span className="truncate">{entry.fileName ?? "attachment"}</span>
+                      <span className="truncate">{renderHighlightedText(entry.fileName ?? "attachment", searchQuery, onOpenUserProfile)}</span>
                       <span className="text-[var(--text-soft)]">
                         {entry.sizeBytes ? `${Math.max(1, Math.round(entry.sizeBytes / 1024))} KB` : "Open"}
                       </span>

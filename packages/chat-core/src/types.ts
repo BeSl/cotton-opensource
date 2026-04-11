@@ -112,6 +112,11 @@ export interface MessagePage<TMessage> {
   next_cursor: MessagePageCursor | null;
 }
 
+export interface MessageContext<TMessage> {
+  items: TMessage[];
+  anchor_message_id: string;
+}
+
 export interface TypingEvent {
   user_id: string;
   room_id: string;

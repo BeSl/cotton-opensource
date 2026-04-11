@@ -17,6 +17,12 @@ pub struct MessagePage<T> {
     pub next_cursor: Option<MessagePageCursor>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageContext<T> {
+    pub items: Vec<T>,
+    pub anchor_message_id: Uuid,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct User {
     pub id: Uuid,

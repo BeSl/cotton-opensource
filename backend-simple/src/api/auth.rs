@@ -19,13 +19,12 @@ async fn register(
     Json(req): Json<RegisterRequest>,
 ) -> Result<Json<AuthResponse>> {
     // Check if user exists
-    let existing = sqlx::query_as::<_, User>(
-        "SELECT * FROM users WHERE username = $1 OR email = $2",
-    )
-    .bind(&req.username)
-    .bind(&req.email)
-    .fetch_optional(&state.db)
-    .await?;
+    let existing =
+        sqlx::query_as::<_, User>("SELECT * FROM users WHERE username = $1 OR email = $2")
+            .bind(&req.username)
+            .bind(&req.email)
+            .fetch_optional(&state.db)
+            .await?;
 
     if existing.is_some() {
         return Err(AppError::BadRequest("User already exists".to_string()));

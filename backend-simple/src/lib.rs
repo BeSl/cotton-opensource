@@ -68,26 +68,31 @@ pub async fn build_app(config: config::Config) -> anyhow::Result<Router> {
         .route("/ready", get(ready_check))
         .nest(
             "/api/v1",
-            api::routes().route_layer(from_fn_with_state(rate_limiter.clone(), rate_limit::middleware)),
+            api::routes().route_layer(from_fn_with_state(
+                rate_limiter.clone(),
+                rate_limit::middleware,
+            )),
         )
         .nest("/ws", ws::routes())
         .nest_service("/uploads", ServeDir::new(&config.upload_dir))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(PropagateRequestIdLayer::x_request_id())
-        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
-            let request_id = request
-                .headers()
-                .get("x-request-id")
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("unknown");
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                let request_id = request
+                    .headers()
+                    .get("x-request-id")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("unknown");
 
-            tracing::info_span!(
-                "http_request",
-                method = %request.method(),
-                uri = %request.uri(),
-                request_id = %request_id
-            )
-        }))
+                tracing::info_span!(
+                    "http_request",
+                    method = %request.method(),
+                    uri = %request.uri(),
+                    request_id = %request_id
+                )
+            }),
+        )
         .layer(cors)
         .with_state(state))
 }

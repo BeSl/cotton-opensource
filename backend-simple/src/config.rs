@@ -66,8 +66,7 @@ impl Config {
             max_upload_size: std::env::var("MAX_UPLOAD_SIZE")
                 .unwrap_or_else(|_| "10485760".to_string()) // 10MB
                 .parse()?,
-            upload_dir: std::env::var("UPLOAD_DIR")
-                .unwrap_or_else(|_| "./uploads".to_string()),
+            upload_dir: std::env::var("UPLOAD_DIR").unwrap_or_else(|_| "./uploads".to_string()),
             ws_max_message_size: std::env::var("WS_MAX_MESSAGE_SIZE")
                 .unwrap_or_else(|_| "65536".to_string())
                 .parse()?,
@@ -83,10 +82,18 @@ impl Config {
             ws_presence_ttl_secs: std::env::var("WS_PRESENCE_TTL_SECS")
                 .unwrap_or_else(|_| "90".to_string())
                 .parse()?,
-            livekit_url: std::env::var("LIVEKIT_URL").ok().filter(|value| !value.trim().is_empty()),
-            livekit_health_url: std::env::var("LIVEKIT_HEALTH_URL").ok().filter(|value| !value.trim().is_empty()),
-            livekit_api_key: std::env::var("LIVEKIT_API_KEY").ok().filter(|value| !value.trim().is_empty()),
-            livekit_api_secret: std::env::var("LIVEKIT_API_SECRET").ok().filter(|value| !value.trim().is_empty()),
+            livekit_url: std::env::var("LIVEKIT_URL")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            livekit_health_url: std::env::var("LIVEKIT_HEALTH_URL")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            livekit_api_key: std::env::var("LIVEKIT_API_KEY")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            livekit_api_secret: std::env::var("LIVEKIT_API_SECRET")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
         })
     }
 }
