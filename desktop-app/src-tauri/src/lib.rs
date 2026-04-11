@@ -8,7 +8,7 @@ fn set_acrylic_enabled(window: tauri::Window, enabled: bool) -> Result<(), Strin
   #[cfg(target_os = "windows")]
   {
     let result = if enabled {
-      apply_acrylic(&window, Some((24, 28, 36, 160)))
+      apply_acrylic(&window, Some((18, 22, 30, 196)))
     } else {
       clear_acrylic(&window)
     };
@@ -35,7 +35,7 @@ pub fn run() {
 
       #[cfg(target_os = "windows")]
       if let Some(window) = app.get_webview_window("main") {
-        let _ = apply_acrylic(&window, Some((24, 28, 36, 160)));
+        let _ = apply_acrylic(&window, Some((18, 22, 30, 196)));
       }
 
       Ok(())

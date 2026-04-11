@@ -33,8 +33,8 @@
   --text-muted: #6f7888;
   --text-soft: #98a1b0;
   --avatar-ring: #f0f2f7;
-  --window-glass: rgba(240, 242, 247, 0.86);
-  --panel-glass: rgba(245, 246, 250, 0.74);
+  --window-glass: rgba(240, 242, 247, 0.78);
+  --panel-glass: rgba(245, 246, 250, 0.66);
   font-family: var(--font-sans);
   color: var(--color-cotton-text);
   background: transparent;
@@ -92,11 +92,12 @@ body {
   --text-muted: #94a3b8;
   --text-soft: #66758e;
   --avatar-ring: #121c2b;
-  --window-glass: rgba(17, 26, 41, 0.78);
-  --panel-glass: rgba(15, 23, 36, 0.68);
+  --window-glass: rgba(17, 26, 41, 0.72);
+  --panel-glass: rgba(15, 23, 36, 0.6);
 }
 
 :root[data-acrylic="on"] {
+  --app-bg: transparent;
   --window-bg: var(--window-glass);
   --sidebar-bg: color-mix(in srgb, var(--panel-glass) 88%, transparent);
   --chat-panel-bg: color-mix(in srgb, var(--panel-glass) 84%, transparent);
@@ -107,6 +108,10 @@ body {
   --surface-hover: color-mix(in srgb, var(--panel-glass) 86%, rgba(255, 255, 255, 0.08));
   --surface-raised: color-mix(in srgb, var(--panel-glass) 92%, rgba(255, 255, 255, 0.04));
   --panel-border: color-mix(in srgb, var(--text-soft) 20%, transparent);
+}
+
+:root[data-acrylic="on"] .app-shell {
+  background: transparent;
 }
 
 .logo-light {
