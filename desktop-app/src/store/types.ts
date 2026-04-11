@@ -44,7 +44,17 @@ export interface ChatState {
   isVoiceMuted: boolean;
   isVoiceDeafened: boolean;
   voiceRoomId: string | null;
+  voicePendingRoomId: string | null;
   voiceError: string | null;
+  activeCall:
+    | {
+        roomId: string;
+        title: string;
+        counterpartUserId?: string | null;
+        direction: "incoming" | "outgoing" | "active";
+        state: "ringing" | "connecting" | "active";
+      }
+    | null;
   networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
   authError: string | null;
   ws: WebSocket | null;
@@ -66,11 +76,14 @@ export interface ChatActions {
   deleteMessage: (messageId: string) => Promise<void>;
   createDirectChat: (userId: string) => Promise<void>;
   createGroupChat: (payload: { name: string; topic: string; memberIds: string[]; iconUrl?: string | null }) => Promise<void>;
+  createServer: (payload: { name: string; topic: string; memberIds: string[]; iconUrl?: string | null }) => Promise<void>;
   updateChatRoom: (roomId: string, payload: { name: string; topic: string }) => Promise<void>;
   addChatMembers: (roomId: string, memberIds: string[]) => Promise<void>;
   deleteChatRoom: (roomId: string) => Promise<void>;
   setChatPinned: (roomId: string, pinned: boolean) => Promise<void>;
   startCall: () => Promise<void>;
+  acceptIncomingCall: () => Promise<void>;
+  declineIncomingCall: () => void;
   leaveVoice: () => void;
   toggleVoiceMute: () => void;
   toggleVoiceDeafen: () => void;

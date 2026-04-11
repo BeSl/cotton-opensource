@@ -60,8 +60,10 @@ export default function App() {
     isSending,
     chatError,
     voiceRoomId,
+    voicePendingRoomId,
     isVoiceMuted,
     isVoiceDeafened,
+    activeCall,
     networkStatus,
     language,
     login,
@@ -78,9 +80,12 @@ export default function App() {
     deleteMessage,
     createDirectChat,
     createGroupChat,
+    createServer,
     setComposerAttachments,
     setReplyToMessage,
     startCall,
+    acceptIncomingCall,
+    declineIncomingCall,
     setComposerValue,
     setLanguage,
     setSearchQuery,
@@ -166,6 +171,24 @@ export default function App() {
     deafened: isVoiceDeafened,
   });
   const [backendStatus, setBackendStatus] = useState<"checking" | "ready" | "degraded">("checking");
+  const isCallOverlayOpen = Boolean(activeCall || voiceRoomId || voicePendingRoomId);
+  const callParticipantNames = useMemo(() => {
+    const roomId = activeCall?.roomId ?? voiceRoomId;
+    if (!roomId) return [];
+
+    const room = roomsById[roomId];
+    const participantIds = liveKitVoice.participantIds.length > 0
+      ? liveKitVoice.participantIds
+      : room?.participants.map((participant) => participant.id) ?? [];
+
+    return participantIds.map((participantId) => {
+      if (participantId === currentUser?.id) {
+        return currentUser.displayName || currentUser.username;
+      }
+      const participant = room?.participants.find((entry) => entry.id === participantId);
+      return participant?.display_name || participant?.username || participantId.slice(0, 8);
+    });
+  }, [activeCall?.roomId, currentUser, liveKitVoice.participantIds, roomsById, voiceRoomId]);
 
   const titleConnectionLabel =
     !navigator.onLine || networkStatus === "offline"
@@ -248,6 +271,90 @@ export default function App() {
       notification.close();
     };
   }, [chats, currentUser, messagesByChatId, notificationPermission, selectedChatId, selectChat]);
+
+  useEffect(() => {
+    if (!activeCall || !voiceRoomId) return;
+    if (!liveKitVoice.connected) return;
+
+    if (activeCall.state !== "active" || activeCall.direction !== "active") {
+      useChatStore.setState((state) =>
+        state.activeCall?.roomId === voiceRoomId
+          ? {
+              activeCall: {
+                ...state.activeCall,
+                direction: "active",
+                state: "active",
+              },
+            }
+          : state,
+      );
+    }
+  }, [activeCall, liveKitVoice.connected, voiceRoomId]);
+
+  useEffect(() => {
+    if (!activeCall || activeCall.state !== "ringing") return;
+
+    const timeoutMs = 30000;
+    const timeoutId = window.setTimeout(() => {
+      useChatStore.setState((state) =>
+        state.activeCall?.roomId === activeCall.roomId && state.activeCall.state === "ringing"
+          ? {
+              voicePendingRoomId: null,
+              voiceRoomId: null,
+              activeCall: null,
+              voiceError: activeCall.direction === "incoming" ? `Missed call from ${activeCall.title}.` : `${activeCall.title} did not answer.`,
+            }
+          : state,
+      );
+    }, timeoutMs);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [activeCall]);
+
+  useEffect(() => {
+    if (!activeCall || activeCall.state !== "ringing") return;
+
+    const AudioContextCtor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextCtor) return;
+
+    const context = new AudioContextCtor();
+    let disposed = false;
+    let stopTimeout: number | undefined;
+
+    const playBeep = (frequency: number, durationMs: number, gainValue: number) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.value = gainValue;
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + durationMs / 1000);
+    };
+
+    const schedule = () => {
+      if (disposed) return;
+      if (activeCall.direction === "incoming") {
+        playBeep(880, 180, 0.035);
+        stopTimeout = window.setTimeout(() => {
+          if (!disposed) playBeep(988, 220, 0.03);
+        }, 220);
+      } else {
+        playBeep(660, 260, 0.03);
+      }
+    };
+
+    schedule();
+    const intervalId = window.setInterval(schedule, activeCall.direction === "incoming" ? 2600 : 1800);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(intervalId);
+      if (stopTimeout) window.clearTimeout(stopTimeout);
+      void context.close().catch(() => undefined);
+    };
+  }, [activeCall]);
 
   useEffect(() => {
     if (!token || !isProfileOpen || profileMode !== "user" || !selectedProfile?.id) {
@@ -429,14 +536,19 @@ export default function App() {
               selectedOutputDeviceId={liveKitVoice.selectedOutputDeviceId}
               onSelectInputDevice={(deviceId) => void liveKitVoice.switchInputDevice(deviceId)}
               onSelectOutputDevice={(deviceId) => void liveKitVoice.switchOutputDevice(deviceId)}
-              isInCall={Boolean(voiceRoomId)}
+              isInCall={isCallOverlayOpen}
               isMuted={isVoiceMuted}
               isDeafened={isVoiceDeafened}
               networkStatus={networkStatus}
               participantCount={liveKitVoice.participantCount}
+              participantNames={callParticipantNames}
               isVoiceConnected={liveKitVoice.connected}
               voiceAudioHostRef={liveKitVoice.audioHostRef}
               onToggleDeafen={toggleVoiceDeafen}
+              callMode={activeCall?.direction ?? "active"}
+              callTitle={activeCall?.title ?? null}
+              onAcceptCall={() => void acceptIncomingCall()}
+              onDeclineCall={declineIncomingCall}
               onOpenProfile={() => {
                 if (!selectedChat) return;
                 void openUserProfile(selectedChat.contact.id);
@@ -542,6 +654,10 @@ export default function App() {
                 }}
                 onCreateGroup={async (payload) => {
                   await createGroupChat(payload);
+                  setCreateRoomOpen(false);
+                }}
+                onCreateServer={async (payload) => {
+                  await createServer(payload);
                   setCreateRoomOpen(false);
                 }}
               />

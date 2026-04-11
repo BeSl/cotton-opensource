@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Mic, MicOff, PhoneOff, Volume2, VolumeX, ChevronDown } from "lucide-react";
+import { Mic, MicOff, Phone, PhoneOff, Volume2, VolumeX, ChevronDown } from "lucide-react";
 import type { RefObject } from "react";
 import { Avatar } from "./Avatar";
 
@@ -10,7 +10,9 @@ export function CallScreen({
   avatarTo,
   callStatus,
   participantCount,
+  participantNames,
   voiceDeviceLabel,
+  mode,
   isMuted,
   isDeafened,
   inputDevices,
@@ -21,6 +23,8 @@ export function CallScreen({
   onSelectOutputDevice,
   onToggleMute,
   onToggleDeafen,
+  onAcceptCall,
+  onDeclineCall,
   onLeaveCall,
   onMinimize,
   voiceAudioHostRef,
@@ -31,7 +35,9 @@ export function CallScreen({
   avatarTo: string;
   callStatus: string;
   participantCount: number;
+  participantNames: string[];
   voiceDeviceLabel: string | null;
+  mode: "incoming" | "outgoing" | "active";
   isMuted: boolean;
   isDeafened: boolean;
   inputDevices: MediaDeviceInfo[];
@@ -42,6 +48,8 @@ export function CallScreen({
   onSelectOutputDevice: (deviceId: string) => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
+  onAcceptCall?: () => void;
+  onDeclineCall?: () => void;
   onLeaveCall: () => void;
   onMinimize: () => void;
   voiceAudioHostRef: RefObject<HTMLDivElement | null>;
@@ -109,6 +117,19 @@ export function CallScreen({
           {callStatus} · {participantCount} participant{participantCount === 1 ? "" : "s"}
         </motion.div>
 
+        {participantNames.length > 0 ? (
+          <div className="mt-5 flex max-w-2xl flex-wrap items-center justify-center gap-2 px-6">
+            {participantNames.map((name) => (
+              <div
+                key={name}
+                className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs uppercase tracking-[0.12em] text-white/72 backdrop-blur-sm"
+              >
+                {name}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
         {voiceDeviceLabel ? (
           <div className="mt-2 text-sm uppercase tracking-[0.14em] text-white/40">
             {voiceDeviceLabel}
@@ -122,87 +143,109 @@ export function CallScreen({
           transition={{ delay: 0.4 }}
           className="mt-16 flex items-center gap-6"
         >
-          {/* Mute button */}
-          <button
-            onClick={onToggleMute}
-            className={`group relative flex h-16 w-16 items-center justify-center rounded-full transition-all ${
-              isMuted
-                ? "bg-white/10 text-white hover:bg-white/15"
-                : "bg-white text-slate-900 hover:bg-white/90"
-            }`}
-          >
-            {isMuted ? <MicOff size={24} /> : <Mic size={24} />}
-            <div className="absolute -bottom-8 text-sm text-white/60">
-              {isMuted ? "Unmute" : "Mute"}
-            </div>
-          </button>
+          {mode === "active" ? (
+            <>
+              <button
+                onClick={onToggleMute}
+                className={`group relative flex h-16 w-16 items-center justify-center rounded-full transition-all ${
+                  isMuted
+                    ? "bg-white/10 text-white hover:bg-white/15"
+                    : "bg-white text-slate-900 hover:bg-white/90"
+                }`}
+              >
+                {isMuted ? <MicOff size={24} /> : <Mic size={24} />}
+                <div className="absolute -bottom-8 text-sm text-white/60">
+                  {isMuted ? "Unmute" : "Mute"}
+                </div>
+              </button>
 
-          {/* End call button */}
-          <button
-            onClick={onLeaveCall}
-            className="group relative flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-[#e05b67] to-[#d64d5a] text-white shadow-[0_20px_50px_rgba(224,91,103,0.4)] transition-all hover:scale-105 hover:shadow-[0_25px_60px_rgba(224,91,103,0.5)]"
-          >
-            <PhoneOff size={28} />
-            <div className="absolute -bottom-8 text-sm text-white/60">End call</div>
-          </button>
+              <button
+                onClick={onLeaveCall}
+                className="group relative flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-[#e05b67] to-[#d64d5a] text-white shadow-[0_20px_50px_rgba(224,91,103,0.4)] transition-all hover:scale-105 hover:shadow-[0_25px_60px_rgba(224,91,103,0.5)]"
+              >
+                <PhoneOff size={28} />
+                <div className="absolute -bottom-8 text-sm text-white/60">End call</div>
+              </button>
 
-          {/* Speaker button */}
-          <button
-            onClick={onToggleDeafen}
-            className={`group relative flex h-16 w-16 items-center justify-center rounded-full transition-all ${
-              isDeafened
-                ? "bg-white/10 text-white hover:bg-white/15"
-                : "bg-white text-slate-900 hover:bg-white/90"
-            }`}
-          >
-            {isDeafened ? <VolumeX size={24} /> : <Volume2 size={24} />}
-            <div className="absolute -bottom-8 text-sm text-white/60">
-              {isDeafened ? "Unmute" : "Speaker"}
-            </div>
-          </button>
+              <button
+                onClick={onToggleDeafen}
+                className={`group relative flex h-16 w-16 items-center justify-center rounded-full transition-all ${
+                  isDeafened
+                    ? "bg-white/10 text-white hover:bg-white/15"
+                    : "bg-white text-slate-900 hover:bg-white/90"
+                }`}
+              >
+                {isDeafened ? <VolumeX size={24} /> : <Volume2 size={24} />}
+                <div className="absolute -bottom-8 text-sm text-white/60">
+                  {isDeafened ? "Unmute" : "Speaker"}
+                </div>
+              </button>
+            </>
+          ) : (
+            <>
+              {mode === "incoming" ? (
+                <button
+                  onClick={onAcceptCall}
+                  className="group relative flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-[#41d89b] to-[#31b57f] text-white shadow-[0_20px_50px_rgba(65,216,155,0.35)] transition-all hover:scale-105"
+                >
+                  <Phone size={28} />
+                  <div className="absolute -bottom-8 text-sm text-white/60">Accept</div>
+                </button>
+              ) : null}
+              <button
+                onClick={mode === "incoming" ? onDeclineCall : onLeaveCall}
+                className="group relative flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-[#e05b67] to-[#d64d5a] text-white shadow-[0_20px_50px_rgba(224,91,103,0.4)] transition-all hover:scale-105 hover:shadow-[0_25px_60px_rgba(224,91,103,0.5)]"
+              >
+                <PhoneOff size={28} />
+                <div className="absolute -bottom-8 text-sm text-white/60">{mode === "incoming" ? "Decline" : "Cancel"}</div>
+              </button>
+            </>
+          )}
         </motion.div>
 
         {/* Device selectors */}
-        <motion.div
-          initial={{ y: 30, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ delay: 0.5 }}
-          className="mt-24 grid w-full max-w-2xl gap-4 px-8 md:grid-cols-2"
-        >
-          <label className="rounded-2xl border border-white/10 bg-white/5 px-5 py-4 backdrop-blur-sm">
-            <div className="mb-2 text-xs uppercase tracking-[0.14em] text-white/50">
-              Microphone
-            </div>
-            <select
-              value={selectedInputDeviceId ?? ""}
-              onChange={(e) => onSelectInputDevice(e.target.value)}
-              className="w-full bg-transparent text-sm text-white outline-none"
-            >
-              {inputDevices.map((device) => (
-                <option key={device.deviceId} value={device.deviceId} className="bg-slate-800">
-                  {device.label || "Audio input"}
-                </option>
-              ))}
-            </select>
-          </label>
+        {mode === "active" ? (
+          <motion.div
+            initial={{ y: 30, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            transition={{ delay: 0.5 }}
+            className="mt-24 grid w-full max-w-2xl gap-4 px-8 md:grid-cols-2"
+          >
+            <label className="rounded-2xl border border-white/10 bg-white/5 px-5 py-4 backdrop-blur-sm">
+              <div className="mb-2 text-xs uppercase tracking-[0.14em] text-white/50">
+                Microphone
+              </div>
+              <select
+                value={selectedInputDeviceId ?? ""}
+                onChange={(e) => onSelectInputDevice(e.target.value)}
+                className="w-full bg-transparent text-sm text-white outline-none"
+              >
+                {inputDevices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId} className="bg-slate-800">
+                    {device.label || "Audio input"}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          <label className="rounded-2xl border border-white/10 bg-white/5 px-5 py-4 backdrop-blur-sm">
-            <div className="mb-2 text-xs uppercase tracking-[0.14em] text-white/50">
-              Speaker
-            </div>
-            <select
-              value={selectedOutputDeviceId ?? ""}
-              onChange={(e) => onSelectOutputDevice(e.target.value)}
-              className="w-full bg-transparent text-sm text-white outline-none"
-            >
-              {outputDevices.map((device) => (
-                <option key={device.deviceId} value={device.deviceId} className="bg-slate-800">
-                  {device.label || "Audio output"}
-                </option>
-              ))}
-            </select>
-          </label>
-        </motion.div>
+            <label className="rounded-2xl border border-white/10 bg-white/5 px-5 py-4 backdrop-blur-sm">
+              <div className="mb-2 text-xs uppercase tracking-[0.14em] text-white/50">
+                Speaker
+              </div>
+              <select
+                value={selectedOutputDeviceId ?? ""}
+                onChange={(e) => onSelectOutputDevice(e.target.value)}
+                className="w-full bg-transparent text-sm text-white outline-none"
+              >
+                {outputDevices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId} className="bg-slate-800">
+                    {device.label || "Audio output"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </motion.div>
+        ) : null}
       </div>
 
       {/* Hidden audio host */}

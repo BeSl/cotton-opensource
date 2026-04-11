@@ -54,9 +54,14 @@ export function ChatWorkspace({
   isDeafened,
   networkStatus,
   participantCount,
+  participantNames,
   isVoiceConnected,
   voiceAudioHostRef,
   typingLabel,
+  callMode,
+  callTitle,
+  onAcceptCall,
+  onDeclineCall,
 }: {
   chat: ChatPreview | null;
   token: string | null;
@@ -103,9 +108,14 @@ export function ChatWorkspace({
   isDeafened: boolean;
   networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
   participantCount: number;
+  participantNames: string[];
   isVoiceConnected: boolean;
   voiceAudioHostRef: RefObject<HTMLDivElement | null>;
   typingLabel: string | null;
+  callMode: "incoming" | "outgoing" | "active";
+  callTitle?: string | null;
+  onAcceptCall: () => void;
+  onDeclineCall: () => void;
 }) {
   const [isCallMinimized, setIsCallMinimized] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -123,12 +133,14 @@ export function ChatWorkspace({
     return null;
   }, [networkStatus]);
   const callTone = useMemo(() => {
+    if (callMode === "incoming") return "Incoming call";
+    if (callMode === "outgoing") return "Ringing";
     if (voiceConnectionState === "reconnecting") return "Reconnecting";
     if (voiceConnectionState === "connecting") return "Connecting";
     if (voiceConnectionState === "connected") return "In call";
     if (voiceConnectionState === "disconnected") return "Call paused";
     return "Starting";
-  }, [voiceConnectionState]);
+  }, [callMode, voiceConnectionState]);
   const matchedMessageIds = useMemo(() => searchResultMessages.map((entry) => entry.id), [searchResultMessages]);
   const activeSearchMessageId =
     matchedMessageIds.length > 0 ? matchedMessageIds[Math.min(activeSearchIndex, matchedMessageIds.length - 1)] : null;
@@ -264,13 +276,15 @@ export function ChatWorkspace({
     <>
       {isInCall && !isCallMinimized ? (
         <CallScreen
-          contactName={chat.contact.name || chat.title}
+          contactName={callTitle || chat.contact.name || chat.title}
           contactAvatar={chat.contact.avatarUrl ?? undefined}
           avatarFrom={chat.contact.avatarFrom}
           avatarTo={chat.contact.avatarTo}
           callStatus={callTone}
           participantCount={participantCount}
+          participantNames={participantNames}
           voiceDeviceLabel={voiceDeviceLabel}
+          mode={callMode}
           isMuted={isMuted}
           isDeafened={isDeafened}
           inputDevices={inputDevices}
@@ -281,6 +295,8 @@ export function ChatWorkspace({
           onSelectOutputDevice={onSelectOutputDevice}
           onToggleMute={onToggleMute}
           onToggleDeafen={onToggleDeafen}
+          onAcceptCall={onAcceptCall}
+          onDeclineCall={onDeclineCall}
           onLeaveCall={onLeaveCall}
           onMinimize={() => setIsCallMinimized(true)}
           voiceAudioHostRef={voiceAudioHostRef}

@@ -41,6 +41,8 @@ export interface ChatPreviewModel {
   title: string;
   subtitle: string;
   unreadCount: number;
+  roomKind?: string;
+  serverId?: string | null;
   isPinned?: boolean;
   hasActions?: boolean;
   contact: ChatPreviewContactModel;
@@ -146,6 +148,8 @@ export function mapRoomToChatPreview(
     title: contactName,
     subtitle: getChatSubtitleFromSummary(room.last_message, room.topic || options.emptySubtitle || ""),
     unreadCount: room.unread_count,
+    roomKind: room.room_kind,
+    serverId: room.server_id ?? null,
     isPinned: room.is_pinned ?? false,
     hasActions: true,
     contact: {

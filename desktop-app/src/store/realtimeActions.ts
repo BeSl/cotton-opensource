@@ -65,7 +65,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
       set({ ws: socket });
     },
     applyRealtimeEvent: (event) => {
-      const { currentUser, selectedChatId, token, language } = get();
+      const { currentUser, selectedChatId, token, language, roomsById, chats } = get();
       if (!currentUser) return;
 
       if ((event.kind === "chat.created" || event.kind === "chat.updated") && event.room) {
@@ -230,6 +230,71 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
             ),
           },
         }));
+      }
+
+      if (event.kind === "call.signal" && event.call) {
+        const call = event.call;
+        const room = roomsById[call.room_id];
+        const chat = chats.find((entry) => entry.id === call.room_id);
+        const title = chat?.title ?? room?.name ?? "Call";
+
+        if (call.action === "invite") {
+          set({
+            voicePendingRoomId: call.room_id,
+            voiceRoomId: null,
+            activeCall: {
+              roomId: call.room_id,
+              title,
+              counterpartUserId: call.user_id,
+              direction: "incoming",
+              state: "ringing",
+            },
+            voiceError: null,
+          });
+        }
+
+        if (call.action === "accept") {
+          set((state) =>
+            state.activeCall?.roomId === call.room_id
+              ? {
+                  voicePendingRoomId: null,
+                  voiceRoomId: call.room_id,
+                  activeCall: {
+                    ...state.activeCall,
+                    direction: "active",
+                    state: "connecting",
+                  },
+                  voiceError: null,
+                }
+              : state,
+          );
+        }
+
+        if (call.action === "decline") {
+          set((state) =>
+            state.activeCall?.roomId === call.room_id
+              ? {
+                  voicePendingRoomId: null,
+                  voiceRoomId: null,
+                  activeCall: null,
+                  voiceError: `${title}: call declined.`,
+                }
+              : state,
+          );
+        }
+
+        if (call.action === "end") {
+          set((state) =>
+            state.activeCall?.roomId === call.room_id || state.voiceRoomId === call.room_id
+              ? {
+                  voicePendingRoomId: null,
+                  voiceRoomId: null,
+                  activeCall: null,
+                  voiceError: null,
+                }
+              : state,
+          );
+        }
       }
     },
   };

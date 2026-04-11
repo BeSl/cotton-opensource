@@ -14,6 +14,7 @@ export function RoomCreateModal({
   onClose,
   onCreateDirect,
   onCreateGroup,
+  onCreateServer,
 }: {
   open: boolean;
   token: string;
@@ -21,8 +22,9 @@ export function RoomCreateModal({
   onClose: () => void;
   onCreateDirect: (userId: string) => Promise<void>;
   onCreateGroup: (payload: { name: string; topic: string; memberIds: string[]; iconUrl?: string | null }) => Promise<void>;
+  onCreateServer: (payload: { name: string; topic: string; memberIds: string[]; iconUrl?: string | null }) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<"direct" | "group">("direct");
+  const [mode, setMode] = useState<"direct" | "group" | "server">("direct");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<BackendUser[]>([]);
   const [selectedUsers, setSelectedUsers] = useState<BackendUser[]>([]);
@@ -108,6 +110,18 @@ export function RoomCreateModal({
     }
   }
 
+  async function handleCreateServer() {
+    if (isSubmitting || !name.trim()) return;
+    setIsSubmitting(true);
+    setStatus("Creating server...");
+    try {
+      await onCreateServer({ name, topic, memberIds: selectedUsers.map((user) => user.id), iconUrl });
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Failed to create server");
+      setIsSubmitting(false);
+    }
+  }
+
   if (!open) return null;
 
   return (
@@ -119,7 +133,7 @@ export function RoomCreateModal({
         <div className="flex items-center justify-between">
           <div>
             <div className="text-lg font-semibold text-[var(--text-strong)]">Start a conversation</div>
-            <div className="pt-1 text-sm text-[var(--text-muted)]">Create a direct chat or a group room.</div>
+            <div className="pt-1 text-sm text-[var(--text-muted)]">Create a direct chat, group, or server with channels.</div>
           </div>
           <button type="button" disabled={isSubmitting} onClick={onClose} className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)] disabled:opacity-50">
             <X size={16} />
@@ -143,6 +157,14 @@ export function RoomCreateModal({
           >
             <span className="inline-flex items-center gap-2"><Users size={14} /> Group</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setMode("server")}
+            disabled={isSubmitting}
+            className={`rounded-full px-4 py-2 text-sm font-medium ${mode === "server" ? "bg-[var(--window-bg)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
+          >
+            <span className="inline-flex items-center gap-2"><Plus size={14} /> Server</span>
+          </button>
         </div>
 
         <div className="mt-5 rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-4">
@@ -157,7 +179,7 @@ export function RoomCreateModal({
             />
           </label>
 
-          {mode === "group" && selectedUsers.length > 0 ? (
+          {mode !== "direct" && selectedUsers.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2">
               {selectedUsers.map((user) => (
                 <button
@@ -206,20 +228,20 @@ export function RoomCreateModal({
           </div>
         </div>
 
-        {mode === "group" ? (
+        {mode !== "direct" ? (
           <div className="mt-4 grid gap-3">
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
               disabled={isSubmitting}
-              placeholder="Group name"
+              placeholder={mode === "server" ? "Server name" : "Group name"}
               className="h-12 rounded-2xl border border-[var(--panel-border)] bg-[var(--search-bg)] px-4 text-sm text-[var(--text-strong)] outline-none"
             />
             <textarea
               value={topic}
               onChange={(event) => setTopic(event.target.value)}
               disabled={isSubmitting}
-              placeholder="Topic"
+              placeholder={mode === "server" ? "Server description" : "Topic"}
               rows={3}
               className="rounded-2xl border border-[var(--panel-border)] bg-[var(--search-bg)] px-4 py-3 text-sm text-[var(--text-strong)] outline-none"
             />
@@ -233,11 +255,11 @@ export function RoomCreateModal({
             <button
               type="button"
               disabled={loading || isSubmitting || !name.trim()}
-              onClick={() => void handleCreateGroup()}
+              onClick={() => void (mode === "server" ? handleCreateServer() : handleCreateGroup())}
               className="mt-1 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#8fb0ff] px-4 text-sm font-semibold text-white transition hover:bg-[#7ea2f8] disabled:opacity-60"
             >
               <Plus size={16} />
-              {isSubmitting ? "Opening group..." : "Create group"}
+              {isSubmitting ? (mode === "server" ? "Opening server..." : "Opening group...") : mode === "server" ? "Create server" : "Create group"}
             </button>
           </div>
         ) : null}

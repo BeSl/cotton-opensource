@@ -17,6 +17,7 @@ interface UseLiveKitVoiceOptions {
 export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: UseLiveKitVoiceOptions) {
   const [connected, setConnected] = useState(false);
   const [participantCount, setParticipantCount] = useState(0);
+  const [participantIds, setParticipantIds] = useState<string[]>([]);
   const [mode, setMode] = useState<"idle" | "livekit" | "fallback">("idle");
   const [connectionState, setConnectionState] = useState<"idle" | "connecting" | "connected" | "reconnecting" | "disconnected">("idle");
   const [deviceLabel, setDeviceLabel] = useState<string | null>(null);
@@ -31,6 +32,11 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
 
   function syncParticipantCount(room: LiveKitRoom | null) {
     setParticipantCount(room ? room.remoteParticipants.size + 1 : 0);
+    setParticipantIds(
+      room
+        ? [room.localParticipant.identity, ...Array.from(room.remoteParticipants.values()).map((participant) => participant.identity)]
+        : [],
+    );
   }
 
   async function disconnect() {
@@ -44,6 +50,7 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
     audioElementsRef.current.clear();
     setConnected(false);
     setParticipantCount(0);
+    setParticipantIds([]);
     setMode("idle");
     setConnectionState("idle");
     setDeviceLabel(null);
@@ -201,6 +208,7 @@ export function useLiveKitVoice({ token, roomId, enabled, muted, deafened }: Use
   return {
     connected,
     participantCount,
+    participantIds,
     mode,
     connectionState,
     deviceLabel,

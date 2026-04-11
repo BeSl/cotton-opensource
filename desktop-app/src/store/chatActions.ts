@@ -16,6 +16,17 @@ function makeTypingCommand(chatId: string, isTyping: boolean, activity: "typing"
   };
 }
 
+function makeCallSignalCommand(roomId: string, targetUserId: string, action: string) {
+  return {
+    kind: "call.signal" as const,
+    call: {
+      room_id: roomId,
+      target_user_id: targetUserId,
+      action,
+    },
+  };
+}
+
 export function createChatActions({ set, get }: ChatActionContext): ChatActionSlice<
   | "selectChat"
   | "setSearchQuery"
@@ -28,11 +39,14 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "deleteMessage"
   | "createDirectChat"
   | "createGroupChat"
+  | "createServer"
   | "updateChatRoom"
   | "addChatMembers"
   | "deleteChatRoom"
   | "setChatPinned"
   | "startCall"
+  | "acceptIncomingCall"
+  | "declineIncomingCall"
   | "leaveVoice"
   | "toggleVoiceMute"
   | "toggleVoiceDeafen"
@@ -43,25 +57,35 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   return {
     selectChat: async (chatId) => {
       const { token, currentUser } = get();
+      const initialRoom = get().roomsById[chatId];
+      const resolvedChatId =
+        initialRoom?.room_kind === "server"
+          ? Object.values(get().roomsById).find(
+              (room) => room.server_id === initialRoom.id && room.room_kind !== "server_voice",
+            )?.id ??
+            Object.values(get().roomsById).find((room) => room.server_id === initialRoom.id)?.id ??
+            chatId
+          : chatId;
+
       set((state) => ({
-        selectedChatId: chatId,
-        chats: state.chats.map((chat) => (chat.id === chatId ? { ...chat, unreadCount: 0 } : chat)),
+        selectedChatId: resolvedChatId,
+        chats: state.chats.map((chat) => (chat.id === resolvedChatId ? { ...chat, unreadCount: 0 } : chat)),
       }));
 
       if (!token || !currentUser) return;
 
-      const messages = await backend.getMessages(token, chatId);
+      const messages = await backend.getMessages(token, resolvedChatId);
       set((state) => ({
         messagesByChatId: {
           ...state.messagesByChatId,
-          [chatId]: messages.reverse().map((message) => mapMessageToUiMessage(message, currentUser.id, backend.resolveMediaUrl)),
+          [resolvedChatId]: messages.reverse().map((message) => mapMessageToUiMessage(message, currentUser.id, backend.resolveMediaUrl)),
         },
       }));
 
       const pendingIds = getPendingReceiptMessageIds(messages, currentUser.id);
       if (pendingIds.length > 0) {
-        void backend.markMessagesDelivered(token, chatId, pendingIds).catch(() => undefined);
-        void backend.markMessagesRead(token, chatId, pendingIds).catch(() => undefined);
+        void backend.markMessagesDelivered(token, resolvedChatId, pendingIds).catch(() => undefined);
+        void backend.markMessagesRead(token, resolvedChatId, pendingIds).catch(() => undefined);
       }
     },
 
@@ -327,6 +351,42 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       }
     },
 
+    createServer: async ({ name, topic, memberIds, iconUrl }) => {
+      const { token, language } = get();
+      if (!token) return;
+
+      try {
+        const room = await backend.createRoom(
+          token,
+          {
+            name: name.trim(),
+            topic: topic.trim() || undefined,
+            is_direct: false,
+            member_ids: memberIds,
+            room_kind: "server",
+            icon_url: iconUrl?.trim() || undefined,
+          },
+          { idempotencyKey: createIdempotencyKey(`room:create:server:${name.trim()}`) },
+        );
+        const roomsById = mergeRoom(get().roomsById, room);
+        set({
+          roomsById,
+          chats: applyPresenceToChats(buildChats(roomsById, language), get().presenceByUserId),
+          selectedChatId: room.id,
+          chatError: null,
+        });
+        await get().selectChat(room.id);
+      } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
     updateChatRoom: async (roomId, payload) => {
       const { token, language } = get();
       if (!token) return;
@@ -460,12 +520,118 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     },
 
     startCall: async () => {
-      const { selectedChatId } = get();
+      const { selectedChatId, roomsById, ws, currentUser, token } = get();
       if (!selectedChatId) return;
-      set({ voiceRoomId: selectedChatId, voiceError: null, chatError: null });
+
+      const selectedRoom = roomsById[selectedChatId];
+      if (!selectedRoom) return;
+
+      let targetRoomId = selectedChatId;
+      if (selectedRoom.room_kind === "server") {
+        targetRoomId =
+          Object.values(roomsById).find(
+            (room) => room.server_id === selectedRoom.id && room.room_kind === "server_voice",
+          )?.id ?? selectedChatId;
+      } else if (selectedRoom.room_kind === "server_text" && selectedRoom.server_id) {
+        targetRoomId =
+          Object.values(roomsById).find(
+            (room) => room.server_id === selectedRoom.server_id && room.room_kind === "server_voice",
+          )?.id ?? selectedChatId;
+      }
+
+      const targetRoom = roomsById[targetRoomId] ?? selectedRoom;
+      const isServerVoiceFlow =
+        selectedRoom.room_kind === "server" ||
+        selectedRoom.room_kind === "server_text" ||
+        selectedRoom.room_kind === "server_voice";
+
+      if (isServerVoiceFlow) {
+        set({
+          voicePendingRoomId: null,
+          voiceRoomId: targetRoomId,
+          activeCall: {
+            roomId: targetRoomId,
+            title: targetRoom.name,
+            counterpartUserId: null,
+            direction: "active",
+            state: "connecting",
+          },
+          voiceError: null,
+          chatError: null,
+        });
+        return;
+      }
+
+      if (!token || !currentUser || !ws || ws.readyState !== WebSocket.OPEN) {
+        set({ voiceError: "Realtime connection is not ready for calling." });
+        return;
+      }
+
+      const fullRoom = await backend.getRoom(token, selectedChatId);
+      const targets = fullRoom.participants
+        .map((participant) => participant.id)
+        .filter((participantId) => participantId !== currentUser.id);
+
+      if (targets.length === 0) {
+        set({ voiceError: "No one else is available in this room." });
+        return;
+      }
+
+      targets.forEach((targetUserId) => {
+        ws.send(JSON.stringify(makeCallSignalCommand(selectedChatId, targetUserId, "invite")));
+      });
+
+      set({
+        voicePendingRoomId: selectedChatId,
+        voiceRoomId: null,
+        activeCall: {
+          roomId: selectedChatId,
+          title: targetRoom.name,
+          counterpartUserId: targets[0] ?? null,
+          direction: "outgoing",
+          state: "ringing",
+        },
+        voiceError: null,
+        chatError: null,
+      });
     },
 
-    leaveVoice: () => set({ voiceRoomId: null, voiceError: null }),
+    acceptIncomingCall: async () => {
+      const { activeCall, ws } = get();
+      if (!activeCall || activeCall.direction !== "incoming" || !activeCall.counterpartUserId) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        set({ voiceError: "Realtime connection is not ready for calling." });
+        return;
+      }
+
+      ws.send(JSON.stringify(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "accept")));
+      set({
+        voicePendingRoomId: null,
+        voiceRoomId: activeCall.roomId,
+        activeCall: {
+          ...activeCall,
+          direction: "active",
+          state: "connecting",
+        },
+        voiceError: null,
+      });
+    },
+
+    declineIncomingCall: () => {
+      const { activeCall, ws } = get();
+      if (activeCall?.direction === "incoming" && activeCall.counterpartUserId && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "decline")));
+      }
+      set({ voicePendingRoomId: null, voiceRoomId: null, activeCall: null, voiceError: null });
+    },
+
+    leaveVoice: () => {
+      const { activeCall, ws } = get();
+      if (activeCall?.counterpartUserId && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(makeCallSignalCommand(activeCall.roomId, activeCall.counterpartUserId, "end")));
+      }
+      set({ voicePendingRoomId: null, voiceRoomId: null, activeCall: null, voiceError: null });
+    },
     toggleVoiceMute: () => set((state) => ({ isVoiceMuted: !state.isVoiceMuted })),
     toggleVoiceDeafen: () => set((state) => ({ isVoiceDeafened: !state.isVoiceDeafened })),
     toggleTheme: () => set((state) => ({ theme: state.theme === "light" ? "dark" : "light" })),
