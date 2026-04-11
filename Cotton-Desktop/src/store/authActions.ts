@@ -2,7 +2,7 @@ import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { mapMessageToUiMessage, mapUserToCurrentUser } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
-import { buildChats, indexRooms, initialChatState } from "./state";
+import { applyPresenceToChats, buildChats, indexRooms, initialChatState } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 
 export function createAuthActions({ set, get }: ChatActionContext): ChatActionSlice<"initialize" | "login" | "register" | "logout"> {
@@ -13,44 +13,60 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         set({ isReady: true });
         return;
       }
+      try {
+        const [user, rooms] = await Promise.all([backend.getCurrentUser(token), backend.getRooms(token)]);
+        const roomsById = indexRooms(rooms);
+        const chats = applyPresenceToChats(buildChats(roomsById, get().language), get().presenceByUserId);
+        const persistedSelectedChatId = get().selectedChatId;
+        const selectedChatId =
+          (persistedSelectedChatId && chats.some((chat) => chat.id === persistedSelectedChatId) ? persistedSelectedChatId : null) ??
+          chats[0]?.id ??
+          null;
+        const initialMessages = selectedChatId ? await backend.getMessages(token, selectedChatId) : [];
+        const unreadMessageIds =
+          selectedChatId && currentUser ? getPendingReceiptMessageIds(initialMessages, currentUser.id) : [];
+        const nextCurrentUser = mapUserToCurrentUser(user, backend.resolveMediaUrl);
 
-      const [user, rooms] = await Promise.all([backend.getCurrentUser(token), backend.getRooms(token)]);
-      const roomsById = indexRooms(rooms);
-      const chats = buildChats(roomsById, get().language);
-      const persistedSelectedChatId = get().selectedChatId;
-      const selectedChatId =
-        (persistedSelectedChatId && chats.some((chat) => chat.id === persistedSelectedChatId) ? persistedSelectedChatId : null) ??
-        chats[0]?.id ??
-        null;
-      const initialMessages = selectedChatId ? await backend.getMessages(token, selectedChatId) : [];
-      const unreadMessageIds =
-        selectedChatId && currentUser ? getPendingReceiptMessageIds(initialMessages, currentUser.id) : [];
-      const nextCurrentUser = mapUserToCurrentUser(user, backend.resolveMediaUrl);
+        set({
+          currentUser: {
+            ...nextCurrentUser,
+            avatarUrl: nextCurrentUser.avatarUrl ?? currentUser.avatarUrl ?? null,
+          },
+          roomsById,
+          chats,
+          selectedChatId,
+          messagesByChatId: selectedChatId
+            ? { [selectedChatId]: initialMessages.reverse().map((message) => mapMessageToUiMessage(message, user.id, backend.resolveMediaUrl)) }
+            : {},
+          isReady: true,
+          isAuthLoading: false,
+          authError: null,
+        });
 
-      set({
-        currentUser: {
-          ...nextCurrentUser,
-          avatarUrl: nextCurrentUser.avatarUrl ?? currentUser.avatarUrl ?? null,
-        },
-        roomsById,
-        chats,
-        selectedChatId,
-        messagesByChatId: selectedChatId
-          ? { [selectedChatId]: initialMessages.reverse().map((message) => mapMessageToUiMessage(message, user.id, backend.resolveMediaUrl)) }
-          : {},
-        isReady: true,
-        isAuthLoading: false,
-      });
+        if (selectedChatId && unreadMessageIds.length > 0) {
+          void backend.markMessagesDelivered(token, selectedChatId, unreadMessageIds).catch(() => undefined);
+          void backend.markMessagesRead(token, selectedChatId, unreadMessageIds).catch(() => undefined);
+          set((state) => ({
+            chats: state.chats.map((chat) => (chat.id === selectedChatId ? { ...chat, unreadCount: 0 } : chat)),
+          }));
+        }
 
-      if (selectedChatId && unreadMessageIds.length > 0) {
-        void backend.markMessagesDelivered(token, selectedChatId, unreadMessageIds).catch(() => undefined);
-        void backend.markMessagesRead(token, selectedChatId, unreadMessageIds).catch(() => undefined);
-        set((state) => ({
-          chats: state.chats.map((chat) => (chat.id === selectedChatId ? { ...chat, unreadCount: 0 } : chat)),
-        }));
+        get().connectRealtime();
+      } catch (error) {
+        const { language, theme, isFramelessWindow } = get();
+        set({
+          ...initialChatState,
+          theme,
+          language,
+          isFramelessWindow,
+          isReady: true,
+          isAuthLoading: false,
+          authError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.failedToFetch"),
+        });
       }
-
-      get().connectRealtime();
     },
 
     login: async (form) => {

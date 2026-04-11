@@ -32,7 +32,7 @@ export function MessageComposer({
   onAttachmentsChange: (files: File[]) => void;
   onClearReply: () => void;
   onSend: () => void;
-  onTypingChange?: (isTyping: boolean) => void;
+  onTypingChange?: (isTyping: boolean, activity?: "typing" | "recording_voice") => void;
   isSending: boolean;
 }) {
   const { t } = useI18n();
@@ -66,6 +66,7 @@ export function MessageComposer({
 
   async function startRecording() {
     try {
+      onTypingChange?.(true, "recording_voice");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
       const recorder = new MediaRecorder(stream, { mimeType });
@@ -88,6 +89,7 @@ export function MessageComposer({
         setRecordingTime(Math.floor((Date.now() - recordingStartTimeRef.current) / 1000));
       }, 100);
     } catch (error) {
+      onTypingChange?.(false, "recording_voice");
       console.error("Failed to start recording:", error);
     }
   }
@@ -119,6 +121,7 @@ export function MessageComposer({
     mediaRecorderRef.current.stop();
     setRecording(false);
     setRecordingTime(0);
+    onTypingChange?.(false, "recording_voice");
   }
 
   function cancelRecording() {
@@ -131,6 +134,7 @@ export function MessageComposer({
     chunksRef.current = [];
     setRecording(false);
     setRecordingTime(0);
+    onTypingChange?.(false, "recording_voice");
     if (recordingIntervalRef.current) {
       window.clearInterval(recordingIntervalRef.current);
       recordingIntervalRef.current = null;
@@ -248,7 +252,7 @@ export function MessageComposer({
             value={value}
             onChange={(event) => {
               onChange(event.target.value);
-              onTypingChange?.(event.target.value.trim().length > 0);
+              onTypingChange?.(event.target.value.trim().length > 0, "typing");
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
@@ -258,7 +262,7 @@ export function MessageComposer({
             }}
             placeholder={attachmentPreviews.length ? "Add a caption or send as-is" : t("composer.placeholder")}
             className={styles.input}
-            onBlur={() => onTypingChange?.(false)}
+            onBlur={() => onTypingChange?.(false, "typing")}
           />
         </div>
 

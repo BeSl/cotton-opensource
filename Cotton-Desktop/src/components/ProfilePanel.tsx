@@ -212,6 +212,10 @@ export function ProfilePanel({
     bio: currentUser.bio,
     accentColor: currentUser.accentColor,
   };
+  const memberSinceLabel =
+    viewedUser.id === currentUser.id
+      ? "You"
+      : "Recently";
 
   return (
     <AnimatePresence>
@@ -323,13 +327,6 @@ export function ProfilePanel({
                             size="h-28 w-28"
                             imageUrl={viewedUser.avatarPreviewUrl || viewedUser.avatarUrl}
                           />
-                          {/* Online Status Indicator */}
-                          <motion.div
-                            initial={{ scale: 0 }}
-                            animate={{ scale: 1 }}
-                            transition={{ delay: 0.2 }}
-                            className="absolute bottom-1 right-1 h-6 w-6 rounded-full border-4 border-[var(--window-bg)] bg-gradient-to-br from-[#4caf50] to-[#45a049] shadow-[0_0_12px_rgba(76,175,80,0.6)]"
-                          />
                         </motion.div>
 
                         {/* User Info */}
@@ -389,7 +386,7 @@ export function ProfilePanel({
                     initial={{ y: 10, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
                     transition={{ delay: 0.2 }}
-                    className="grid grid-cols-2 gap-3"
+                    className="grid grid-cols-1 gap-3"
                   >
                     <div className="overflow-hidden rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-4 shadow-sm">
                       <div className="flex items-center gap-2 mb-2">
@@ -398,17 +395,7 @@ export function ProfilePanel({
                         </div>
                       </div>
                       <div className="text-xs text-[var(--text-soft)]">Member since</div>
-                      <div className="mt-1 text-sm font-semibold text-[var(--text-strong)]">Recently</div>
-                    </div>
-
-                    <div className="overflow-hidden rounded-[24px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-4 shadow-sm">
-                      <div className="flex items-center gap-2 mb-2">
-                        <div className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-[#4caf50]/20 to-[#45a049]/10">
-                          <div className="h-2 w-2 rounded-full bg-[#4caf50]" />
-                        </div>
-                      </div>
-                      <div className="text-xs text-[var(--text-soft)]">Status</div>
-                      <div className="mt-1 text-sm font-semibold text-[#4caf50]">Online</div>
+                      <div className="mt-1 text-sm font-semibold text-[var(--text-strong)]">{memberSinceLabel}</div>
                     </div>
                   </motion.div>
 

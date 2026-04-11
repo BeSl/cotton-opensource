@@ -7,9 +7,12 @@ import type {
   CurrentUser,
   Language,
   Message,
+  PresenceEntry,
   ProfileUser,
   ThemeMode,
 } from "../types/chat";
+
+export type ChatActivity = "typing" | "recording_voice";
 
 export interface ChatState {
   token: string | null;
@@ -17,7 +20,8 @@ export interface ChatState {
   roomsById: Record<string, BackendRoomSummary>;
   chats: ChatPreview[];
   messagesByChatId: Record<string, Message[]>;
-  typingByChatId: Record<string, string[]>;
+  typingByChatId: Record<string, Record<string, ChatActivity>>;
+  presenceByUserId: Record<string, PresenceEntry>;
   selectedChatId: string | null;
   searchQuery: string;
   composerValue: string;
@@ -56,7 +60,7 @@ export interface ChatActions {
   setComposerValue: (value: string) => void;
   setComposerAttachments: (files: File[]) => void;
   setReplyToMessage: (message: { id: string; text: string; senderName: string } | null) => void;
-  setTyping: (chatId: string, isTyping: boolean) => void;
+  setTyping: (chatId: string, isTyping: boolean, activity?: ChatActivity) => void;
   sendMessage: () => Promise<void>;
   updateMessage: (messageId: string, content: string) => Promise<void>;
   deleteMessage: (messageId: string) => Promise<void>;

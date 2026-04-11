@@ -154,7 +154,7 @@ export function mapRoomToChatPreview(
       username: room.direct_user?.username ?? null,
       avatarUrl: withVersionedUrl(resolveMediaUrl(room.direct_user?.avatar_url ?? null), room.updated_at),
       bio: null,
-      accent: room.unread_count > 0 ? "online" : "away",
+      accent: "away",
       avatarFrom,
       avatarTo,
       verified: room.is_direct,

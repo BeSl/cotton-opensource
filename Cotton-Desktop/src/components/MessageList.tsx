@@ -60,7 +60,7 @@ export function MessageList({
   onReplyToMessage,
   onOpenUserProfile,
 }: {
-  chatId: string;
+  chatId: string | null;
   messages: Message[];
   topInsetClassName?: string;
   bottomInsetClassName?: string;
@@ -84,6 +84,7 @@ export function MessageList({
         })),
     [messages],
   );
+  const lastMessageId = messages.at(-1)?.id ?? null;
   const [expandedImageIndex, setExpandedImageIndex] = useState<number | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message } | null>(null);
@@ -118,6 +119,12 @@ export function MessageList({
   }, [expandedImageIndex, imageEntries.length]);
 
   useEffect(() => {
+    if (!chatId) {
+      previousChatIdRef.current = null;
+      previousLastMessageIdRef.current = null;
+      return;
+    }
+
     const container = scrollContainerRef.current;
     if (!container) return;
 
@@ -133,21 +140,27 @@ export function MessageList({
 
     previousChatIdRef.current = chatId;
     previousLastMessageIdRef.current = latestMessage?.id ?? null;
-  }, [chatId, messages]);
+  }, [chatId, lastMessageId, messages.length]);
 
   useEffect(() => {
+    if (!chatId) {
+      setShowJumpToLatest(false);
+      return;
+    }
+
     const container = scrollContainerRef.current;
     if (!container) return;
 
     const handleScroll = () => {
       const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-      setShowJumpToLatest(distanceFromBottom > 180);
+      const nextValue = distanceFromBottom > 180;
+      setShowJumpToLatest((current) => (current === nextValue ? current : nextValue));
     };
 
     handleScroll();
     container.addEventListener("scroll", handleScroll);
     return () => container.removeEventListener("scroll", handleScroll);
-  }, [chatId, messages]);
+  }, [chatId, lastMessageId, messages.length]);
 
   useEffect(() => {
     if (!contextMenu) return;

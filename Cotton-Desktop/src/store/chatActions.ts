@@ -2,15 +2,16 @@ import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { createIdempotencyKey, getChatSubtitleFromMessage, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
-import { buildChats, mergeRoom } from "./state";
+import { applyPresenceToChats, buildChats, mergeRoom } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 
-function makeTypingCommand(chatId: string, isTyping: boolean) {
+function makeTypingCommand(chatId: string, isTyping: boolean, activity: "typing" | "recording_voice" = "typing") {
   return {
     kind: "typing" as const,
     typing: {
       room_id: chatId,
       is_typing: isTyping,
+      activity,
     },
   };
 }
@@ -69,10 +70,10 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     setComposerAttachments: (files) => set({ composerAttachments: files.slice(0, 4) }),
     setReplyToMessage: (message) => set({ replyToMessage: message }),
 
-    setTyping: (chatId, isTyping) => {
+    setTyping: (chatId, isTyping, activity = "typing") => {
       const { ws } = get();
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      ws.send(JSON.stringify(makeTypingCommand(chatId, isTyping)));
+      ws.send(JSON.stringify(makeTypingCommand(chatId, isTyping, activity)));
     },
 
     sendMessage: async () => {
@@ -274,7 +275,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
-          chats: buildChats(roomsById, language),
+          chats: applyPresenceToChats(buildChats(roomsById, language), get().presenceByUserId),
           selectedChatId: room.id,
           chatError: null,
         });
@@ -310,7 +311,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
-          chats: buildChats(roomsById, language),
+          chats: applyPresenceToChats(buildChats(roomsById, language), get().presenceByUserId),
           selectedChatId: room.id,
           chatError: null,
         });
@@ -343,7 +344,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
-          chats: buildChats(roomsById, language),
+          chats: applyPresenceToChats(buildChats(roomsById, language), get().presenceByUserId),
           chatError: null,
         });
       } catch (error) {
@@ -368,7 +369,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
-          chats: buildChats(roomsById, language),
+          chats: applyPresenceToChats(buildChats(roomsById, language), get().presenceByUserId),
           chatError: null,
         });
       } catch (error) {
@@ -391,7 +392,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         set((state) => {
           const nextRoomsById = { ...state.roomsById };
           delete nextRoomsById[roomId];
-          const nextChats = buildChats(nextRoomsById, language);
+          const nextChats = applyPresenceToChats(buildChats(nextRoomsById, language), state.presenceByUserId);
           return {
             roomsById: nextRoomsById,
             chats: nextChats,
@@ -427,7 +428,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const optimisticRoomsById = mergeRoom(get().roomsById, optimisticRoom);
         set({
           roomsById: optimisticRoomsById,
-          chats: buildChats(optimisticRoomsById, language),
+          chats: applyPresenceToChats(buildChats(optimisticRoomsById, language), get().presenceByUserId),
           chatError: null,
         });
       }
@@ -437,7 +438,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
-          chats: buildChats(roomsById, language),
+          chats: applyPresenceToChats(buildChats(roomsById, language), get().presenceByUserId),
           chatError: null,
         });
       } catch (error) {
@@ -445,7 +446,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           const revertedRoomsById = mergeRoom(get().roomsById, previousRoom);
           set({
             roomsById: revertedRoomsById,
-            chats: buildChats(revertedRoomsById, language),
+            chats: applyPresenceToChats(buildChats(revertedRoomsById, language), get().presenceByUserId),
           });
         }
         set({
@@ -472,7 +473,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     setLanguage: (language) =>
       set((state) => ({
         language,
-        chats: buildChats(state.roomsById, language),
+        chats: applyPresenceToChats(buildChats(state.roomsById, language), state.presenceByUserId),
         authError: state.authError ? translateError(language, state.authError) : state.authError,
       })),
   };

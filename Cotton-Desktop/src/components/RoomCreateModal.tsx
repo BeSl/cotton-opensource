@@ -30,6 +30,7 @@ export function RoomCreateModal({
   const [topic, setTopic] = useState("");
   const [iconUrl, setIconUrl] = useState("");
   const [loading, setLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,6 +43,7 @@ export function RoomCreateModal({
       setTopic("");
       setIconUrl("");
       setLoading(false);
+      setIsSubmitting(false);
       setStatus(null);
     }
   }, [open]);
@@ -82,10 +84,34 @@ export function RoomCreateModal({
     [results, selectedUsers],
   );
 
+  async function handleCreateDirect(userId: string) {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setStatus("Opening chat...");
+    try {
+      await onCreateDirect(userId);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Failed to create direct chat");
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleCreateGroup() {
+    if (isSubmitting || !name.trim()) return;
+    setIsSubmitting(true);
+    setStatus("Creating group...");
+    try {
+      await onCreateGroup({ name, topic, memberIds: selectedUsers.map((user) => user.id), iconUrl });
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Failed to create group");
+      setIsSubmitting(false);
+    }
+  }
+
   if (!open) return null;
 
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center bg-slate-950/30 px-6" onClick={onClose}>
+    <div className="absolute inset-0 z-40 grid place-items-center bg-slate-950/30 px-6" onClick={isSubmitting ? undefined : onClose}>
       <div
         className="w-full max-w-[560px] rounded-[28px] border border-[var(--panel-border)] bg-[var(--window-bg)] p-6 shadow-[0_32px_80px_rgba(15,23,36,0.2)]"
         onClick={(event) => event.stopPropagation()}
@@ -95,7 +121,7 @@ export function RoomCreateModal({
             <div className="text-lg font-semibold text-[var(--text-strong)]">Start a conversation</div>
             <div className="pt-1 text-sm text-[var(--text-muted)]">Create a direct chat or a group room.</div>
           </div>
-          <button type="button" onClick={onClose} className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)]">
+          <button type="button" disabled={isSubmitting} onClick={onClose} className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-[var(--surface-hover)] disabled:opacity-50">
             <X size={16} />
           </button>
         </div>
@@ -104,6 +130,7 @@ export function RoomCreateModal({
           <button
             type="button"
             onClick={() => setMode("direct")}
+            disabled={isSubmitting}
             className={`rounded-full px-4 py-2 text-sm font-medium ${mode === "direct" ? "bg-[var(--window-bg)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
           >
             <span className="inline-flex items-center gap-2"><UserPlus size={14} /> Direct</span>
@@ -111,6 +138,7 @@ export function RoomCreateModal({
           <button
             type="button"
             onClick={() => setMode("group")}
+            disabled={isSubmitting}
             className={`rounded-full px-4 py-2 text-sm font-medium ${mode === "group" ? "bg-[var(--window-bg)] text-[var(--text-strong)]" : "text-[var(--text-muted)]"}`}
           >
             <span className="inline-flex items-center gap-2"><Users size={14} /> Group</span>
@@ -123,6 +151,7 @@ export function RoomCreateModal({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              disabled={isSubmitting}
               placeholder={mode === "direct" ? "Search people" : "Search and add members"}
               className="w-full bg-transparent outline-none placeholder:text-[var(--text-soft)]"
             />
@@ -134,6 +163,7 @@ export function RoomCreateModal({
                 <button
                   key={user.id}
                   type="button"
+                  disabled={isSubmitting}
                   onClick={() => setSelectedUsers((current) => current.filter((entry) => entry.id !== user.id))}
                   className="rounded-full border border-[var(--panel-border)] px-3 py-1.5 text-xs text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]"
                 >
@@ -154,16 +184,15 @@ export function RoomCreateModal({
                 <button
                   key={user.id}
                   type="button"
+                  disabled={isSubmitting}
                   onClick={() => {
                     if (mode === "direct") {
-                      void onCreateDirect(user.id).catch((error: unknown) => {
-                        setStatus(error instanceof Error ? error.message : "Failed to create direct chat");
-                      });
+                      void handleCreateDirect(user.id);
                       return;
                     }
                     setSelectedUsers((current) => [...current, user]);
                   }}
-                  className="flex w-full items-center gap-3 border-b border-[var(--panel-border)] px-4 py-3 text-left transition last:border-b-0 hover:bg-[var(--surface-hover)]"
+                  className="flex w-full items-center gap-3 border-b border-[var(--panel-border)] px-4 py-3 text-left transition last:border-b-0 hover:bg-[var(--surface-hover)] disabled:opacity-60"
                 >
                   <div className="grid h-10 w-10 place-items-center rounded-full bg-[linear-gradient(135deg,#60768a_0%,#d6b28e_100%)] text-sm font-semibold text-white">
                     {userLabel(user).slice(0, 2).toUpperCase()}
@@ -182,12 +211,14 @@ export function RoomCreateModal({
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
+              disabled={isSubmitting}
               placeholder="Group name"
               className="h-12 rounded-2xl border border-[var(--panel-border)] bg-[var(--search-bg)] px-4 text-sm text-[var(--text-strong)] outline-none"
             />
             <textarea
               value={topic}
               onChange={(event) => setTopic(event.target.value)}
+              disabled={isSubmitting}
               placeholder="Topic"
               rows={3}
               className="rounded-2xl border border-[var(--panel-border)] bg-[var(--search-bg)] px-4 py-3 text-sm text-[var(--text-strong)] outline-none"
@@ -195,21 +226,18 @@ export function RoomCreateModal({
             <input
               value={iconUrl}
               onChange={(event) => setIconUrl(event.target.value)}
+              disabled={isSubmitting}
               placeholder="Icon URL (optional)"
               className="h-12 rounded-2xl border border-[var(--panel-border)] bg-[var(--search-bg)] px-4 text-sm text-[var(--text-strong)] outline-none"
             />
             <button
               type="button"
-              disabled={loading || !name.trim()}
-              onClick={() =>
-                void onCreateGroup({ name, topic, memberIds: selectedUsers.map((user) => user.id), iconUrl }).catch((error: unknown) => {
-                  setStatus(error instanceof Error ? error.message : "Failed to create group");
-                })
-              }
+              disabled={loading || isSubmitting || !name.trim()}
+              onClick={() => void handleCreateGroup()}
               className="mt-1 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#8fb0ff] px-4 text-sm font-semibold text-white transition hover:bg-[#7ea2f8] disabled:opacity-60"
             >
               <Plus size={16} />
-              Create group
+              {isSubmitting ? "Opening group..." : "Create group"}
             </button>
           </div>
         ) : null}

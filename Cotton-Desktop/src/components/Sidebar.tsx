@@ -119,7 +119,7 @@ export function Sidebar({
               <span
                 className={cn(
                   "absolute bottom-[2px] right-[2px] h-3.5 w-3.5 rounded-full border-2 border-[var(--avatar-ring)]",
-                  chat.contact.accent === "online" ? "bg-[#41d89b]" : "bg-[#55b9ff]",
+                  chat.contact.accent === "online" ? "bg-[#41d89b]" : "bg-[#64748b]",
                 )}
               />
             </button>

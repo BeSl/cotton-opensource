@@ -4,6 +4,8 @@ import styles from "./ChatHeader.module.scss";
 
 export function ChatHeader({
   chat,
+  statusLabel,
+  isOnline,
   onStartCall,
   onLeaveCall,
   onToggleMute,
@@ -14,6 +16,8 @@ export function ChatHeader({
   isMuted,
 }: {
   chat: ChatPreview;
+  statusLabel: string | null;
+  isOnline: boolean;
   onStartCall: () => void;
   onLeaveCall: () => void;
   onToggleMute: () => void;
@@ -26,8 +30,16 @@ export function ChatHeader({
   return (
     <header className={styles.header}>
       <button type="button" onClick={onOpenProfile} className={`${styles.content} ${styles.titleButton}`}>
-        <span>{chat.title}</span>
-        {chat.contact.verified ? <ShieldCheck size={11} className="text-[var(--text-muted)]" /> : null}
+        <div className={styles.titleBlock}>
+          <div className={styles.titleRow}>
+            <span>{chat.title}</span>
+            {chat.contact.verified ? <ShieldCheck size={11} className="text-[var(--text-muted)]" /> : null}
+          </div>
+          <div className={styles.statusRow}>
+            <span className={`${styles.statusDot} ${isOnline ? styles.statusOnline : styles.statusOffline}`} />
+            <span className={styles.statusText}>{statusLabel}</span>
+          </div>
+        </div>
       </button>
 
       <div className={`${styles.content} ${styles.actions}`}>

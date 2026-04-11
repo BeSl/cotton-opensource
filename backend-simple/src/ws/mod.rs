@@ -68,19 +68,40 @@ fn origin_allowed(state: &AppState, headers: &HeaderMap) -> bool {
         .unwrap_or(false)
 }
 
+async fn presence_recipient_ids(state: &AppState, user_id: Uuid) -> anyhow::Result<Vec<Uuid>> {
+    let mut recipients = sqlx::query_scalar::<_, Uuid>(
+        r#"
+        SELECT DISTINCT rm2.user_id
+        FROM room_members rm1
+        JOIN room_members rm2 ON rm1.room_id = rm2.room_id
+        WHERE rm1.user_id = $1
+          AND rm2.user_id <> $1
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    recipients.push(user_id);
+    recipients.sort_unstable();
+    recipients.dedup();
+    Ok(recipients)
+}
+
 async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
     let (mut sender, mut receiver) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<WsEvent>();
     state.session_registry.register(user_id, tx).await;
 
     if let Ok(presence) = state.realtime_bus.set_presence(user_id, "online").await {
+        let recipients = presence_recipient_ids(&state, user_id).await.unwrap_or_else(|_| vec![user_id]);
         let _ = state
             .realtime_bus
             .publish_ephemeral(&WsEvent {
                 kind: WsEventKind::PresenceUpdated,
                 room_id: None,
                 message_id: None,
-                user_ids: vec![user_id],
+                user_ids: recipients,
                 room: None,
                 message: None,
                 receipt: None,
@@ -127,11 +148,12 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
                 }
 
                 if let Ok(presence) = state.realtime_bus.set_presence(user_id, "online").await {
+                    let recipients = presence_recipient_ids(&state, user_id).await.unwrap_or_else(|_| vec![user_id]);
                     let _ = state.realtime_bus.publish_ephemeral(&WsEvent {
                         kind: WsEventKind::PresenceUpdated,
                         room_id: None,
                         message_id: None,
-                        user_ids: vec![user_id],
+                        user_ids: recipients,
                         room: None,
                         message: None,
                         receipt: None,
@@ -203,13 +225,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
     }
 
     if let Ok(presence) = state.realtime_bus.clear_presence(user_id).await {
+        let recipients = presence_recipient_ids(&state, user_id).await.unwrap_or_else(|_| vec![user_id]);
         let _ = state
             .realtime_bus
             .publish_ephemeral(&WsEvent {
                 kind: WsEventKind::PresenceUpdated,
                 room_id: None,
                 message_id: None,
-                user_ids: vec![user_id],
+                user_ids: recipients,
                 room: None,
                 message: None,
                 receipt: None,
@@ -269,6 +292,7 @@ async fn handle_client_message(
                         user_id,
                         room_id: typing.room_id,
                         is_typing: typing.is_typing,
+                        activity: typing.activity,
                     }),
                     presence: None,
                     call: None,

@@ -12,6 +12,7 @@ export const initialChatState: ChatState = {
   chats: [],
   messagesByChatId: {},
   typingByChatId: {},
+  presenceByUserId: {},
   selectedChatId: null,
   searchQuery: "",
   composerValue: "",
@@ -49,6 +50,20 @@ export function buildChats(roomsById: Record<string, BackendRoomSummary>, langua
     mapRoomToChatPreview(room, index, backend.resolveMediaUrl, {
       emptySubtitle: translate(language, "chatList.empty"),
     }),
+  );
+}
+
+export function applyPresenceToChats(chats: ChatState["chats"], presenceByUserId: ChatState["presenceByUserId"]) {
+  return chats.map((chat) =>
+    chat.contact.username
+      ? {
+          ...chat,
+          contact: {
+            ...chat.contact,
+            accent: presenceByUserId[chat.contact.id]?.state ?? "away",
+          },
+        }
+      : chat,
   );
 }
 

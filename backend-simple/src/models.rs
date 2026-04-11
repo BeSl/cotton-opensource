@@ -195,6 +195,7 @@ pub struct TypingEvent {
     pub user_id: Uuid,
     pub room_id: Uuid,
     pub is_typing: bool,
+    pub activity: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -357,6 +358,7 @@ pub struct UpdateReceiptsRequest {
 pub struct TypingCommand {
     pub room_id: Uuid,
     pub is_typing: bool,
+    pub activity: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,7 +1,7 @@
 import { getChatSubtitleFromMessage, getChatSubtitleFromSummary, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { parseRealtimeEvent } from "@cotton/chat-core/realtime";
 import { backend } from "../services/backend";
-import { buildChats, mergeRoom } from "./state";
+import { applyPresenceToChats, buildChats, mergeRoom } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 
 export function createRealtimeActions({ set, get }: ChatActionContext): ChatActionSlice<"connectRealtime" | "applyRealtimeEvent"> {
@@ -45,7 +45,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           const roomsById = mergeRoom(state.roomsById, event.room!);
           return {
             roomsById,
-            chats: buildChats(roomsById, language),
+            chats: applyPresenceToChats(buildChats(roomsById, language), state.presenceByUserId),
           };
         });
       }
@@ -54,7 +54,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
         set((state) => {
           const roomsById = { ...state.roomsById };
           delete roomsById[event.room_id!];
-          const chats = buildChats(roomsById, language);
+          const chats = applyPresenceToChats(buildChats(roomsById, language), state.presenceByUserId);
           return {
             roomsById,
             chats,
@@ -152,10 +152,33 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           typingByChatId: {
             ...state.typingByChatId,
             [typing.room_id]: typing.is_typing
-              ? [...new Set([...(state.typingByChatId[typing.room_id] ?? []), typing.user_id])]
-              : (state.typingByChatId[typing.room_id] ?? []).filter((id) => id !== typing.user_id),
+              ? {
+                  ...(state.typingByChatId[typing.room_id] ?? {}),
+                  [typing.user_id]: typing.activity === "recording_voice" ? "recording_voice" : "typing",
+                }
+              : Object.fromEntries(
+                  Object.entries(state.typingByChatId[typing.room_id] ?? {}).filter(([id]) => id !== typing.user_id),
+                ),
           },
         }));
+      }
+
+      if (event.kind === "presence.updated" && event.presence) {
+        const presence = event.presence;
+        set((state) => {
+          const presenceByUserId = {
+            ...state.presenceByUserId,
+            [presence.user_id]: {
+              state: presence.state === "online" ? "online" : "away",
+              lastSeenAt: presence.last_seen_at ?? null,
+            },
+          } as typeof state.presenceByUserId;
+
+          return {
+            presenceByUserId,
+            chats: applyPresenceToChats(state.chats, presenceByUserId),
+          };
+        });
       }
 
       if (event.kind === "message.receipt" && event.receipt && event.room_id) {

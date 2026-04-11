@@ -7,6 +7,7 @@ import type { ChatPreview, Message } from "../types/chat";
 
 export function ChatWorkspace({
   chat,
+  headerStatusLabel,
   messages,
   composerValue,
   composerAttachments,
@@ -51,7 +52,8 @@ export function ChatWorkspace({
   voiceAudioHostRef,
   typingLabel,
 }: {
-  chat: ChatPreview;
+  chat: ChatPreview | null;
+  headerStatusLabel: string | null;
   messages: Message[];
   composerValue: string;
   composerAttachments: File[];
@@ -64,7 +66,7 @@ export function ChatWorkspace({
   onReplyToMessage?: (messageId: string, text: string, senderName: string) => void;
   onEditMessage?: (messageId: string, currentText: string) => void;
   onDeleteMessage?: (messageId: string) => void;
-  onTypingChange?: (isTyping: boolean) => void;
+  onTypingChange?: (isTyping: boolean, activity?: "typing" | "recording_voice") => void;
   onStartCall: () => void;
   onLeaveCall: () => void;
   onToggleMute: () => void;
@@ -113,6 +115,21 @@ export function ChatWorkspace({
     return "Starting";
   }, [voiceConnectionState]);
 
+  if (!chat) {
+    return (
+      <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)]">
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-[var(--chat-surface-bg)] px-10">
+          <div className="max-w-md text-center">
+            <h2 className="text-2xl font-semibold text-[var(--text-strong)]">No chats yet</h2>
+            <p className="mt-3 text-sm leading-6 text-[var(--text-muted)]">
+              Create a new direct or group chat from the sidebar. The app is loaded, but this account does not have any rooms yet.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <>
       {isInCall && !isCallMinimized ? (
@@ -143,6 +160,8 @@ export function ChatWorkspace({
       <div className="absolute inset-x-0 top-0 z-10">
         <ChatHeader
           chat={chat}
+          statusLabel={headerStatusLabel}
+          isOnline={chat.contact.accent === "online"}
           onStartCall={onStartCall}
           onLeaveCall={onLeaveCall}
           onToggleMute={onToggleMute}
@@ -222,7 +241,7 @@ export function ChatWorkspace({
           </div>
         ) : null}
         <MessageList
-          chatId={chat.id}
+          chatId={chat?.id ?? null}
           messages={messages}
           topInsetClassName="pt-24"
           bottomInsetClassName="pb-36"

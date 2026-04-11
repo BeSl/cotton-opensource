@@ -21,6 +21,10 @@ import type {
 } from "@cotton/chat-core/types";
 
 export type Presence = SharedPresence;
+export interface PresenceEntry {
+  state: Presence;
+  lastSeenAt: string | null;
+}
 
 export type MessageKind = "text" | "image" | "video" | "audio" | "voice_note" | "file";
 

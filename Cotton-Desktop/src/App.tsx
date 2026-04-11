@@ -1,8 +1,10 @@
 import { motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AuthScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import { EditMessageDialog } from "./components/EditMessageDialog";
 import { ProfilePanel } from "./components/ProfilePanel";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { RoomCreateModal } from "./components/RoomCreateModal";
@@ -15,10 +17,21 @@ import { backend } from "./services/backend";
 import { useChatStore } from "./store/useChatStore";
 
 const appWindow = getCurrentWindow();
+const EMPTY_MESSAGES: never[] = [];
 
 export default function App() {
   const [isCreateRoomOpen, setCreateRoomOpen] = useState(false);
   const [isEditRoomOpen, setEditRoomOpen] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone?: "danger" | "neutral";
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [isConfirmSubmitting, setConfirmSubmitting] = useState(false);
+  const [editMessageState, setEditMessageState] = useState<{ messageId: string; currentText: string } | null>(null);
+  const [isEditSubmitting, setEditSubmitting] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(
     typeof Notification === "undefined" ? "unsupported" : Notification.permission,
   );
@@ -52,6 +65,7 @@ export default function App() {
     login,
     logout,
     messagesByChatId,
+    presenceByUserId,
     roomsById,
     register,
     searchQuery,
@@ -94,7 +108,33 @@ export default function App() {
 
   const selectedChat = chats.find((chat) => chat.id === selectedChatId) ?? chats[0];
   const selectedRoom = selectedChat ? roomsById[selectedChat.id] ?? null : null;
-  const selectedMessages = selectedChat ? messagesByChatId[selectedChat.id] ?? [] : [];
+  const selectedMessages = useMemo(
+    () => (selectedChat ? messagesByChatId[selectedChat.id] ?? EMPTY_MESSAGES : EMPTY_MESSAGES),
+    [messagesByChatId, selectedChat],
+  );
+  const selectedTypingUserIds = selectedChat?.id
+    ? Object.entries(typingByChatId[selectedChat.id] ?? {}).filter(([id]) => id !== currentUser?.id)
+    : [];
+  const selectedTypingCount = selectedTypingUserIds.length;
+  const hasRecordingVoice = selectedTypingUserIds.some(([, activity]) => activity === "recording_voice");
+  const selectedPresence = selectedChat ? presenceByUserId[selectedChat.contact.id] : null;
+  const lastSeenLabel =
+    selectedPresence?.lastSeenAt && selectedPresence.state !== "online"
+      ? `last seen ${new Date(selectedPresence.lastSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+      : "offline";
+  const headerStatusLabel = selectedChat
+    ? selectedTypingCount > 0
+      ? hasRecordingVoice
+        ? selectedTypingCount === 1
+          ? "recording voice..."
+          : `${selectedTypingCount} recording voice...`
+        : selectedTypingCount === 1
+          ? "typing..."
+          : `${selectedTypingCount} typing...`
+      : selectedPresence?.state === "online"
+        ? "online"
+        : lastSeenLabel
+    : "no active chat";
 
   useEffect(() => {
     if (!token || !selectedChat || messagesByChatId[selectedChat.id]) return;
@@ -225,9 +265,13 @@ export default function App() {
     );
   }
 
+  const shouldShowSplash = !isReady;
+
+  const openConfirm = (options: NonNullable<typeof confirmState>) => setConfirmState(options);
+
   return (
     <main className="h-screen overflow-hidden bg-[var(--app-bg)] text-[var(--text-base)]">
-      {!isReady || !selectedChat ? (
+      {shouldShowSplash ? (
         <motion.div
           initial={{ opacity: 1 }}
           animate={{ opacity: 1 }}
@@ -250,7 +294,7 @@ export default function App() {
           </motion.div>
         </motion.div>
       ) : null}
-      {isReady && selectedChat ? (
+      {isReady ? (
         <motion.section
           initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
@@ -265,7 +309,7 @@ export default function App() {
           <div className="relative grid min-h-0 flex-1 grid-cols-[338px_1fr]">
             <Sidebar
               chats={chats}
-              selectedChatId={selectedChat.id}
+              selectedChatId={selectedChat?.id ?? null}
               searchQuery={searchQuery}
               currentUser={currentUser}
               onSearchChange={setSearchQuery}
@@ -275,12 +319,20 @@ export default function App() {
               onOpenNewRoom={() => setCreateRoomOpen(true)}
               onTogglePinned={(chatId, pinned) => void setChatPinned(chatId, pinned)}
               onDeleteChat={(chatId) => {
-                if (!window.confirm("Delete this chat?")) return;
-                void deleteChatRoom(chatId);
+                openConfirm({
+                  title: "Delete chat",
+                  description: "This chat will be removed from your list. This action cannot be undone.",
+                  confirmLabel: "Delete chat",
+                  tone: "danger",
+                  onConfirm: async () => {
+                    await deleteChatRoom(chatId);
+                  },
+                });
               }}
             />
             <ChatWorkspace
-              chat={selectedChat}
+              chat={selectedChat ?? null}
+              headerStatusLabel={headerStatusLabel}
               messages={selectedMessages}
               composerValue={composerValue}
               composerAttachments={composerAttachments}
@@ -292,16 +344,20 @@ export default function App() {
               onSend={() => void sendMessage()}
               onReplyToMessage={(messageId, text, senderName) => setReplyToMessage({ id: messageId, text, senderName })}
               onEditMessage={(messageId, currentText) => {
-                const nextContent = window.prompt("Edit message", currentText);
-                if (nextContent === null) return;
-                if (!nextContent.trim() || nextContent.trim() === currentText.trim()) return;
-                void updateMessage(messageId, nextContent);
+                setEditMessageState({ messageId, currentText });
               }}
               onDeleteMessage={(messageId) => {
-                if (!window.confirm("Delete this message for everyone?")) return;
-                void deleteMessage(messageId);
+                openConfirm({
+                  title: "Delete message",
+                  description: "This message will be deleted for everyone in the chat.",
+                  confirmLabel: "Delete message",
+                  tone: "danger",
+                  onConfirm: async () => {
+                    await deleteMessage(messageId);
+                  },
+                });
               }}
-              onTypingChange={(isTyping) => selectedChat?.id && setTyping(selectedChat.id, isTyping)}
+              onTypingChange={(isTyping, activity) => selectedChat?.id && setTyping(selectedChat.id, isTyping, activity)}
               onStartCall={() => void startCall()}
               onLeaveCall={leaveVoice}
               onToggleMute={toggleVoiceMute}
@@ -324,15 +380,25 @@ export default function App() {
               isVoiceConnected={liveKitVoice.connected}
               voiceAudioHostRef={liveKitVoice.audioHostRef}
               onToggleDeafen={toggleVoiceDeafen}
-              onOpenProfile={() => void openUserProfile(selectedChat.contact.id)}
+              onOpenProfile={() => {
+                if (!selectedChat) return;
+                void openUserProfile(selectedChat.contact.id);
+              }}
               onOpenUserProfile={(username) => void openUserProfileByUsername(username)}
               onEditRoom={!selectedRoom?.is_direct ? () => setEditRoomOpen(true) : undefined}
               onPinRoom={selectedRoom ? () => void setChatPinned(selectedRoom.id, !(selectedRoom.is_pinned ?? false)) : undefined}
               onDeleteRoom={
                 selectedRoom
                   ? () => {
-                      if (!window.confirm("Delete this chat?")) return;
-                      void deleteChatRoom(selectedRoom.id);
+                      openConfirm({
+                        title: "Delete chat",
+                        description: "This chat will be removed from your list. This action cannot be undone.",
+                        confirmLabel: "Delete chat",
+                        tone: "danger",
+                        onConfirm: async () => {
+                          await deleteChatRoom(selectedRoom.id);
+                        },
+                      });
                     }
                   : undefined
               }
@@ -340,8 +406,14 @@ export default function App() {
               onRetryConnection={connectRealtime}
               typingLabel={
                 selectedChat?.id
-                  ? (typingByChatId[selectedChat.id] ?? []).filter((id) => id !== currentUser.id).length > 0
-                    ? `${(typingByChatId[selectedChat.id] ?? []).filter((id) => id !== currentUser.id).length} typing`
+                  ? selectedTypingCount > 0
+                    ? hasRecordingVoice
+                      ? selectedTypingCount === 1
+                        ? "recording voice..."
+                        : `${selectedTypingCount} recording voice...`
+                      : selectedTypingCount === 1
+                        ? "typing..."
+                        : `${selectedTypingCount} typing...`
                     : null
                   : null
               }
@@ -412,6 +484,49 @@ export default function App() {
                 }}
               />
             ) : null}
+            <ConfirmDialog
+              open={Boolean(confirmState)}
+              title={confirmState?.title ?? ""}
+              description={confirmState?.description ?? ""}
+              confirmLabel={confirmState?.confirmLabel ?? "Confirm"}
+              tone={confirmState?.tone ?? "danger"}
+              isSubmitting={isConfirmSubmitting}
+              onClose={() => {
+                if (isConfirmSubmitting) return;
+                setConfirmState(null);
+              }}
+              onConfirm={() => {
+                if (!confirmState) return;
+                setConfirmSubmitting(true);
+                void Promise.resolve(confirmState.onConfirm())
+                  .then(() => {
+                    setConfirmState(null);
+                  })
+                  .finally(() => {
+                    setConfirmSubmitting(false);
+                  });
+              }}
+            />
+            <EditMessageDialog
+              open={Boolean(editMessageState)}
+              initialValue={editMessageState?.currentText ?? ""}
+              isSubmitting={isEditSubmitting}
+              onClose={() => {
+                if (isEditSubmitting) return;
+                setEditMessageState(null);
+              }}
+              onSave={(value) => {
+                if (!editMessageState) return;
+                setEditSubmitting(true);
+                void updateMessage(editMessageState.messageId, value)
+                  .then(() => {
+                    setEditMessageState(null);
+                  })
+                  .finally(() => {
+                    setEditSubmitting(false);
+                  });
+              }}
+            />
           </div>
         </motion.section>
       ) : null}

@@ -116,6 +116,7 @@ export interface TypingEvent {
   user_id: string;
   room_id: string;
   is_typing: boolean;
+  activity?: "typing" | "recording_voice" | null;
 }
 
 export interface PresenceEvent {
@@ -181,6 +182,7 @@ export interface TypingCommandPayload {
   typing: {
     room_id: string;
     is_typing: boolean;
+    activity?: "typing" | "recording_voice" | null;
   };
 }
 
