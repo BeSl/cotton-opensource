@@ -12,6 +12,23 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
-    "core:window:allow-set-decorations"
+    "core:window:allow-set-decorations",
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "http://45.131.214.96:8008"
+        },
+        {
+          "url": "http://45.131.214.96:8008/*"
+        },
+        {
+          "url": "ws://45.131.214.96:8008"
+        },
+        {
+          "url": "ws://45.131.214.96:8008/*"
+        }
+      ]
+    }
   ]
 }

@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const rawApiBase = env.VITE_API_BASE_URL || "http://45.131.214.96/api/v1";
+  const rawApiBase = env.VITE_API_BASE_URL || "http://45.131.214.96:8008/api/v1";
   const proxyTarget = rawApiBase.replace(/\/api\/v1\/?$/, "");
 
   return {

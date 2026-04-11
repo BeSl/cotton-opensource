@@ -39,15 +39,28 @@ impl Config {
             anyhow::bail!("JWT_SECRET must be set to a strong value outside development");
         }
 
+        let desktop_origins = [
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ];
+        let development_origins = [
+            "http://localhost:1420",
+            "http://127.0.0.1:1420",
+            "http://localhost:4173",
+            "http://127.0.0.1:4173",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ];
+
+        for origin in desktop_origins {
+            if !ws_allowed_origins.iter().any(|allowed| allowed == origin) {
+                ws_allowed_origins.push(origin.to_string());
+            }
+        }
+
         if app_env == "development" {
-            for origin in [
-                "http://localhost:1420",
-                "http://127.0.0.1:1420",
-                "http://localhost:4173",
-                "http://127.0.0.1:4173",
-                "http://localhost:5173",
-                "http://127.0.0.1:5173",
-            ] {
+            for origin in development_origins {
                 if !ws_allowed_origins.iter().any(|allowed| allowed == origin) {
                     ws_allowed_origins.push(origin.to_string());
                 }

@@ -182,7 +182,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/
       UPLOAD_DIR: /data/uploads
-      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://45.131.214.96:4174,http://localhost:1420"
+      WS_ALLOWED_ORIGINS: "https://cotton.chat,https://app.cotton.chat,http://45.131.214.96,http://45.131.214.96:1420,http://45.131.214.96:4174,http://localhost:1420,tauri://localhost,http://tauri.localhost,https://tauri.localhost"
     volumes:
       - /opt/cotton-backend-simple/uploads:/data/uploads
 '''.strip()

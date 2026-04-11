@@ -84,6 +84,8 @@ type RequestOptions = {
   idempotencyKey?: string;
 };
 
+type FetchLike = typeof fetch;
+
 function normalizeBody(body: RequestOptions["body"]) {
   if (!body) return undefined;
   if (body instanceof FormData) return body;
@@ -95,13 +97,26 @@ function isFormData(body: RequestOptions["body"]): body is FormData {
   return typeof FormData !== "undefined" && body instanceof FormData;
 }
 
-export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
+function buildNetworkFailureMessage(apiBaseUrl: string, wsBaseUrl?: string) {
+  const origin = typeof window !== "undefined" ? window.location.origin : "unknown";
+  const protocol = typeof window !== "undefined" ? window.location.protocol : "unknown";
+  const online = typeof navigator !== "undefined" ? navigator.onLine : true;
+  const hints: string[] = [];
+
+  if (protocol === "https:" && apiBaseUrl.startsWith("http://")) {
+    hints.push("possible_mixed_content");
+  }
+
+  return `Unable to reach the server. origin=${origin} protocol=${protocol} api=${apiBaseUrl}${wsBaseUrl ? ` ws=${wsBaseUrl}` : ""} online=${online}${hints.length ? ` hint=${hints.join(",")}` : ""}`;
+}
+
+export function createChatApi(apiBaseUrl: string, wsBaseUrl: string, fetchImpl: FetchLike = fetch) {
   const normalizedApiBaseUrl = apiBaseUrl.replace(/\/+$/, "");
   const normalizedWsBaseUrl = wsBaseUrl.replace(/\/+$/, "");
   const originBaseUrl = normalizedApiBaseUrl.replace(/\/api\/v1$/, "");
 
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const response = await fetch(`${normalizedApiBaseUrl}${path}`, {
+    const response = await fetchImpl(`${normalizedApiBaseUrl}${path}`, {
       method: options.method ?? "GET",
       headers: {
         ...(isFormData(options.body) ? {} : { "Content-Type": "application/json" }),
@@ -111,7 +126,10 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       body: normalizeBody(options.body),
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "Network request failed";
-      throw new ChatApiError(`Failed to fetch: ${message}`, 0);
+      throw new ChatApiError(
+        buildNetworkFailureMessage(normalizedApiBaseUrl, normalizedWsBaseUrl) + ` cause=${message}`,
+        0,
+      );
     });
 
     if (!response.ok) {
@@ -137,9 +155,9 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
   }
 
   async function checkReady(): Promise<{ status: string }> {
-    const response = await fetch(`${originBaseUrl}/ready`, { method: "GET" }).catch((error: unknown) => {
+    const response = await fetchImpl(`${originBaseUrl}/ready`, { method: "GET" }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "Network request failed";
-      throw new ChatApiError(`Failed to fetch: ${message}`, 0);
+      throw new ChatApiError(buildNetworkFailureMessage(originBaseUrl, normalizedWsBaseUrl) + ` cause=${message}`, 0);
     });
 
     if (!response.ok) {
@@ -160,9 +178,9 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
   }
 
   async function checkHealth(): Promise<{ status: string }> {
-    const response = await fetch(`${originBaseUrl}/health`, { method: "GET" }).catch((error: unknown) => {
+    const response = await fetchImpl(`${originBaseUrl}/health`, { method: "GET" }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "Network request failed";
-      throw new ChatApiError(`Failed to fetch: ${message}`, 0);
+      throw new ChatApiError(buildNetworkFailureMessage(originBaseUrl, normalizedWsBaseUrl) + ` cause=${message}`, 0);
     });
 
     if (!response.ok) {

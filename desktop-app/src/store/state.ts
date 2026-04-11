@@ -24,7 +24,7 @@ export const initialChatState: ChatState = {
   theme: "light",
   language: "en",
   isFramelessWindow: true,
-  isWindowsAcrylicEnabled: true,
+  isWindowsAcrylicEnabled: false,
   isReady: false,
   isAuthLoading: false,
   isSending: false,
