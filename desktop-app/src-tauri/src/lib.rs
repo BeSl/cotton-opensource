@@ -9,15 +9,19 @@ use tauri::Emitter;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-const DEFAULT_API_BASE_URL: &str = "http://45.131.214.96:8008/api/v1";
+const DEFAULT_DEV_API_BASE_URL: &str = "http://127.0.0.1:8008/api/v1";
+const DEFAULT_STAGE_API_BASE_URL: &str = "http://45.131.214.96:8008/api/v1";
+const DEFAULT_PROD_API_BASE_URL: &str = "http://45.131.214.96:8008/api/v1";
 const REALTIME_EVENT_NAME: &str = "realtime:event";
 const REALTIME_STATUS_NAME: &str = "realtime:status";
 const MAX_PENDING_UPLOAD_BYTES: usize = 16 * 1024 * 1024;
+const SNAPSHOT_SCHEMA_VERSION: u64 = 1;
 
 #[derive(Clone)]
 struct AuthApiState {
   client: reqwest::Client,
   api_base_url: String,
+  ws_base_url: String,
   app_version: String,
 }
 
@@ -29,6 +33,12 @@ struct AppRuntimeState {
   snapshot: Arc<Mutex<serde_json::Value>>,
   snapshot_path: PathBuf,
   uploads: Arc<Mutex<HashMap<String, PendingUpload>>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedSnapshotEnvelope {
+  version: u64,
+  payload: serde_json::Value,
 }
 
 #[derive(Clone)]
@@ -236,18 +246,52 @@ async fn request_json_value(
   parse_json_response::<serde_json::Value>(response).await
 }
 
+fn empty_snapshot() -> serde_json::Value {
+  serde_json::json!({})
+}
+
+fn migrate_snapshot_value(raw: serde_json::Value) -> serde_json::Value {
+  match raw {
+    serde_json::Value::Object(mut object) => {
+      if let Some(payload) = object.remove("payload") {
+        if object
+          .get("version")
+          .and_then(serde_json::Value::as_u64)
+          .is_some()
+        {
+          return payload;
+        }
+      }
+
+      serde_json::Value::Object(object)
+    }
+    _ => empty_snapshot(),
+  }
+}
+
 fn load_snapshot_from_disk(path: &PathBuf) -> serde_json::Value {
   std::fs::read_to_string(path)
     .ok()
     .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-    .unwrap_or_else(|| serde_json::json!({}))
+    .map(migrate_snapshot_value)
+    .unwrap_or_else(empty_snapshot)
 }
 
 fn save_snapshot_to_disk(path: &PathBuf, snapshot: &serde_json::Value) -> Result<(), String> {
   if let Some(parent) = path.parent() {
     std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
   }
-  std::fs::write(path, serde_json::to_vec_pretty(snapshot).map_err(|err| err.to_string())?).map_err(|err| err.to_string())
+
+  let envelope = PersistedSnapshotEnvelope {
+    version: SNAPSHOT_SCHEMA_VERSION,
+    payload: snapshot.clone(),
+  };
+
+  std::fs::write(
+    path,
+    serde_json::to_vec_pretty(&envelope).map_err(|err| err.to_string())?,
+  )
+  .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -950,16 +994,91 @@ fn ws_base_url(api_base_url: &str) -> String {
     .replace("/api/v1", "/ws")
 }
 
+fn normalize_profile(raw: &str) -> &'static str {
+  match raw.trim().to_lowercase().as_str() {
+    "development" | "dev" | "local" => "development",
+    "staging" | "stage" => "staging",
+    "production" | "prod" => "production",
+    _ => "production",
+  }
+}
+
 fn normalize_api_base_url(raw: &str) -> String {
   let trimmed = raw.trim().trim_end_matches('/');
   if trimmed.is_empty() {
-    return DEFAULT_API_BASE_URL.to_string();
+    return DEFAULT_PROD_API_BASE_URL.to_string();
   }
   if trimmed.ends_with("/api/v1") {
     trimmed.to_string()
   } else {
     format!("{trimmed}/api/v1")
   }
+}
+
+fn env_value(keys: &[&str]) -> Option<String> {
+  keys
+    .iter()
+    .find_map(|key| std::env::var(key).ok().filter(|value| !value.trim().is_empty()))
+}
+
+fn default_api_base_url_for_profile(profile: &str) -> &'static str {
+  match profile {
+    "development" => DEFAULT_DEV_API_BASE_URL,
+    "staging" => DEFAULT_STAGE_API_BASE_URL,
+    _ => DEFAULT_PROD_API_BASE_URL,
+  }
+}
+
+fn resolve_runtime_profile() -> String {
+  normalize_profile(
+    &env_value(&["COTTON_ENV_PROFILE", "VITE_COTTON_ENV_PROFILE", "APP_ENV"]).unwrap_or_else(|| {
+      if cfg!(debug_assertions) {
+        "development".to_string()
+      } else {
+        "production".to_string()
+      }
+    }),
+  )
+  .to_string()
+}
+
+fn resolve_api_base_url(profile: &str) -> String {
+  let profile_key = match profile {
+    "development" => "DEV",
+    "staging" => "STAGE",
+    _ => "PROD",
+  };
+  let dynamic_key = format!("COTTON_{profile_key}_API_BASE_URL");
+  let vite_dynamic_key = format!("VITE_{profile_key}_API_BASE_URL");
+  let default = default_api_base_url_for_profile(profile);
+
+  normalize_api_base_url(
+    &env_value(&[
+      "COTTON_API_BASE_URL",
+      "VITE_API_BASE_URL",
+      dynamic_key.as_str(),
+      vite_dynamic_key.as_str(),
+    ])
+    .unwrap_or_else(|| default.to_string()),
+  )
+}
+
+fn resolve_ws_base_url(profile: &str, api_base_url: &str) -> String {
+  let profile_key = match profile {
+    "development" => "DEV",
+    "staging" => "STAGE",
+    _ => "PROD",
+  };
+  let dynamic_key = format!("COTTON_{profile_key}_WS_BASE_URL");
+  let vite_dynamic_key = format!("VITE_{profile_key}_WS_BASE_URL");
+
+  env_value(&[
+    "COTTON_WS_BASE_URL",
+    "VITE_WS_BASE_URL",
+    dynamic_key.as_str(),
+    vite_dynamic_key.as_str(),
+  ])
+  .unwrap_or_else(|| ws_base_url(api_base_url))
 }
 
 async fn emit_status(app: &tauri::AppHandle, status: &str, reason: Option<String>) {
@@ -979,7 +1098,7 @@ async fn realtime_connect(
   realtime_state: tauri::State<'_, RealtimeState>,
   token: String,
 ) -> Result<(), String> {
-  let ws_url = format!("{}?token={}", ws_base_url(&auth_state.api_base_url), urlencoding::encode(token.trim()));
+  let ws_url = format!("{}?token={}", auth_state.ws_base_url, urlencoding::encode(token.trim()));
   emit_status(&app, "connecting", None).await;
 
   let (socket, _) = connect_async(&ws_url).await.map_err(|err| err.to_string())?;
@@ -1045,9 +1164,9 @@ async fn realtime_disconnect(realtime_state: tauri::State<'_, RealtimeState>) ->
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app_version = env!("CARGO_PKG_VERSION").to_string();
-  let api_base_url = normalize_api_base_url(&std::env::var("COTTON_API_BASE_URL")
-    .or_else(|_| std::env::var("VITE_API_BASE_URL"))
-    .unwrap_or_else(|_| DEFAULT_API_BASE_URL.to_string()));
+  let profile = resolve_runtime_profile();
+  let api_base_url = resolve_api_base_url(&profile);
+  let ws_base_url = resolve_ws_base_url(&profile, &api_base_url);
   let snapshot_path = dirs::data_local_dir()
     .unwrap_or_else(std::env::temp_dir)
     .join("cotton-desktop")
@@ -1061,6 +1180,7 @@ pub fn run() {
       .build()
       .expect("reqwest client"),
     api_base_url,
+    ws_base_url,
     app_version,
   };
 
@@ -1131,4 +1251,38 @@ pub fn run() {
     })
     .run(tauri::generate_context!())
     .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn migrates_legacy_snapshot_object_as_payload() {
+    let migrated = migrate_snapshot_value(serde_json::json!({
+      "token": "abc",
+      "theme": "dark"
+    }));
+
+    assert_eq!(migrated["token"], "abc");
+    assert_eq!(migrated["theme"], "dark");
+  }
+
+  #[test]
+  fn unwraps_versioned_snapshot_payload() {
+    let migrated = migrate_snapshot_value(serde_json::json!({
+      "version": 1,
+      "payload": {
+        "language": "ru"
+      }
+    }));
+
+    assert_eq!(migrated, serde_json::json!({ "language": "ru" }));
+  }
+
+  #[test]
+  fn invalid_snapshot_falls_back_to_empty_object() {
+    let migrated = migrate_snapshot_value(serde_json::json!(["unexpected"]));
+    assert_eq!(migrated, serde_json::json!({}));
+  }
 }

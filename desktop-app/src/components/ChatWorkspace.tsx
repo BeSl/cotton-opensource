@@ -119,7 +119,15 @@ export function ChatWorkspace({
   isDeafened: boolean;
   isVideoEnabled: boolean;
   isScreenShareEnabled: boolean;
-  networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
+  networkStatus:
+    | "offline"
+    | "connecting"
+    | "connected"
+    | "reconnecting"
+    | "degraded"
+    | "ws_closed"
+    | "auth_expired"
+    | "backend_unreachable";
   participantCount: number;
   participantNames: string[];
   isVoiceConnected: boolean;
@@ -146,6 +154,9 @@ export function ChatWorkspace({
   const [searchContextMessages, setSearchContextMessages] = useState<Message[] | null>(null);
   const [searchStatus, setSearchStatus] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const networkTone = useMemo(() => {
+    if (networkStatus === "auth_expired") return "Session expired";
+    if (networkStatus === "backend_unreachable") return "Backend unavailable";
+    if (networkStatus === "ws_closed") return "Realtime channel closed";
     if (networkStatus === "degraded") return "Connection is unstable";
     if (networkStatus === "reconnecting") return "Reconnecting chat session";
     if (networkStatus === "offline") return "Offline mode";
@@ -475,7 +486,7 @@ export function ChatWorkspace({
         />
         {chatError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{chatError}</div> : null}
         {voiceError ? <div className="px-7 pb-3 text-sm text-[#e86a76]">{voiceError}</div> : null}
-        {networkStatus === "offline" ? (
+        {networkStatus !== "connected" && networkStatus !== "auth_expired" ? (
           <div className="px-7 pb-3 text-sm text-[var(--text-muted)]">
             Messages will send again after reconnect. Keep writing locally.
           </div>

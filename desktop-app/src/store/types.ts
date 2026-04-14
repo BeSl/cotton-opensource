@@ -65,7 +65,15 @@ export interface ChatState {
         state: "ringing" | "connecting" | "active";
       }
     | null;
-  networkStatus: "offline" | "connecting" | "connected" | "reconnecting" | "degraded";
+  networkStatus:
+    | "offline"
+    | "connecting"
+    | "connected"
+    | "reconnecting"
+    | "degraded"
+    | "ws_closed"
+    | "auth_expired"
+    | "backend_unreachable";
   authError: string | null;
   ws: { readyState: number } | null;
 }

@@ -73,7 +73,7 @@ pub async fn build_app(config: config::Config) -> anyhow::Result<Router> {
         .nest(
             "/api/v1",
             api::routes().route_layer(from_fn_with_state(
-                rate_limiter.clone(),
+                state.clone(),
                 rate_limit::middleware,
             )),
         )

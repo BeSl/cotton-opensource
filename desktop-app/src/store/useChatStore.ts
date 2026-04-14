@@ -7,6 +7,18 @@ import { initialChatState } from "./state";
 import { tauriState } from "../services/tauriState";
 import type { ChatStore } from "./types";
 
+const SNAPSHOT_KEYS = new Set([
+  "token",
+  "refreshToken",
+  "currentUser",
+  "selectedChatId",
+  "composerDraftsByChatId",
+  "currentSessionId",
+  "theme",
+  "language",
+  "isFramelessWindow",
+]);
+
 function buildPersistedSnapshot(state: ChatStore) {
   return {
     token: state.token,
@@ -26,6 +38,12 @@ function buildPersistedSnapshot(state: ChatStore) {
   };
 }
 
+function sanitizePersistedSnapshot(snapshot: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries(snapshot).filter(([key]) => SNAPSHOT_KEYS.has(key)),
+  );
+}
+
 export const useChatStore = create<ChatStore>()((set, get) => ({
   ...initialChatState,
   ...createAuthActions({ set, get }),
@@ -38,7 +56,7 @@ void tauriState.getSnapshot()
   .then((snapshot) => {
     useChatStore.setState((state) => ({
       ...state,
-      ...snapshot,
+      ...sanitizePersistedSnapshot(snapshot),
     }));
   })
   .catch(() => undefined);

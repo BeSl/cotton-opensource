@@ -175,7 +175,12 @@ async fn throttle_auth_actor(
     let actor = format!("{scope}:{ip}:{}", identity.to_lowercase());
     let allowed = state
         .rate_limiter
-        .allow(&actor, "auth-identity", 8, std::time::Duration::from_secs(60))
+        .allow(
+            &actor,
+            "auth-identity",
+            state.config.auth_identity_rate_limit_per_minute,
+            std::time::Duration::from_secs(60),
+        )
         .await;
     if !allowed {
         return Err(AppError::RateLimited("Too many authentication attempts".to_string()));

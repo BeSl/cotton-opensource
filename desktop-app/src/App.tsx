@@ -47,6 +47,7 @@ export default function App() {
     composerValue,
     composerAttachments,
     composerUploadProgress,
+    composerDraftsByChatId,
     replyToMessage,
     currentUser,
     selectedProfile,
@@ -213,6 +214,12 @@ export default function App() {
   const titleConnectionLabel =
     !navigator.onLine || networkStatus === "offline"
       ? "Ожидание сети"
+      : networkStatus === "auth_expired"
+        ? "Сессия истекла"
+        : networkStatus === "backend_unreachable"
+          ? "Бэкенд недоступен"
+          : networkStatus === "ws_closed"
+            ? "Realtime отключён"
       : backendStatus === "checking" || networkStatus === "connecting"
         ? "Подключение"
         : null;
@@ -504,6 +511,7 @@ export default function App() {
               chats={chats}
               selectedChatId={selectedChat?.id ?? null}
               searchQuery={searchQuery}
+              composerDraftsByChatId={composerDraftsByChatId}
               currentUser={currentUser}
               onSearchChange={setSearchQuery}
               onSelectChat={selectChat}

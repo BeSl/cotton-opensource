@@ -14,6 +14,7 @@ use redis::{AsyncCommands, Client};
 use tokio::sync::Mutex;
 
 use crate::error::AppError;
+use crate::{config::Config, AppState};
 
 #[derive(Clone)]
 pub struct RateLimiter {
@@ -119,21 +120,49 @@ fn resolve_actor(headers: &HeaderMap) -> String {
         .to_string()
 }
 
-fn bucket_for_path(path: &str) -> (&'static str, usize, Duration) {
+fn bucket_for_path(config: &Config, path: &str) -> BucketPolicy {
     if path == "/api/v1/auth/register" {
-        ("auth-register", 3, Duration::from_secs(3600))
+        BucketPolicy {
+            name: "auth-register",
+            limit: config.auth_register_rate_limit_per_hour,
+            window: Duration::from_secs(3600),
+        }
     } else if path.starts_with("/api/v1/auth/") {
-        ("auth", 10, Duration::from_secs(60))
+        BucketPolicy {
+            name: "auth",
+            limit: config.auth_rate_limit_per_minute,
+            window: Duration::from_secs(60),
+        }
     } else if path.starts_with("/api/v1/messages/") {
-        ("messages", 60, Duration::from_secs(60))
+        BucketPolicy {
+            name: "messages",
+            limit: config.messages_rate_limit_per_minute,
+            window: Duration::from_secs(60),
+        }
     } else if path == "/api/v1/users/me/avatar" {
-        ("avatar", 10, Duration::from_secs(60))
+        BucketPolicy {
+            name: "avatar",
+            limit: config.avatar_rate_limit_per_minute,
+            window: Duration::from_secs(60),
+        }
     } else if path.starts_with("/api/v1/users/") {
-        ("users", 30, Duration::from_secs(60))
+        BucketPolicy {
+            name: "users",
+            limit: config.users_rate_limit_per_minute,
+            window: Duration::from_secs(60),
+        }
     } else if path.starts_with("/api/v1/rooms/") || path == "/api/v1/rooms" {
-        ("rooms", 30, Duration::from_secs(60))
+        BucketPolicy {
+            name: "rooms",
+            limit: config.rooms_rate_limit_per_minute,
+            window: Duration::from_secs(60),
+        }
     } else {
-        ("api", 120, Duration::from_secs(60))
+        BucketPolicy {
+            name: "api",
+            limit: config.api_rate_limit_per_minute,
+            window: Duration::from_secs(60),
+        }
     }
 }
 
@@ -157,14 +186,18 @@ pub async fn is_allowed_for_headers(
 }
 
 pub async fn middleware(
-    axum::extract::State(limiter): axum::extract::State<RateLimiter>,
+    axum::extract::State(state): axum::extract::State<AppState>,
     req: Request<Body>,
     next: Next,
 ) -> Response {
     let actor = resolve_actor(req.headers());
-    let (bucket, limit, window) = bucket_for_path(req.uri().path());
+    let policy = bucket_for_path(&state.config, req.uri().path());
 
-    if !limiter.allow(&actor, bucket, limit, window).await {
+    if !state
+        .rate_limiter
+        .allow(&actor, policy.name, policy.limit, policy.window)
+        .await
+    {
         return AppError::RateLimited("Too many requests".to_string()).into_response();
     }
 

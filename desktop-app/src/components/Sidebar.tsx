@@ -34,6 +34,20 @@ function summarizeVoicePresence(chat: ChatPreview, voicePresenceCount?: number) 
   return `${voicePresenceCount} in voice`;
 }
 
+function summarizeChatSubtitle(
+  chat: ChatPreview,
+  draftValue: string | undefined,
+  voicePresenceCount?: number,
+) {
+  const draft = draftValue?.trim();
+  if (draft) {
+    const preview = draft.length > 48 ? `${draft.slice(0, 48).trimEnd()}...` : draft;
+    return `Draft: ${preview}`;
+  }
+
+  return summarizeVoicePresence(chat, voicePresenceCount);
+}
+
 function ChatRow({
   chat,
   selectedChatId,
@@ -170,10 +184,12 @@ export function Sidebar({
   onTogglePinned,
   onDeleteChat,
   voicePresenceByRoomId,
+  composerDraftsByChatId,
 }: {
   chats: ChatPreview[];
   selectedChatId: string | null;
   searchQuery: string;
+  composerDraftsByChatId: Record<string, string>;
   currentUser: CurrentUser;
   onSearchChange: (value: string) => void;
   onSelectChat: (chatId: string) => void;
@@ -264,7 +280,14 @@ export function Sidebar({
               {conversations.map((chat) => (
                 <ChatRow
                   key={chat.id}
-                  chat={{ ...chat, subtitle: summarizeVoicePresence(chat, voicePresenceByRoomId[chat.id]?.participantCount) }}
+                  chat={{
+                    ...chat,
+                    subtitle: summarizeChatSubtitle(
+                      chat,
+                      composerDraftsByChatId[chat.id],
+                      voicePresenceByRoomId[chat.id]?.participantCount,
+                    ),
+                  }}
                   selectedChatId={selectedChatId}
                   onSelectChat={onSelectChat}
                   onOpenChatProfile={onOpenChatProfile}
@@ -317,7 +340,14 @@ export function Sidebar({
                         {textChannels.map((chat) => (
                           <ChatRow
                             key={chat.id}
-                            chat={{ ...chat, subtitle: summarizeVoicePresence(chat, voicePresenceByRoomId[chat.id]?.participantCount) }}
+                            chat={{
+                              ...chat,
+                              subtitle: summarizeChatSubtitle(
+                                chat,
+                                composerDraftsByChatId[chat.id],
+                                voicePresenceByRoomId[chat.id]?.participantCount,
+                              ),
+                            }}
                             selectedChatId={selectedChatId}
                             onSelectChat={onSelectChat}
                             onOpenChatProfile={onOpenChatProfile}
@@ -335,7 +365,14 @@ export function Sidebar({
                         {voiceChannels.map((chat) => (
                           <ChatRow
                             key={chat.id}
-                            chat={{ ...chat, subtitle: summarizeVoicePresence(chat, voicePresenceByRoomId[chat.id]?.participantCount) }}
+                            chat={{
+                              ...chat,
+                              subtitle: summarizeChatSubtitle(
+                                chat,
+                                composerDraftsByChatId[chat.id],
+                                voicePresenceByRoomId[chat.id]?.participantCount,
+                              ),
+                            }}
                             selectedChatId={selectedChatId}
                             onSelectChat={onSelectChat}
                             onOpenChatProfile={onOpenChatProfile}

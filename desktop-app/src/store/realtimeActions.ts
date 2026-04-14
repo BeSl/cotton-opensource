@@ -10,6 +10,54 @@ function normalizePresenceState(state: string): "online" | "away" {
   return state === "online" ? "online" : "away";
 }
 
+function classifyRealtimeStatus(
+  status: "connecting" | "connected" | "reconnecting" | "degraded" | "offline",
+  reason?: string | null,
+) {
+  if (!navigator.onLine) {
+    return "offline" as const;
+  }
+
+  const normalizedReason = reason?.toLowerCase() ?? "";
+  if (status === "connected") {
+    return "connected" as const;
+  }
+  if (status === "connecting") {
+    return "connecting" as const;
+  }
+  if (
+    normalizedReason.includes("401") ||
+    normalizedReason.includes("403") ||
+    normalizedReason.includes("unauthorized") ||
+    normalizedReason.includes("forbidden") ||
+    normalizedReason.includes("jwt") ||
+    normalizedReason.includes("token")
+  ) {
+    return "auth_expired" as const;
+  }
+  if (status === "reconnecting" && normalizedReason.includes("closed")) {
+    return "ws_closed" as const;
+  }
+  if (
+    normalizedReason.includes("timed out") ||
+    normalizedReason.includes("timeout") ||
+    normalizedReason.includes("connection refused") ||
+    normalizedReason.includes("dns") ||
+    normalizedReason.includes("failed to send request") ||
+    normalizedReason.includes("network") ||
+    normalizedReason.includes("unreachable")
+  ) {
+    return "backend_unreachable" as const;
+  }
+  if (status === "reconnecting") {
+    return "reconnecting" as const;
+  }
+  if (status === "degraded") {
+    return "degraded" as const;
+  }
+  return "offline" as const;
+}
+
 function createLocalSystemMessage(roomId: string, text: string) {
   return {
     id: `system-${roomId}-${crypto.randomUUID()}`,
@@ -31,11 +79,40 @@ function createLocalSystemMessage(roomId: string, text: string) {
 }
 
 export function createRealtimeActions({ set, get }: ChatActionContext): ChatActionSlice<"connectRealtime" | "applyRealtimeEvent"> {
+  let reconnectAttempt = 0;
+  let reconnectTimer: number | null = null;
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const scheduleReconnect = (reason?: string | null) => {
+    const classifiedStatus = classifyRealtimeStatus("reconnecting", reason);
+    if (classifiedStatus === "auth_expired" || !get().token) {
+      return;
+    }
+
+    clearReconnectTimer();
+    const baseDelayMs = Math.min(1500 * 2 ** reconnectAttempt, 15000);
+    const jitterMs = Math.floor(Math.random() * 700);
+    reconnectAttempt += 1;
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      if (!get().ws && get().token) {
+        get().connectRealtime();
+      }
+    }, baseDelayMs + jitterMs);
+  };
+
   return {
     connectRealtime: () => {
       const { token, ws } = get();
       if (!token || ws) return;
 
+      clearReconnectTimer();
       set({ networkStatus: navigator.onLine ? "connecting" : "offline" });
       set({ ws: { readyState: 0 } });
       void tauriRealtime.connect(
@@ -47,7 +124,10 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           }
         },
         (status) => {
+          const classifiedStatus = classifyRealtimeStatus(status.status, status.reason);
           if (status.status === "connected") {
+            reconnectAttempt = 0;
+            clearReconnectTimer();
             set({ networkStatus: "connected", ws: { readyState: 1 } });
             void fetchPresenceSnapshot(token)
               .then((snapshot) => {
@@ -77,31 +157,29 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           }
 
           if (status.status === "connecting") {
-            set({ networkStatus: "connecting", ws: { readyState: 0 } });
+            set({ networkStatus: classifiedStatus, ws: { readyState: 0 } });
             return;
           }
 
           if (status.status === "reconnecting") {
-            set({ ws: null, networkStatus: navigator.onLine ? "reconnecting" : "offline" });
-            if (get().token) {
-              window.setTimeout(() => {
-                if (!get().ws && get().token) {
-                  get().connectRealtime();
-                }
-              }, 1500);
-            }
+            set({ ws: null, networkStatus: classifiedStatus });
+            scheduleReconnect(status.reason);
             return;
           }
 
           if (status.status === "degraded") {
-            set({ networkStatus: navigator.onLine ? "degraded" : "offline" });
+            set({ ws: null, networkStatus: classifiedStatus });
+            scheduleReconnect(status.reason);
             return;
           }
 
-          set({ ws: null, networkStatus: "offline" });
+          set({ ws: null, networkStatus: classifiedStatus });
         },
-      ).catch(() => {
-        set({ ws: null, networkStatus: navigator.onLine ? "degraded" : "offline" });
+      ).catch((error) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        const classifiedStatus = classifyRealtimeStatus("degraded", reason);
+        set({ ws: null, networkStatus: classifiedStatus });
+        scheduleReconnect(reason);
       });
     },
     applyRealtimeEvent: (event) => {

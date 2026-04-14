@@ -20,6 +20,14 @@ pub struct Config {
     pub ws_max_binary_size: usize,
     pub ws_idle_timeout_secs: u64,
     pub ws_heartbeat_interval_secs: u64,
+    pub api_rate_limit_per_minute: usize,
+    pub auth_rate_limit_per_minute: usize,
+    pub auth_register_rate_limit_per_hour: usize,
+    pub auth_identity_rate_limit_per_minute: usize,
+    pub messages_rate_limit_per_minute: usize,
+    pub avatar_rate_limit_per_minute: usize,
+    pub users_rate_limit_per_minute: usize,
+    pub rooms_rate_limit_per_minute: usize,
     pub ws_connect_rate_limit_per_minute: usize,
     pub ws_allowed_origins: Vec<String>,
     pub event_stream_name: String,
@@ -123,6 +131,30 @@ impl Config {
                 .parse()?,
             ws_heartbeat_interval_secs: std::env::var("WS_HEARTBEAT_INTERVAL_SECS")
                 .unwrap_or_else(|_| "20".to_string())
+                .parse()?,
+            api_rate_limit_per_minute: std::env::var("API_RATE_LIMIT_PER_MINUTE")
+                .unwrap_or_else(|_| "120".to_string())
+                .parse()?,
+            auth_rate_limit_per_minute: std::env::var("AUTH_RATE_LIMIT_PER_MINUTE")
+                .unwrap_or_else(|_| "10".to_string())
+                .parse()?,
+            auth_register_rate_limit_per_hour: std::env::var("AUTH_REGISTER_RATE_LIMIT_PER_HOUR")
+                .unwrap_or_else(|_| "3".to_string())
+                .parse()?,
+            auth_identity_rate_limit_per_minute: std::env::var("AUTH_IDENTITY_RATE_LIMIT_PER_MINUTE")
+                .unwrap_or_else(|_| "8".to_string())
+                .parse()?,
+            messages_rate_limit_per_minute: std::env::var("MESSAGES_RATE_LIMIT_PER_MINUTE")
+                .unwrap_or_else(|_| "60".to_string())
+                .parse()?,
+            avatar_rate_limit_per_minute: std::env::var("AVATAR_RATE_LIMIT_PER_MINUTE")
+                .unwrap_or_else(|_| "10".to_string())
+                .parse()?,
+            users_rate_limit_per_minute: std::env::var("USERS_RATE_LIMIT_PER_MINUTE")
+                .unwrap_or_else(|_| "30".to_string())
+                .parse()?,
+            rooms_rate_limit_per_minute: std::env::var("ROOMS_RATE_LIMIT_PER_MINUTE")
+                .unwrap_or_else(|_| "30".to_string())
                 .parse()?,
             ws_connect_rate_limit_per_minute: std::env::var("WS_CONNECT_RATE_LIMIT_PER_MINUTE")
                 .unwrap_or_else(|_| "20".to_string())
