@@ -29,6 +29,7 @@ export interface ChatState {
   selectedChatId: string | null;
   searchQuery: string;
   composerValue: string;
+  composerDraftsByChatId: Record<string, string>;
   composerAttachments: File[];
   composerUploadProgress: Record<string, number>;
   replyToMessage: { id: string; text: string; senderName: string } | null;

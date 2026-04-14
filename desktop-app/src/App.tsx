@@ -8,6 +8,7 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Logo } from "./components/Logo";
+import { LiquidGlassFilter } from "./components/LiquidGlassFilter";
 import { useLiveKitVoice } from "./hooks/useLiveKitVoice";
 import { backend } from "./services/backend";
 import { tauriBackend } from "./services/tauriBackend";
@@ -214,9 +215,7 @@ export default function App() {
       ? "Ожидание сети"
       : backendStatus === "checking" || networkStatus === "connecting"
         ? "Подключение"
-        : networkStatus === "reconnecting" || networkStatus === "degraded"
-          ? "Обновление"
-          : null;
+        : null;
 
   useEffect(() => {
     let active = true;
@@ -463,6 +462,8 @@ export default function App() {
 
   return (
     <main className="h-screen overflow-hidden bg-[var(--app-bg)] text-[var(--text-base)]">
+      {/* SVG displacement filter for liquid glass effect */}
+      <LiquidGlassFilter />
       {shouldShowSplash ? (
         <motion.div
           initial={{ opacity: 1 }}

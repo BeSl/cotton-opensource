@@ -324,6 +324,7 @@ pub struct LiveKitTokenResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RegisterRequest {
     pub username: String,
     pub email: String,
@@ -332,6 +333,7 @@ pub struct RegisterRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
@@ -346,11 +348,13 @@ pub struct AuthResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RefreshTokenRequest {
     pub refresh_token: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RevokeSessionRequest {
     pub session_id: Uuid,
 }
@@ -363,6 +367,7 @@ pub struct SessionMutationResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateRoomRequest {
     pub name: String,
     pub topic: Option<String>,
@@ -374,11 +379,13 @@ pub struct CreateRoomRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateDirectRoomRequest {
     pub user_id: Uuid,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SendMessageRequest {
     pub content: String,
     pub message_type: Option<String>,
@@ -392,6 +399,7 @@ pub struct UploadedAttachmentResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateProfileRequest {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
@@ -400,6 +408,7 @@ pub struct UpdateProfileRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateRoomRequest {
     pub name: Option<String>,
     pub topic: Option<String>,
@@ -407,11 +416,13 @@ pub struct UpdateRoomRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetRoomPinnedRequest {
     pub pinned: bool,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateMessageRequest {
     pub content: String,
 }
@@ -425,21 +436,25 @@ pub struct DeleteMessageResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UploadAttachmentRequest {
     pub kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AddRoomMembersRequest {
     pub member_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateReceiptsRequest {
     pub message_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TypingCommand {
     pub room_id: Uuid,
     pub is_typing: bool,
@@ -457,6 +472,7 @@ pub enum WsClientCommandKind {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WsClientCommand {
     pub kind: WsClientCommandKind,
     pub typing: Option<TypingCommand>,

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::Emitter;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -11,6 +12,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 const DEFAULT_API_BASE_URL: &str = "http://45.131.214.96:8008/api/v1";
 const REALTIME_EVENT_NAME: &str = "realtime:event";
 const REALTIME_STATUS_NAME: &str = "realtime:status";
+const MAX_PENDING_UPLOAD_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 struct AuthApiState {
@@ -200,14 +202,9 @@ fn default_headers(state: &AuthApiState) -> Result<HeaderMap, String> {
 fn auth_headers(state: &AuthApiState, token: &str) -> Result<HeaderMap, String> {
   let mut headers = default_headers(state)?;
   let auth_value = format!("Bearer {}", token.trim());
-  println!("DEBUG: Auth Header: {}", auth_value);
   headers.insert(
     AUTHORIZATION,
-    HeaderValue::from_str(&auth_value).map_err(|err| {
-      let e = format!("INVALID HEADER VALUE: {}", err);
-      println!("{}", e);
-      e
-    })?,
+    HeaderValue::from_str(&auth_value).map_err(|err| format!("invalid auth header: {err}"))?,
   );
   Ok(headers)
 }
@@ -255,7 +252,6 @@ fn save_snapshot_to_disk(path: &PathBuf, snapshot: &serde_json::Value) -> Result
 
 #[tauri::command]
 async fn auth_login(state: tauri::State<'_, AuthApiState>, payload: AuthCommandPayload) -> Result<AuthResponse, String> {
-  println!("DEBUG: API Base URL: {}", state.api_base_url);
   let response = state
     .client
     .post(format!("{}/auth/login", state.api_base_url))
@@ -268,17 +264,7 @@ async fn auth_login(state: tauri::State<'_, AuthApiState>, payload: AuthCommandP
     .await
     .map_err(|err| err.to_string())?;
 
-  let body = response.text().await.map_err(|err| err.to_string())?;
-  println!("DEBUG: Server Response Body: {}", body);
-  
-  let result = serde_json::from_str::<AuthResponse>(&body).map_err(|e| {
-    let err_msg = format!("JSON PARSE ERROR: {}", e);
-    println!("{}", err_msg);
-    err_msg
-  })?;
-
-  println!("DEBUG: SUCCESS returning AuthResponse");
-  Ok(result)
+  parse_json_response(response).await
 }
 
 #[tauri::command]
@@ -380,21 +366,11 @@ async fn auth_revoke_other_sessions(
 }
 #[tauri::command]
 async fn auth_get_current_user(state: tauri::State<'_, AuthApiState>, token: String) -> Result<CurrentUserResult, String> {
-  println!("DEBUG: Calling auth_get_current_user...");
-  let url = format!("{}/users/me", state.api_base_url);
-  println!("DEBUG: URL: {}", url);
-
   let builder = state.client
-    .get(url)
+    .get(format!("{}/users/me", state.api_base_url))
     .headers(auth_headers(&state, token.trim())?);
 
-  println!("DEBUG: Builder prepared, sending...");
-
-  let response = builder.send().await.map_err(|err| {
-      let e = format!("DEBUG: SEND ERROR: {}", err);
-      println!("{}", e);
-      e
-  })?;
+  let response = builder.send().await.map_err(|err| err.to_string())?;
 
   let user: User = parse_json_response(response).await?;
   Ok(CurrentUserResult { user })
@@ -877,6 +853,14 @@ async fn upload_append_chunk(
   chunk: Vec<u8>,
 ) -> Result<(), String> {
   let mut uploads = state.uploads.lock().await;
+  let next_size = uploads
+    .get(session_id.trim())
+    .map(|upload| upload.bytes.len().saturating_add(chunk.len()))
+    .ok_or_else(|| "upload session not found".to_string())?;
+  if next_size > MAX_PENDING_UPLOAD_BYTES {
+    uploads.remove(session_id.trim());
+    return Err("upload exceeds desktop buffer limit".to_string());
+  }
   let upload = uploads.get_mut(session_id.trim()).ok_or_else(|| "upload session not found".to_string())?;
   upload.bytes.extend_from_slice(&chunk);
   Ok(())
@@ -966,6 +950,18 @@ fn ws_base_url(api_base_url: &str) -> String {
     .replace("/api/v1", "/ws")
 }
 
+fn normalize_api_base_url(raw: &str) -> String {
+  let trimmed = raw.trim().trim_end_matches('/');
+  if trimmed.is_empty() {
+    return DEFAULT_API_BASE_URL.to_string();
+  }
+  if trimmed.ends_with("/api/v1") {
+    trimmed.to_string()
+  } else {
+    format!("{trimmed}/api/v1")
+  }
+}
+
 async fn emit_status(app: &tauri::AppHandle, status: &str, reason: Option<String>) {
   let _ = app.emit(
     REALTIME_STATUS_NAME,
@@ -1049,16 +1045,21 @@ async fn realtime_disconnect(realtime_state: tauri::State<'_, RealtimeState>) ->
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app_version = env!("CARGO_PKG_VERSION").to_string();
-  let api_base_url = std::env::var("COTTON_API_BASE_URL")
+  let api_base_url = normalize_api_base_url(&std::env::var("COTTON_API_BASE_URL")
     .or_else(|_| std::env::var("VITE_API_BASE_URL"))
-    .unwrap_or_else(|_| DEFAULT_API_BASE_URL.to_string());
+    .unwrap_or_else(|_| DEFAULT_API_BASE_URL.to_string()));
   let snapshot_path = dirs::data_local_dir()
     .unwrap_or_else(std::env::temp_dir)
     .join("cotton-desktop")
     .join("desktop-state.json");
   let initial_snapshot = load_snapshot_from_disk(&snapshot_path);
   let auth_state = AuthApiState {
-    client: reqwest::Client::new(),
+    client: reqwest::Client::builder()
+      .connect_timeout(Duration::from_secs(8))
+      .timeout(Duration::from_secs(25))
+      .tcp_keepalive(Duration::from_secs(30))
+      .build()
+      .expect("reqwest client"),
     api_base_url,
     app_version,
   };

@@ -361,10 +361,20 @@ async fn publish_room_updated_for_members(state: &AppState, room_id: Uuid) -> Re
 fn validate_attachment(attachment: &MessageAttachment) -> Result<()> {
     let kind = attachment.kind.as_str();
     let mime = attachment.mime_type.trim().to_lowercase();
+    let file_name = attachment.file_name.trim();
 
-    if attachment.url.trim().is_empty() || attachment.file_name.trim().is_empty() {
+    if attachment.url.trim().is_empty() || file_name.is_empty() {
         return Err(AppError::BadRequest(
             "Attachment metadata is incomplete".to_string(),
+        ));
+    }
+    if file_name.len() > 180
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains('\0')
+    {
+        return Err(AppError::BadRequest(
+            "Attachment file name is invalid".to_string(),
         ));
     }
     if attachment.size_bytes <= 0 {
@@ -388,6 +398,35 @@ fn validate_attachment(attachment: &MessageAttachment) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+fn normalize_message_content(content: &str) -> String {
+    content
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim()
+        .to_string()
+}
+
+fn validate_message_content(content: &str, max_len: usize) -> Result<()> {
+    if content.is_empty() {
+        return Err(AppError::BadRequest("Message cannot be empty".to_string()));
+    }
+    if content.chars().count() > max_len {
+        return Err(AppError::BadRequest("Message is too large".to_string()));
+    }
+    Ok(())
+}
+
+fn normalize_search_query(query: &str, max_len: usize) -> Result<String> {
+    let normalized = query.trim();
+    if normalized.is_empty() {
+        return Ok(String::new());
+    }
+    if normalized.chars().count() > max_len {
+        return Err(AppError::BadRequest("Search query is too large".to_string()));
+    }
+    Ok(normalized.to_lowercase())
 }
 
 fn extension_from_filename(filename: &str) -> Option<String> {
@@ -740,7 +779,7 @@ async fn search_room_messages(
     query: &str,
     limit: i64,
 ) -> Result<Vec<MessageWithSender>> {
-    let pattern = format!("%{}%", query.trim().to_lowercase());
+    let pattern = format!("%{}%", query);
     let rows = sqlx::query_as::<_, MessageRow>(
         r#"
         SELECT
@@ -955,15 +994,15 @@ async fn send_message(
         return Ok(Json(existing));
     }
 
-    let content = req.content.trim();
+    let content = normalize_message_content(&req.content);
     let attachments = req.attachments.unwrap_or_default();
     let message_type = normalize_message_type(req.message_type.as_deref())?;
 
     if content.is_empty() && attachments.is_empty() {
         return Err(AppError::BadRequest("Message cannot be empty".to_string()));
     }
-    if content.len() > 4000 {
-        return Err(AppError::BadRequest("Message is too large".to_string()));
+    if !content.is_empty() {
+        validate_message_content(&content, state.config.max_message_length)?;
     }
     if attachments.len() > 8 {
         return Err(AppError::BadRequest(
@@ -1116,10 +1155,8 @@ async fn update_message(
             "Only the sender can edit this message".to_string(),
         ));
     }
-    let content = req.content.trim();
-    if content.is_empty() {
-        return Err(AppError::BadRequest("Message cannot be empty".to_string()));
-    }
+    let content = normalize_message_content(&req.content);
+    validate_message_content(&content, state.config.max_message_length)?;
 
     let updated = sqlx::query_as::<_, Message>(
         r#"
@@ -1390,7 +1427,7 @@ async fn search_messages(
     Query(query): Query<SearchMessagesQuery>,
 ) -> Result<Json<MessagePage<MessageWithSender>>> {
     ensure_room_member(&state, room_id, user_id).await?;
-    let search = query.q.trim();
+    let search = normalize_search_query(&query.q, state.config.max_search_query_length)?;
     if search.is_empty() {
         return Ok(Json(MessagePage {
             items: Vec::new(),
@@ -1401,7 +1438,7 @@ async fn search_messages(
     }
 
     let limit = query.limit.clamp(1, MAX_PAGE_SIZE);
-    let items = search_room_messages(&state, room_id, search, limit).await?;
+    let items = search_room_messages(&state, room_id, &search, limit).await?;
     Ok(Json(MessagePage {
         items,
         limit,

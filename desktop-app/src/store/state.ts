@@ -19,6 +19,7 @@ export const initialChatState: ChatState = {
   selectedChatId: null,
   searchQuery: "",
   composerValue: "",
+  composerDraftsByChatId: {},
   composerAttachments: [],
   composerUploadProgress: {},
   replyToMessage: null,

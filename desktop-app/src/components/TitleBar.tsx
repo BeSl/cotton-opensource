@@ -75,6 +75,7 @@ export function TitleBar({
     <header
       data-tauri-drag-region
       className="relative flex h-12 shrink-0 items-center justify-between overflow-hidden border-b border-white/8 bg-[rgba(14,20,31,0.18)] pl-4 pr-2 backdrop-blur-[28px] backdrop-saturate-150"
+      style={{ backdropFilter: "url(#liquidGlass) blur(28px) saturate(1.5)", WebkitBackdropFilter: "url(#liquidGlass) blur(28px) saturate(1.5)" }}
     >
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.06),transparent_34%)]" />
       <div className="flex items-center gap-3">

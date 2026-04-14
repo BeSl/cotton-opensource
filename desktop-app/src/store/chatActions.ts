@@ -76,6 +76,9 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
       set((state) => ({
         selectedChatId: resolvedChatId,
+        composerValue: state.composerDraftsByChatId[resolvedChatId] ?? "",
+        composerAttachments: [],
+        composerUploadProgress: {},
         chats: state.chats.map((chat) => (chat.id === resolvedChatId ? { ...chat, unreadCount: 0 } : chat)),
       }));
 
@@ -97,7 +100,16 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     },
 
     setSearchQuery: (value) => set({ searchQuery: value }),
-    setComposerValue: (value) => set({ composerValue: value }),
+    setComposerValue: (value) =>
+      set((state) => ({
+        composerValue: value,
+        composerDraftsByChatId: state.selectedChatId
+          ? {
+              ...state.composerDraftsByChatId,
+              [state.selectedChatId]: value,
+            }
+          : state.composerDraftsByChatId,
+      })),
     setComposerAttachments: (files) => set({ composerAttachments: files.slice(0, 4) }),
     setReplyToMessage: (message) => set({ replyToMessage: message }),
 
@@ -188,7 +200,11 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         set((state) => ({
           isSending: false,
           replyToMessage: null,
+          composerValue: "",
           composerUploadProgress: {},
+          composerDraftsByChatId: Object.fromEntries(
+            Object.entries(state.composerDraftsByChatId).filter(([chatId]) => chatId !== selectedChatId),
+          ),
           pendingSendIdempotencyByChatId: Object.fromEntries(
             Object.entries(state.pendingSendIdempotencyByChatId).filter(([chatId]) => chatId !== selectedChatId),
           ),

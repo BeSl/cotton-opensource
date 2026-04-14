@@ -1,4 +1,5 @@
 use axum::{
+    extract::DefaultBodyLimit,
     http::{header, HeaderValue, Method},
     middleware::from_fn_with_state,
     routing::get,
@@ -108,6 +109,15 @@ pub async fn build_app(config: config::Config) -> anyhow::Result<Router> {
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
         ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+        ))
+        .layer(DefaultBodyLimit::max(config.max_upload_size))
         .layer(cors)
         .with_state(state))
 }
@@ -228,8 +238,15 @@ fn normalize_livekit_url(url: &str) -> String {
 
 fn build_cors_layer(config: &config::Config) -> anyhow::Result<CorsLayer> {
     let layer = CorsLayer::new()
-        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::OPTIONS])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::OPTIONS])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::HeaderName::from_static("x-idempotency-key"),
+            header::HeaderName::from_static("x-device-name"),
+            header::HeaderName::from_static("x-device-platform"),
+            header::HeaderName::from_static("x-app-version"),
+        ]);
 
     if config.ws_allowed_origins.is_empty() {
         Ok(layer.allow_origin(Any))

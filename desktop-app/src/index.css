@@ -139,3 +139,14 @@ em-emoji-picker {
   --rgb-color: 238, 244, 255;
   --shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
 }
+
+/* Liquid glass effect classes */
+.liquid-glass-backdrop {
+  backdrop-filter: url(#liquidGlass) saturate(1.4) brightness(1.05);
+  -webkit-backdrop-filter: url(#liquidGlass) saturate(1.4) brightness(1.05);
+}
+
+.liquid-glass-backdrop-strong {
+  backdrop-filter: url(#liquidGlass) saturate(1.8) brightness(1.1);
+  -webkit-backdrop-filter: url(#liquidGlass) saturate(1.8) brightness(1.1);
+}

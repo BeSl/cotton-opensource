@@ -18,6 +18,7 @@ function buildPersistedSnapshot(state: ChatStore) {
         }
       : null,
     selectedChatId: state.selectedChatId,
+    composerDraftsByChatId: state.composerDraftsByChatId,
     currentSessionId: state.currentSessionId,
     theme: state.theme,
     language: state.language,

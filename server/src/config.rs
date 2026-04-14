@@ -5,12 +5,15 @@ pub struct Config {
     pub database_url: String,
     pub redis_url: String,
     pub port: u16,
+    pub request_timeout_secs: u64,
     pub jwt_secret: String,
     pub jwt_issuer: String,
     pub jwt_audience: String,
     pub jwt_ttl_hours: i64,
     pub refresh_token_ttl_days: i64,
     pub auth_min_password_length: usize,
+    pub max_message_length: usize,
+    pub max_search_query_length: usize,
     pub max_upload_size: usize,
     pub upload_dir: String,
     pub ws_max_message_size: usize,
@@ -82,6 +85,9 @@ impl Config {
             port: std::env::var("PORT")
                 .unwrap_or_else(|_| "8008".to_string())
                 .parse()?,
+            request_timeout_secs: std::env::var("REQUEST_TIMEOUT_SECS")
+                .unwrap_or_else(|_| "30".to_string())
+                .parse()?,
             jwt_secret,
             jwt_issuer: std::env::var("JWT_ISSUER")
                 .unwrap_or_else(|_| "cotton-backend".to_string()),
@@ -95,6 +101,12 @@ impl Config {
                 .parse()?,
             auth_min_password_length: std::env::var("AUTH_MIN_PASSWORD_LENGTH")
                 .unwrap_or_else(|_| "10".to_string())
+                .parse()?,
+            max_message_length: std::env::var("MAX_MESSAGE_LENGTH")
+                .unwrap_or_else(|_| "4000".to_string())
+                .parse()?,
+            max_search_query_length: std::env::var("MAX_SEARCH_QUERY_LENGTH")
+                .unwrap_or_else(|_| "120".to_string())
                 .parse()?,
             max_upload_size: std::env::var("MAX_UPLOAD_SIZE")
                 .unwrap_or_else(|_| "10485760".to_string()) // 10MB

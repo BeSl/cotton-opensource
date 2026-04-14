@@ -12,27 +12,18 @@ import type { PresenceEntry } from "../types/chat";
 export function createAuthActions({ set, get }: ChatActionContext): ChatActionSlice<"initialize" | "login" | "register" | "logout" | "loadSessions" | "revokeSession" | "revokeOtherSessions"> {
   return {
     initialize: async () => {
-      console.log("DEBUG: Initialize starting...");
       let state = get();
-      console.log("DEBUG: State tokens:", { token: !!state.token, user: !!state.currentUser });
       let { token, currentUser, refreshToken } = state;
       if (!token || !currentUser) {
         set({ isReady: true });
         return;
       }
       try {
-        console.log("DEBUG: Calling getCurrentUser...");
         const { user } = await tauriAuth.getCurrentUser(token);
-        console.log("DEBUG: getCurrentUser successful.");
-
-        console.log("DEBUG: Calling getRooms...");
         const rooms = await tauriBackend.getRooms(token);
-        console.log("DEBUG: getRooms successful.");
 
         const roomsById = indexRooms(rooms);
-        console.log("DEBUG: Before fetchPresenceSnapshot");
         const presenceSnapshot = await fetchPresenceSnapshot(token).catch(() => ({ presence_by_user_id: {} }));
-        console.log("DEBUG: After fetchPresenceSnapshot");
         const presenceByUserId = Object.fromEntries(
           Object.values(presenceSnapshot.presence_by_user_id).map((presence) => [
             presence.user_id,
@@ -134,10 +125,8 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           theme: get().theme,
           language: get().language,
         });
-        console.log("DEBUG: Calling initialize after auth...");
         await get().initialize();
       } catch (error) {
-        console.error("DEBUG: AUTH LOGIN ERROR:", error);
         set({
           isAuthLoading: false,
           authError:
@@ -167,7 +156,6 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           theme: get().theme,
           language: get().language,
         });
-        console.log("DEBUG: Calling initialize after auth...");
         await get().initialize();
       } catch (error) {
         set({

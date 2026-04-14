@@ -388,7 +388,10 @@ export function ChatWorkspace({
         ) : null}
         {isSearchOpen ? (
           <div className="absolute inset-x-0 top-[68px] z-20 px-7 pt-3">
-            <div className="flex items-center gap-3 rounded-[26px] border border-[rgba(143,176,255,0.16)] bg-[linear-gradient(180deg,rgba(255,255,255,0.08),rgba(255,255,255,0.02)),rgba(15,22,34,0.48)] px-4 py-3.5 shadow-[0_24px_64px_rgba(0,0,0,0.28)] backdrop-blur-[34px]">
+            <div
+              className="flex items-center gap-3 rounded-[26px] border border-[rgba(143,176,255,0.16)] bg-[linear-gradient(180deg,rgba(255,255,255,0.08),rgba(255,255,255,0.02)),rgba(15,22,34,0.48)] px-4 py-3.5 shadow-[0_24px_64px_rgba(0,0,0,0.28)] backdrop-blur-[34px]"
+              style={{ backdropFilter: "url(#liquidGlass) blur(34px) saturate(1.8)", WebkitBackdropFilter: "url(#liquidGlass) blur(34px) saturate(1.8)" }}
+            >
               <Search size={16} className="text-[var(--text-muted)]" />
               <input
                 ref={searchInputRef}

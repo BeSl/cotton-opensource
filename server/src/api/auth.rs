@@ -201,6 +201,18 @@ async fn register(
         audit_auth_failure(&state, &headers, "auth.register_failed", Some(&username), Some(&email), "invalid_email").await;
         return Err(AppError::BadRequest("Invalid email address".to_string()));
     }
+    if display_name.is_some_and(|value| value.chars().count() > 80) {
+        audit_auth_failure(
+            &state,
+            &headers,
+            "auth.register_failed",
+            Some(&username),
+            Some(&email),
+            "display_name_too_long",
+        )
+        .await;
+        return Err(AppError::BadRequest("Display name is too long".to_string()));
+    }
 
     throttle_auth_actor(&state, &headers, "register", &username).await?;
 
