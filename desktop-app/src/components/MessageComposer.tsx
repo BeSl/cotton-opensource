@@ -270,6 +270,7 @@ export function MessageComposer({
         {!recording ? (
           <>
             <div className={styles.field}>
+              <div className={styles.fieldShine} />
               <button type="button" onClick={() => inputRef.current?.click()} className={styles.fieldAction} aria-label="Attach file">
                 <Paperclip size={18} strokeWidth={2} />
               </button>

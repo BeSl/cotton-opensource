@@ -44,16 +44,6 @@ async fn ws_handler(
         return StatusCode::FORBIDDEN.into_response();
     }
 
-    if !is_allowed_for_headers(
-        &state.rate_limiter,
-        &headers,
-        websocket_connect_policy(state.config.ws_connect_rate_limit_per_minute),
-    )
-    .await
-    {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    }
-
     let claims = match verify_token(&query.token, &state.config) {
         Ok(claims) => claims,
         Err(_) => return StatusCode::UNAUTHORIZED.into_response(),
@@ -63,6 +53,16 @@ async fn ws_handler(
         Ok(user_id) => user_id,
         Err(_) => return StatusCode::UNAUTHORIZED.into_response(),
     };
+
+    if !is_allowed_for_headers(
+        &state.rate_limiter,
+        &headers,
+        websocket_connect_policy(state.config.ws_connect_rate_limit_per_minute),
+    )
+    .await
+    {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
 
     ws.on_upgrade(move |socket| handle_socket(socket, state, user_id))
 }

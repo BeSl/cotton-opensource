@@ -241,6 +241,8 @@ export function useVoiceOrchestration({
             joined: false,
             muted,
             preferred_input_id: selectedInputDeviceId,
+            video_enabled: false,
+            screen_share_enabled: false,
           },
         },
       }));
@@ -252,6 +254,8 @@ export function useVoiceOrchestration({
         joined: nextJoined,
         muted,
         preferred_input_id: selectedInputDeviceId,
+        video_enabled: false,
+        screen_share_enabled: false,
       },
     });
   }
@@ -265,6 +269,8 @@ export function useVoiceOrchestration({
         joined: true,
         muted,
         preferred_input_id: selectedInputDeviceId,
+        video_enabled: false,
+        screen_share_enabled: false,
       },
     });
   }, [activeVoiceRoomId, muted, selectedInputDeviceId, send]);
@@ -281,6 +287,8 @@ export function useVoiceOrchestration({
           joined: true,
           muted,
           preferred_input_id: selectedInputDeviceId,
+          video_enabled: false,
+          screen_share_enabled: false,
         },
       },
     }));

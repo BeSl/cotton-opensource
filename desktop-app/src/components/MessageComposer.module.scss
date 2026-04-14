@@ -219,21 +219,6 @@
   gap: 14px;
 }
 
-.row::before {
-  content: "";
-  position: absolute;
-  left: 26px;
-  right: 92px;
-  bottom: -12px;
-  height: 28px;
-  border-radius: 999px;
-  background:
-    radial-gradient(circle at 50% 50%, rgba(132, 162, 220, 0.14), transparent 62%);
-  filter: blur(18px);
-  opacity: 0.45;
-  pointer-events: none;
-}
-
 .iconGroup {
   display: flex;
   align-items: center;
@@ -274,81 +259,133 @@
   min-height: 60px;
   padding: 0 18px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: 
-    linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.018) 42%, rgba(255, 255, 255, 0.01)),
-    rgba(17, 25, 38, 0.38);
-  box-shadow: 
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 22px 54px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(30px) saturate(180%);
-  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.03);
   overflow: hidden;
-  transition: all 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Создаём новый stacking context для backdrop-filter */
+  transform: translateZ(0);
 }
 
-/* When acrylic is OFF, use solid background */
-:root:not([data-acrylic="on"]) .field {
-  background: 
-    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.012) 42%, rgba(255, 255, 255, 0.008)),
-    color-mix(in srgb, var(--composer-bg) 88%, rgba(18, 27, 42, 0.9));
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-}
-
+/* Glass-слой с настоящим преломлением содержимого */
 .field::before {
-  content: "";
-  position: absolute;
-  left: 22px;
-  right: 22px;
-  top: 0;
-  height: 1px;
-  border-radius: inherit;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
-  opacity: 1;
-  pointer-events: none;
-}
-
-.field::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background:
-    radial-gradient(circle at 12% 50%, rgba(143, 176, 255, 0.07), transparent 18%),
-    radial-gradient(circle at 88% 50%, rgba(255, 255, 255, 0.05), transparent 18%);
-  opacity: 0.8;
+  /* Размытие содержимого ПОД полем */
+  backdrop-filter: blur(30px) saturate(200%) brightness(1.08);
+  -webkit-backdrop-filter: blur(30px) saturate(200%) brightness(1.08);
+  /* SVG-фильтр для жидкого искажения размытого фона */
+  filter: url(#liquid-glass-input);
+  z-index: 0;
   pointer-events: none;
+  transition: filter 400ms ease;
+}
+
+/* Тонкая граница-блик сверху */
+.field::after {
+  content: "";
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 1px;
+  height: 2px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, 
+    transparent 0%, 
+    rgba(255, 255, 255, 0.35) 15%, 
+    rgba(255, 255, 255, 0.6) 50%, 
+    rgba(255, 255, 255, 0.35) 85%, 
+    transparent 100%);
+  opacity: 0.7;
+  pointer-events: none;
+  z-index: 1;
+  filter: blur(0.5px);
+  transition: opacity 300ms ease, filter 300ms ease, background 300ms ease;
+}
+
+/* Дополнительный блик по нижней кромке */
+.field .fieldShine {
+  position: absolute;
+  left: 30px;
+  right: 30px;
+  bottom: 2px;
+  height: 1px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, 
+    transparent 0%, 
+    rgba(255, 255, 255, 0.15) 20%, 
+    rgba(255, 255, 255, 0.25) 50%, 
+    rgba(255, 255, 255, 0.15) 80%, 
+    transparent 100%);
+  opacity: 0.5;
+  pointer-events: none;
+  z-index: 1;
+  filter: blur(1px);
+}
+
+/* When acrylic is OFF, use solid background */
+:root:not([data-acrylic="on"]) .field {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+:root:not([data-acrylic="on"]) .field::before {
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+
+.field:hover::before {
+  filter: url(#liquid-glass-input);
+}
+
+.field:hover::after {
+  opacity: 0.9;
+  filter: blur(0.2px);
+}
+
+.field:hover .fieldShine {
+  opacity: 0.6;
+  filter: blur(0.8px);
 }
 
 .field:focus-within {
-  border-color: rgba(143, 176, 255, 0.16);
-  background: 
-    linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.024) 42%, rgba(255, 255, 255, 0.012)),
-    rgba(18, 28, 43, 0.42);
-  box-shadow: 
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 24px 56px rgba(0, 0, 0, 0.26),
-    0 0 0 1px rgba(143, 176, 255, 0.08);
-  backdrop-filter: blur(32px) saturate(186%);
-  -webkit-backdrop-filter: blur(32px) saturate(186%);
-}
-
-:root:not([data-acrylic="on"]) .field:focus-within {
-  background: 
-    linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015) 44%, rgba(255, 255, 255, 0.01)),
-    color-mix(in srgb, var(--composer-bg) 84%, rgba(17, 26, 40, 0.96));
-  backdrop-filter: blur(26px) saturate(168%);
-  -webkit-backdrop-filter: blur(26px) saturate(168%);
+  border-color: rgba(143, 176, 255, 0.25);
+  box-shadow: none;
 }
 
 .field:focus-within::before {
+  /* Более сильное размытие и искажение при фокусе */
+  backdrop-filter: blur(40px) saturate(220%) brightness(1.1);
+  -webkit-backdrop-filter: blur(40px) saturate(220%) brightness(1.1);
+  filter: url(#liquid-glass-input-focus);
+}
+
+.field:focus-within::after {
   opacity: 1;
+  filter: blur(0);
+  background: linear-gradient(90deg, 
+    transparent 0%, 
+    rgba(143, 176, 255, 0.5) 15%, 
+    rgba(255, 255, 255, 0.7) 50%, 
+    rgba(143, 176, 255, 0.5) 85%, 
+    transparent 100%);
+}
+
+.field:focus-within .fieldShine {
+  opacity: 0.7;
+  filter: blur(0.5px);
+  background: linear-gradient(90deg, 
+    transparent 0%, 
+    rgba(143, 176, 255, 0.2) 20%, 
+    rgba(143, 176, 255, 0.35) 50%, 
+    rgba(143, 176, 255, 0.2) 80%, 
+    transparent 100%);
 }
 
 .fieldAction {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   display: grid;
   width: 36px;
   height: 36px;
@@ -397,7 +434,7 @@
 
 .input {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   width: 100%;
   border: 0;
   outline: 0;

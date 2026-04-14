@@ -120,7 +120,9 @@ fn resolve_actor(headers: &HeaderMap) -> String {
 }
 
 fn bucket_for_path(path: &str) -> (&'static str, usize, Duration) {
-    if path.starts_with("/api/v1/auth/") {
+    if path == "/api/v1/auth/register" {
+        ("auth-register", 3, Duration::from_secs(3600))
+    } else if path.starts_with("/api/v1/auth/") {
         ("auth", 10, Duration::from_secs(60))
     } else if path.starts_with("/api/v1/messages/") {
         ("messages", 60, Duration::from_secs(60))

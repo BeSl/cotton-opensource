@@ -41,6 +41,43 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "Cotton Team",
+    "copyright": "Copyright © 2026 Cotton Team",
+    "category": "SocialNetworking",
+    "shortDescription": "Modern desktop chat application",
+    "longDescription": "Cotton Desktop is a modern, feature-rich chat application with voice and video calling capabilities.",
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "",
+      "wix": {
+        "language": "en-US",
+        "bannerPath": "installer-assets/banner.bmp",
+        "dialogImagePath": "installer-assets/dialog.bmp"
+      },
+      "nsis": {
+        "headerImage": "installer-assets/nsis-header.bmp",
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.13",
+      "dmg": {
+        "background": "installer-assets/dmg-background.png",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 170
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 170
+        }
+      }
+    }
   }
 }

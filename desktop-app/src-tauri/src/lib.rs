@@ -112,11 +112,6 @@ struct ReadyResponse {
   ok: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct CurrentUserResponse {
-  user: User,
-}
-
 #[derive(Debug, Serialize)]
 struct CurrentUserResult {
   user: User,
@@ -204,9 +199,15 @@ fn default_headers(state: &AuthApiState) -> Result<HeaderMap, String> {
 
 fn auth_headers(state: &AuthApiState, token: &str) -> Result<HeaderMap, String> {
   let mut headers = default_headers(state)?;
+  let auth_value = format!("Bearer {}", token.trim());
+  println!("DEBUG: Auth Header: {}", auth_value);
   headers.insert(
     AUTHORIZATION,
-    HeaderValue::from_str(&format!("Bearer {token}")).map_err(|err| err.to_string())?,
+    HeaderValue::from_str(&auth_value).map_err(|err| {
+      let e = format!("INVALID HEADER VALUE: {}", err);
+      println!("{}", e);
+      e
+    })?,
   );
   Ok(headers)
 }
@@ -254,6 +255,7 @@ fn save_snapshot_to_disk(path: &PathBuf, snapshot: &serde_json::Value) -> Result
 
 #[tauri::command]
 async fn auth_login(state: tauri::State<'_, AuthApiState>, payload: AuthCommandPayload) -> Result<AuthResponse, String> {
+  println!("DEBUG: API Base URL: {}", state.api_base_url);
   let response = state
     .client
     .post(format!("{}/auth/login", state.api_base_url))
@@ -266,7 +268,17 @@ async fn auth_login(state: tauri::State<'_, AuthApiState>, payload: AuthCommandP
     .await
     .map_err(|err| err.to_string())?;
 
-  parse_json_response(response).await
+  let body = response.text().await.map_err(|err| err.to_string())?;
+  println!("DEBUG: Server Response Body: {}", body);
+  
+  let result = serde_json::from_str::<AuthResponse>(&body).map_err(|e| {
+    let err_msg = format!("JSON PARSE ERROR: {}", e);
+    println!("{}", err_msg);
+    err_msg
+  })?;
+
+  println!("DEBUG: SUCCESS returning AuthResponse");
+  Ok(result)
 }
 
 #[tauri::command]
@@ -366,19 +378,26 @@ async fn auth_revoke_other_sessions(
 
   parse_json_response(response).await
 }
-
 #[tauri::command]
 async fn auth_get_current_user(state: tauri::State<'_, AuthApiState>, token: String) -> Result<CurrentUserResult, String> {
-  let response = state
-    .client
-    .get(format!("{}/users/me", state.api_base_url))
-    .headers(auth_headers(&state, token.trim())?)
-    .send()
-    .await
-    .map_err(|err| err.to_string())?;
+  println!("DEBUG: Calling auth_get_current_user...");
+  let url = format!("{}/users/me", state.api_base_url);
+  println!("DEBUG: URL: {}", url);
 
-  let parsed: CurrentUserResponse = parse_json_response(response).await?;
-  Ok(CurrentUserResult { user: parsed.user })
+  let builder = state.client
+    .get(url)
+    .headers(auth_headers(&state, token.trim())?);
+
+  println!("DEBUG: Builder prepared, sending...");
+
+  let response = builder.send().await.map_err(|err| {
+      let e = format!("DEBUG: SEND ERROR: {}", err);
+      println!("{}", e);
+      e
+  })?;
+
+  let user: User = parse_json_response(response).await?;
+  Ok(CurrentUserResult { user })
 }
 
 #[tauri::command]
@@ -1030,7 +1049,9 @@ async fn realtime_disconnect(realtime_state: tauri::State<'_, RealtimeState>) ->
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app_version = env!("CARGO_PKG_VERSION").to_string();
-  let api_base_url = std::env::var("COTTON_API_BASE_URL").unwrap_or_else(|_| DEFAULT_API_BASE_URL.to_string());
+  let api_base_url = std::env::var("COTTON_API_BASE_URL")
+    .or_else(|_| std::env::var("VITE_API_BASE_URL"))
+    .unwrap_or_else(|_| DEFAULT_API_BASE_URL.to_string());
   let snapshot_path = dirs::data_local_dir()
     .unwrap_or_else(std::env::temp_dir)
     .join("cotton-desktop")
