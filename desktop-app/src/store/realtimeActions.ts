@@ -129,6 +129,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
             reconnectAttempt = 0;
             clearReconnectTimer();
             set({ networkStatus: "connected", ws: { readyState: 1 } });
+            void get().flushPendingMessages().catch(() => undefined);
             void fetchPresenceSnapshot(token)
               .then((snapshot) => {
                 const presenceByUserId = Object.fromEntries(
@@ -216,6 +217,19 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
         const mapped = mapMessageToUiMessage(event.message, currentUser.id, backend.resolveMediaUrl);
         const isActiveChat = selectedChatId === mapped.chatId;
         set((state) => ({
+          ...(() => {
+            let matchedPendingClientId: string | null = null;
+            if (mapped.author === "me") {
+              matchedPendingClientId =
+                state.pendingOutgoingMessages.find(
+                  (entry) =>
+                    entry.roomId === mapped.chatId &&
+                    entry.content === mapped.text &&
+                    (entry.status === "queued" || entry.status === "sending"),
+                )?.clientId ?? null;
+            }
+
+            return {
           chats: state.chats.map((chat) =>
             chat.id === mapped.chatId
               ? {
@@ -227,10 +241,30 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           ),
           messagesByChatId: {
             ...state.messagesByChatId,
-            [mapped.chatId]: (state.messagesByChatId[mapped.chatId] ?? []).some((message) => message.id === mapped.id)
-              ? state.messagesByChatId[mapped.chatId] ?? []
-              : [...(state.messagesByChatId[mapped.chatId] ?? []), mapped],
+            [mapped.chatId]: (() => {
+              const existingMessages = state.messagesByChatId[mapped.chatId] ?? [];
+              if (existingMessages.some((message) => message.id === mapped.id)) {
+                return existingMessages;
+              }
+
+              if (matchedPendingClientId) {
+                const optimisticMessage = existingMessages.find(
+                  (message) => message.id === matchedPendingClientId,
+                );
+
+                if (optimisticMessage) {
+                  return existingMessages.map((message) => (message.id === optimisticMessage.id ? mapped : message));
+                }
+              }
+
+              return [...existingMessages, mapped];
+            })(),
           },
+          pendingOutgoingMessages: matchedPendingClientId
+            ? state.pendingOutgoingMessages.filter((entry) => entry.clientId !== matchedPendingClientId)
+            : state.pendingOutgoingMessages,
+            };
+          })(),
         }));
         if (mapped.author === "contact" && isActiveChat && token) {
           void tauriBackend.markMessagesDelivered(token, mapped.chatId, [mapped.id]).catch(() => undefined);

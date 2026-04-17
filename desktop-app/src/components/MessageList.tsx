@@ -82,6 +82,13 @@ function parseMessageText(text: string, onMentionClick?: (username: string) => v
   });
 }
 
+function getMessageStatusLabel(message: Message, t: ReturnType<typeof useI18n>["t"]) {
+  if (message.deliveryState === "queued") return "queued";
+  if (message.deliveryState === "sending") return "sending";
+  if (message.deliveryState === "failed") return "failed";
+  return t(`chat.${message.status}`);
+}
+
 export function MessageList({
   chatId,
   messages,
@@ -388,7 +395,7 @@ export function MessageList({
                 ) : null}
 
                 <div className="pt-2 text-[11px] text-[var(--text-soft)]">
-                  {entry.sentAt} · {t(`chat.${entry.status}`)}
+                  {entry.sentAt} · {getMessageStatusLabel(entry, t)}
                 </div>
 
               </div>

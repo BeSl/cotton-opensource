@@ -62,6 +62,7 @@ export interface UiMessageModel {
   imageVariant?: "beach" | "fruit";
   sentAt: string;
   status: "sent" | "delivered" | "read";
+  deliveryState?: "queued" | "sending" | "failed" | null;
   isEdited?: boolean;
   isDeleted?: boolean;
   replyTo?: {
@@ -241,6 +242,7 @@ export function mapMessageToUiMessage(
     sentAt: formatTime(message.created_at),
     isEdited: Boolean(message.updated_at && message.updated_at !== message.created_at),
     isDeleted: Boolean(message.deleted_at),
+    deliveryState: null,
     replyTo: message.reply_to
       ? {
           id: message.reply_to.id,

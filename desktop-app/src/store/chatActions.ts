@@ -7,6 +7,7 @@ import { tauriRealtime } from "../services/tauriRealtime";
 import { tauriUpload } from "../services/tauriUpload";
 import { applyPresenceToChats, buildChats, mergeRoom } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
+import type { Message as UiMessage } from "../types/chat";
 
 function makeTypingCommand(chatId: string, isTyping: boolean, activity: "typing" | "recording_voice" = "typing") {
   return {
@@ -30,6 +31,14 @@ function makeCallSignalCommand(roomId: string, targetUserId: string, action: str
   };
 }
 
+function inferAttachmentKind(file: File, isVoiceNote: boolean) {
+  if (isVoiceNote) return "voice_note" as const;
+  if (file.type.startsWith("image/")) return "image" as const;
+  if (file.type.startsWith("video/")) return "video" as const;
+  if (file.type.startsWith("audio/")) return "audio" as const;
+  return "file" as const;
+}
+
 export function createChatActions({ set, get }: ChatActionContext): ChatActionSlice<
   | "selectChat"
   | "setSearchQuery"
@@ -38,6 +47,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "setReplyToMessage"
   | "setTyping"
   | "sendMessage"
+  | "flushPendingMessages"
   | "updateMessage"
   | "deleteMessage"
   | "createDirectChat"
@@ -61,6 +71,157 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "setLanguage"
   | "setFramelessWindow"
 > {
+  const markPendingMessageState = (clientId: string, status: "queued" | "sending" | "failed") => {
+    set((state) => ({
+      pendingOutgoingMessages: state.pendingOutgoingMessages.map((entry) =>
+        entry.clientId === clientId ? { ...entry, status } : entry,
+      ),
+      messagesByChatId: Object.fromEntries(
+        Object.entries(state.messagesByChatId).map(([chatId, messages]) => [
+          chatId,
+          messages.map((message) =>
+            message.id === clientId
+              ? {
+                  ...message,
+                  deliveryState: status,
+                }
+              : message,
+          ),
+        ]),
+      ),
+    }));
+  };
+
+  const removePendingMessage = (clientId: string) => {
+    set((state) => ({
+      pendingOutgoingMessages: state.pendingOutgoingMessages.filter((entry) => entry.clientId !== clientId),
+      messagesByChatId: Object.fromEntries(
+        Object.entries(state.messagesByChatId).map(([chatId, messages]) => [
+          chatId,
+          messages.filter((message) => message.id !== clientId),
+        ]),
+      ),
+    }));
+  };
+
+  const buildOptimisticMessage = (
+    clientId: string,
+    roomId: string,
+    content: string,
+    attachments: File[],
+    replyToMessage: { id: string; text: string; senderName: string } | null,
+    deliveryState: "queued" | "sending" | "failed" = "queued",
+  ): UiMessage => {
+    const currentUser = get().currentUser;
+    const firstAttachment = attachments[0];
+    const isVoiceNote = Boolean(firstAttachment?.name.startsWith("voice-note-"));
+    const kind = firstAttachment ? inferAttachmentKind(firstAttachment, isVoiceNote) : "text";
+
+    return {
+      id: clientId,
+      chatId: roomId,
+      author: "me" as const,
+      senderName: currentUser?.displayName || currentUser?.username || "You",
+      text: content,
+      kind,
+      mediaUrl: null,
+      fileName: firstAttachment?.name ?? null,
+      mimeType: firstAttachment?.type ?? null,
+      sizeBytes: firstAttachment?.size ?? null,
+      sentAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      status: "sent" as const,
+      deliveryState,
+      isEdited: false,
+      isDeleted: false,
+      replyTo: replyToMessage,
+    };
+  };
+
+  const replaceOptimisticWithServerMessage = (clientId: string, roomId: string, nextMessage: Awaited<ReturnType<typeof tauriBackend.sendMessage>>) => {
+    const currentUser = get().currentUser;
+    if (!currentUser) return;
+
+    const mapped = mapMessageToUiMessage(nextMessage, currentUser.id, backend.resolveMediaUrl);
+    set((state) => ({
+      messagesByChatId: {
+        ...state.messagesByChatId,
+        [roomId]: (state.messagesByChatId[roomId] ?? []).map((message) =>
+          message.id === clientId ? mapped : message,
+        ),
+      },
+      chats: state.chats.map((chat) =>
+        chat.id === roomId
+          ? {
+              ...chat,
+              subtitle: getChatSubtitleFromMessage(nextMessage, chat.subtitle),
+            }
+          : chat,
+      ),
+    }));
+  };
+
+  const sendQueuedMessage = async (clientId: string) => {
+    const queuedMessage = get().pendingOutgoingMessages.find((entry) => entry.clientId === clientId);
+    const { token, language } = get();
+    if (!queuedMessage || !token) return;
+
+    markPendingMessageState(clientId, "sending");
+
+    try {
+      const uploadedAttachments = [];
+      const isVoiceNote = queuedMessage.attachments[0]?.name.startsWith("voice-note-");
+
+      for (const file of queuedMessage.attachments) {
+        const uploadKind = inferAttachmentKind(file, Boolean(isVoiceNote));
+        const uploaded = await tauriUpload.uploadMessageAttachment(token, queuedMessage.roomId, file, uploadKind);
+        uploadedAttachments.push({
+          ...uploaded.attachment,
+          kind: isVoiceNote ? "voice_note" : uploaded.attachment.kind,
+        });
+      }
+
+      const inferredType = uploadedAttachments[0]?.kind ?? "text";
+      const nextMessage = await tauriBackend.sendMessage(
+        token,
+        queuedMessage.roomId,
+        {
+          content: queuedMessage.content,
+          message_type: uploadedAttachments.length ? inferredType : "text",
+          attachments: uploadedAttachments,
+          reply_to_message_id: queuedMessage.replyToMessage?.id,
+        },
+        queuedMessage.idempotencyKey,
+      );
+
+      replaceOptimisticWithServerMessage(clientId, queuedMessage.roomId, nextMessage);
+      removePendingMessage(clientId);
+      set((state) => ({
+        pendingSendIdempotencyByChatId: Object.fromEntries(
+          Object.entries(state.pendingSendIdempotencyByChatId).filter(([, pending]) => pending.key !== queuedMessage.idempotencyKey),
+        ),
+        chatError: null,
+      }));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+      const nextStatus =
+        reason.includes("network") ||
+        reason.includes("fetch") ||
+        reason.includes("timeout") ||
+        reason.includes("offline") ||
+        reason.includes("unreachable")
+          ? "queued"
+          : "failed";
+
+      markPendingMessageState(clientId, nextStatus);
+      set({
+        chatError:
+          error instanceof Error
+            ? translateError(language, error.message)
+            : translate(language, "errors.requestFailed"),
+      });
+    }
+  };
+
   return {
     selectChat: async (chatId) => {
       const { token, currentUser } = get();
@@ -88,7 +249,21 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       set((state) => ({
         messagesByChatId: {
           ...state.messagesByChatId,
-          [resolvedChatId]: messages.reverse().map((message) => mapMessageToUiMessage(message, currentUser.id, backend.resolveMediaUrl)),
+          [resolvedChatId]: [
+            ...messages.reverse().map((message) => mapMessageToUiMessage(message, currentUser.id, backend.resolveMediaUrl)),
+            ...state.pendingOutgoingMessages
+              .filter((entry) => entry.roomId === resolvedChatId)
+              .map((entry) =>
+                buildOptimisticMessage(
+                  entry.clientId,
+                  entry.roomId,
+                  entry.content,
+                  entry.attachments,
+                  entry.replyToMessage,
+                  entry.status,
+                ),
+              ),
+          ],
         },
       }));
 
@@ -120,7 +295,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     },
 
     sendMessage: async () => {
-      const { composerValue, composerAttachments, selectedChatId, token, currentUser, language, isSending, replyToMessage } = get();
+      const { composerValue, composerAttachments, selectedChatId, token, currentUser, isSending, replyToMessage } = get();
       const text = composerValue.trim();
       if (isSending || (!text && composerAttachments.length === 0) || !selectedChatId || !token || !currentUser) return;
 
@@ -139,93 +314,93 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         existingPending?.signature === payloadSignature
           ? existingPending.key
           : createIdempotencyKey(`msg:${selectedChatId}`);
+      const clientId = `local:${crypto.randomUUID()}`;
+      const optimisticMessage = buildOptimisticMessage(
+        clientId,
+        selectedChatId,
+        text,
+        composerAttachments,
+        replyToMessage,
+      );
+      const selectedRoom = get().roomsById[selectedChatId];
+      const optimisticSubtitle = getChatSubtitleFromMessage(
+        {
+          content: text,
+          attachments: composerAttachments[0]
+            ? [
+                {
+                  id: clientId,
+                  kind: inferAttachmentKind(composerAttachments[0], composerAttachments[0].name.startsWith("voice-note-")),
+                  url: "",
+                  mime_type: composerAttachments[0].type,
+                  file_name: composerAttachments[0].name,
+                  size_bytes: composerAttachments[0].size,
+                },
+              ]
+            : [],
+          message_type: composerAttachments[0]
+            ? inferAttachmentKind(composerAttachments[0], composerAttachments[0].name.startsWith("voice-note-"))
+            : "text",
+        },
+        selectedRoom?.topic ?? "",
+      );
 
-      set({ isSending: true, composerValue: "", composerAttachments: [], composerUploadProgress: {}, chatError: null });
-      try {
-        const isVoiceNote = composerAttachments[0]?.name.startsWith("voice-note-");
-        set((state) => ({
-          pendingSendIdempotencyByChatId: {
-            ...state.pendingSendIdempotencyByChatId,
-            [selectedChatId]: { key: idempotencyKey, signature: payloadSignature },
-          },
-        }));
-
-        const uploadedAttachments = [];
-        for (const file of composerAttachments) {
-          const progressKey = `${file.name}:${file.size}:${file.lastModified}`;
-          set((state) => ({
-            composerUploadProgress: {
-              ...state.composerUploadProgress,
-              [progressKey]: 25,
-            },
-          }));
-          const uploadKind = isVoiceNote
-            ? "voice_note"
-            : file.type.startsWith("image/")
-              ? "image"
-              : file.type.startsWith("video/")
-                ? "video"
-                : file.type.startsWith("audio/")
-                  ? "audio"
-                  : "file";
-          const uploaded = await tauriUpload.uploadMessageAttachment(token, selectedChatId, file, uploadKind);
-          uploadedAttachments.push(uploaded.attachment);
-          set((state) => ({
-            composerUploadProgress: {
-              ...state.composerUploadProgress,
-              [progressKey]: 100,
-            },
-          }));
-        }
-        
-        // Override type to voice_note if it's a recorded voice message
-        if (isVoiceNote && uploadedAttachments[0]) {
-          uploadedAttachments[0].kind = "voice_note";
-        }
-        
-        const inferredType =
-          uploadedAttachments[0]?.kind ?? "text";
-        const nextMessage = await tauriBackend.sendMessage(
-          token,
-          selectedChatId,
+      set((state) => ({
+        isSending: true,
+        composerValue: "",
+        composerAttachments: [],
+        composerUploadProgress: {},
+        replyToMessage: null,
+        chatError: null,
+        pendingSendIdempotencyByChatId: {
+          ...state.pendingSendIdempotencyByChatId,
+          [selectedChatId]: { key: idempotencyKey, signature: payloadSignature },
+        },
+        pendingOutgoingMessages: [
+          ...state.pendingOutgoingMessages.filter((entry) => entry.signature !== payloadSignature),
           {
+            clientId,
+            roomId: selectedChatId,
             content: text,
-            message_type: uploadedAttachments.length ? inferredType : "text",
-            attachments: uploadedAttachments,
-            reply_to_message_id: replyToMessage?.id,
+            attachments: composerAttachments,
+            replyToMessage,
+            createdAt: new Date().toISOString(),
+            idempotencyKey,
+            signature: payloadSignature,
+            status: "queued",
           },
-          idempotencyKey,
-        );
+        ],
+        composerDraftsByChatId: Object.fromEntries(
+          Object.entries(state.composerDraftsByChatId).filter(([chatId]) => chatId !== selectedChatId),
+        ),
+        messagesByChatId: {
+          ...state.messagesByChatId,
+          [selectedChatId]: [...(state.messagesByChatId[selectedChatId] ?? []), optimisticMessage],
+        },
+        chats: state.chats.map((chat) =>
+          chat.id === selectedChatId
+            ? {
+                ...chat,
+                subtitle: optimisticSubtitle,
+              }
+            : chat,
+        ),
+      }));
 
-        set((state) => ({
-          isSending: false,
-          replyToMessage: null,
-          composerValue: "",
-          composerUploadProgress: {},
-          composerDraftsByChatId: Object.fromEntries(
-            Object.entries(state.composerDraftsByChatId).filter(([chatId]) => chatId !== selectedChatId),
-          ),
-          pendingSendIdempotencyByChatId: Object.fromEntries(
-            Object.entries(state.pendingSendIdempotencyByChatId).filter(([chatId]) => chatId !== selectedChatId),
-          ),
-          messagesByChatId: {
-            ...state.messagesByChatId,
-            [selectedChatId]: (state.messagesByChatId[selectedChatId] ?? []).some((message) => message.id === nextMessage.id)
-              ? state.messagesByChatId[selectedChatId] ?? []
-              : [...(state.messagesByChatId[selectedChatId] ?? []), mapMessageToUiMessage(nextMessage, currentUser.id, backend.resolveMediaUrl)],
-          },
-        }));
-      } catch (error) {
-        set({
-          isSending: false,
-          composerValue: text,
-          composerAttachments,
-          composerUploadProgress: {},
-          chatError:
-            error instanceof Error
-              ? translateError(language, error.message)
-              : translate(language, "errors.requestFailed"),
-        });
+      try {
+        await sendQueuedMessage(clientId);
+      } finally {
+        set({ isSending: false, composerUploadProgress: {} });
+      }
+    },
+
+    flushPendingMessages: async () => {
+      const { networkStatus, pendingOutgoingMessages } = get();
+      if (networkStatus !== "connected") return;
+
+      for (const entry of pendingOutgoingMessages) {
+        if (entry.status === "sending") continue;
+        await sendQueuedMessage(entry.clientId);
       }
     },
 

@@ -15,6 +15,18 @@ import type {
 
 export type ChatActivity = "typing" | "recording_voice";
 
+export interface PendingOutgoingMessage {
+  clientId: string;
+  roomId: string;
+  content: string;
+  attachments: File[];
+  replyToMessage: { id: string; text: string; senderName: string } | null;
+  createdAt: string;
+  idempotencyKey: string;
+  signature: string;
+  status: "queued" | "sending" | "failed";
+}
+
 export interface ChatState {
   token: string | null;
   refreshToken: string | null;
@@ -34,6 +46,7 @@ export interface ChatState {
   composerUploadProgress: Record<string, number>;
   replyToMessage: { id: string; text: string; senderName: string } | null;
   pendingSendIdempotencyByChatId: Record<string, { key: string; signature: string }>;
+  pendingOutgoingMessages: PendingOutgoingMessage[];
   voicePresenceByRoomId: Record<string, { participantIds: string[]; participantCount: number }>;
   theme: ThemeMode;
   language: Language;
@@ -93,6 +106,7 @@ export interface ChatActions {
   setReplyToMessage: (message: { id: string; text: string; senderName: string } | null) => void;
   setTyping: (chatId: string, isTyping: boolean, activity?: ChatActivity) => void;
   sendMessage: () => Promise<void>;
+  flushPendingMessages: () => Promise<void>;
   updateMessage: (messageId: string, content: string) => Promise<void>;
   deleteMessage: (messageId: string) => Promise<void>;
   createDirectChat: (userId: string) => Promise<void>;

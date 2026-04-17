@@ -14,7 +14,9 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
     initialize: async () => {
       let state = get();
       let { token, currentUser, refreshToken } = state;
+      console.log("[Initialize] token:", !!token, "currentUser:", !!currentUser);
       if (!token || !currentUser) {
+        console.log("[Initialize] No token/user, setting isReady=true");
         set({ isReady: true });
         return;
       }

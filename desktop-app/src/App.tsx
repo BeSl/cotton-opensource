@@ -136,6 +136,7 @@ export default function App() {
   }, [editMessageState, setComposerValue]);
 
   useEffect(() => {
+    console.log("[Initialize] Starting, token:", !!token, "currentUser:", !!currentUser);
     void initialize();
   }, [initialize]);
 

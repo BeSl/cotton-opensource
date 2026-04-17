@@ -24,6 +24,7 @@ export const initialChatState: ChatState = {
   composerUploadProgress: {},
   replyToMessage: null,
   pendingSendIdempotencyByChatId: {},
+  pendingOutgoingMessages: [],
   voicePresenceByRoomId: {},
   theme: "light",
   language: "en",
