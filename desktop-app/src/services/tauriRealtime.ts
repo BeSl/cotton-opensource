@@ -34,6 +34,7 @@ export const tauriRealtime = {
     onStatus: (payload: RealtimeStatusPayload) => void,
   ) {
     await ensureBridge(onEvent, onStatus);
+    await invoke("realtime_disconnect").catch(() => undefined);
     await invoke("realtime_connect", { token });
   },
   disconnect: () => invoke("realtime_disconnect"),

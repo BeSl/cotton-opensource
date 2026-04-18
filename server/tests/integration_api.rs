@@ -26,6 +26,7 @@ fn integration_config() -> Option<Config> {
         redis_url,
         port: 8008,
         request_timeout_secs: 30,
+        readiness_probe_timeout_secs: 5,
         jwt_secret: "integration-test-secret".to_owned(),
         jwt_issuer: "cotton-backend".to_owned(),
         jwt_audience: "cotton-clients".to_owned(),
@@ -38,6 +39,7 @@ fn integration_config() -> Option<Config> {
         upload_dir: "./target/test-uploads".to_owned(),
         ws_max_message_size: 65_536,
         ws_max_binary_size: 8_192,
+        ws_max_frame_size: 1_048_576,
         api_rate_limit_per_minute: 120,
         auth_rate_limit_per_minute: 10,
         auth_register_rate_limit_per_hour: 3,
@@ -226,6 +228,19 @@ async fn health_and_ready_endpoints_report_status() {
         .expect("health response");
     assert_eq!(health.status(), StatusCode::OK);
     assert_eq!(response_json(health).await, json!({ "status": "ok" }));
+
+    let live = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/live")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("live response");
+    assert_eq!(live.status(), StatusCode::OK);
+    assert_eq!(response_json(live).await, json!({ "status": "ok" }));
 
     let ready = app
         .oneshot(

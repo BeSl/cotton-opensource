@@ -12,7 +12,6 @@ import { useBackendStatus } from "../hooks/useBackendStatus";
 import { useChatRealtime } from "../hooks/useChatRealtime";
 import { useChatScreenState } from "../hooks/useChatScreenState";
 import { useChatViewModel } from "../hooks/useChatViewModel";
-import { useUserSearch } from "../hooks/useUserSearch";
 import { useLiveKitVoice } from "../hooks/useLiveKitVoice";
 import { useVoiceOrchestration } from "../hooks/useVoiceOrchestration";
 import { backend } from "../services/backend";
@@ -72,7 +71,7 @@ export function AppLayout() {
     replyState: { activeThreadRootId, highlightedMessageId, replyTarget, setActiveThreadRootId, setHighlightedMessageId, setReplyTarget },
     roomState: { rooms, roomsLoading, replaceRooms, selectedRoom, selectedRoomId, selectedServer, servers, setRooms, setSelectedRoomId, upsertRoom, visibleRooms },
     searchState: { userDirectoryRef },
-    selectionActions: { handleOpenUserChat, handleSelectChat, handleSendMessage },
+    selectionActions: { handleSelectChat, handleSendMessage },
   } = chatScreen;
 
   const liveKitVoice = useLiveKitVoice({
@@ -97,7 +96,7 @@ export function AppLayout() {
     onVoiceEvent: (voice) => voiceEventHandlerRef.current(voice),
     onCallEvent: (call) => callEventHandlerRef.current(call),
   });
-  const { isConnected, send, socketStatus } = realtime;
+  const { isConnected, send } = realtime;
 
   const voice = useVoiceOrchestration({
     activeVoiceRoomId,
@@ -110,15 +109,6 @@ export function AppLayout() {
     setActiveVoiceRoomId,
   });
   const { audioHostRef, handleCallEvent, handleVoiceEvent, toggleVoiceRoom, voiceAudience } = voice;
-
-  const { searchUsers, searchUsersLoading } = useUserSearch({
-    query: chatSearch,
-    token: currentToken,
-    currentUserId: currentUser.id,
-    onUsersLoaded: (foundUsers) => {
-      foundUsers.forEach((candidate) => userDirectoryRef.current.set(candidate.id, candidate));
-    },
-  });
 
   const { activeThreadMessages: threadMessages, chatMembers, replyLabel, roomLabel, roomTypingLabels, timelineEntries, typingLabel, voiceBanner } =
     useChatViewModel({
@@ -204,8 +194,6 @@ export function AppLayout() {
           selectedRoomId={selectedRoomId}
           loading={roomsLoading}
           searchValue={chatSearch}
-          searchUsers={searchUsers}
-          searchLoading={searchUsersLoading}
           roomPresence={preferences.presenceVisibility ? presenceByUser : {}}
           roomTyping={roomTypingLabels}
           showMessagePreview={preferences.messagePreviews}
@@ -213,7 +201,6 @@ export function AppLayout() {
           onCreateGroup={() => { setNewChatMode("group"); setNewChatOpen(true); }}
           onCreateServer={() => { setNewChatMode("server"); setNewChatOpen(true); }}
           onSearchChange={setChatSearch}
-          onOpenUser={(targetUser) => void handleOpenUserChat(targetUser)}
           onSelectRoom={(roomId) => void handleSelectChat(roomId)}
         />
         <div className={styles.main}>
@@ -242,7 +229,6 @@ export function AppLayout() {
             selectedServer={selectedServer}
             sendError={sendError}
             showJumpToLatest={showJumpToLatest}
-            socketStatus={socketStatus}
             threadMessageCount={threadMessages.length}
             timelineEntries={timelineEntries}
             timelineRef={timelineRef}

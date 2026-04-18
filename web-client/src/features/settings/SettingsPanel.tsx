@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import styles from "./SettingsPanel.module.scss";
 import { SafeImage } from "../../components/SafeImage";
 import { backend, toFriendlyError } from "../../services/backend";
@@ -40,13 +41,27 @@ function ToggleRow({
   onChange: (enabled: boolean) => void;
 }) {
   return (
-    <button type="button" className={styles.toggleRow} onClick={() => onChange(!enabled)} aria-pressed={enabled}>
+    <motion.button
+      type="button"
+      className={styles.toggleRow}
+      onClick={() => onChange(!enabled)}
+      aria-pressed={enabled}
+      whileHover={{ scale: 1.01, borderColor: "rgba(168, 85, 247, 0.2)" }}
+      whileTap={{ scale: 0.99 }}
+    >
       <div className={styles.toggleMeta}>
         <span className={styles.label}>{label}</span>
         <span className={styles.helper}>{description}</span>
       </div>
-      <span className={`${styles.switch} ${enabled ? styles.switchOn : ""}`} />
-    </button>
+      <motion.span
+        className={`${styles.switch} ${enabled ? styles.switchOn : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onChange(!enabled);
+        }}
+        whileTap={{ scale: 0.9 }}
+      />
+    </motion.button>
   );
 }
 
@@ -55,16 +70,25 @@ function OptionButton<T extends string>({
   current,
   label,
   onSelect,
+  preview,
 }: {
   value: T;
   current: T;
   label: string;
   onSelect: (value: T) => void;
+  preview?: React.ReactNode;
 }) {
   return (
-    <button type="button" className={`${styles.option} ${current === value ? styles.optionActive : ""}`} onClick={() => onSelect(value)}>
-      {label}
-    </button>
+    <motion.button
+      type="button"
+      className={`${styles.option} ${current === value ? styles.optionActive : ""}`}
+      onClick={() => onSelect(value)}
+      whileHover={{ scale: 1.02, borderColor: "rgba(168, 85, 247, 0.3)" }}
+      whileTap={{ scale: 0.98 }}
+    >
+      {preview && <span className={styles.optionPreview}>{preview}</span>}
+      <span className={styles.optionLabel}>{label}</span>
+    </motion.button>
   );
 }
 
@@ -211,20 +235,48 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
   const initials = getInitials(user);
 
   return (
-    <section className={styles.panel}>
-      <div className={styles.section}>
+    <motion.section
+      className={styles.panel}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.4 }}
+    >
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, delay: 0.1 }}
+      >
         <div className={styles.sectionHeader}>
           <div>
             <h2 className={styles.sectionTitle}>Profile</h2>
             <p className={styles.sectionLead}>Shape how your identity appears across rooms, mentions, and voice sessions.</p>
           </div>
-          {status ? <div className={styles.statusBadge}>{status}</div> : null}
+          {status ? (
+            <motion.div
+              className={styles.statusBadge}
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+            >
+              {status}
+            </motion.div>
+          ) : null}
         </div>
-        <div className={styles.profileHero}>
+
+        <motion.div
+          className={styles.profileHero}
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 0.15 }}
+        >
           <div className={styles.profileHeroMain}>
-            <div className={styles.avatar} style={{ boxShadow: `0 0 0 3px ${accentColor}22, 0 20px 40px ${accentColor}26` }}>
+            <motion.div
+              className={styles.avatar}
+              style={{ boxShadow: `0 0 0 3px ${accentColor}22, 0 20px 40px ${accentColor}26` }}
+              whileHover={{ scale: 1.05, boxShadow: `0 0 0 3px ${accentColor}33, 0 24px 48px ${accentColor}33` }}
+            >
               <SafeImage className={styles.avatarImage} src={previewUrl ?? undefined} alt={profileLabel} fallback={initials} />
-            </div>
+            </motion.div>
             <div className={styles.profileMeta}>
               <div className={styles.profileName}>{profileLabel}</div>
               <div className={styles.value}>@{user.username}</div>
@@ -235,29 +287,62 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
               </div>
             </div>
           </div>
+
           <div className={styles.heroActions}>
-            <button type="button" className={styles.saveButton} disabled={uploading} onClick={() => fileInputRef.current?.click()}>
+            <motion.button
+              type="button"
+              className={styles.saveButton}
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              whileHover={{ scale: 1.02, y: -2 }}
+              whileTap={{ scale: 0.98 }}
+            >
               {uploading ? "Uploading..." : "Choose photo"}
-            </button>
+            </motion.button>
             <span className={styles.heroHint}>PNG, JPG or WebP. Optimized automatically before upload.</span>
           </div>
+
           <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void handleFileChange(event.target.files?.[0] ?? null)} />
-        </div>
-        <div className={styles.subsection}>
+        </motion.div>
+
+        <motion.div
+          className={styles.subsection}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.2 }}
+        >
           <div className={styles.subsectionHeader}>
             <div className={styles.optionHeader}>Identity</div>
             <div className={styles.helper}>Basic details shown in profile cards and conversation headers.</div>
           </div>
           <label className={styles.row}>
             <span className={styles.label}>Display name</span>
-            <input className={styles.input} value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="How people see you" />
+            <motion.input
+              className={styles.input}
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              placeholder="How people see you"
+              whileFocus={{ borderColor: "rgba(168, 85, 247, 0.4)", backgroundColor: "rgba(255, 255, 255, 0.05)" }}
+            />
           </label>
           <label className={styles.row}>
             <span className={styles.label}>Bio</span>
-            <textarea className={styles.textarea} value={bio} onChange={(event) => setBio(event.target.value)} placeholder="A short intro for your profile card" />
+            <motion.textarea
+              className={styles.textarea}
+              value={bio}
+              onChange={(event) => setBio(event.target.value)}
+              placeholder="A short intro for your profile card"
+              whileFocus={{ borderColor: "rgba(168, 85, 247, 0.4)", backgroundColor: "rgba(255, 255, 255, 0.05)" }}
+            />
           </label>
-        </div>
-        <div className={styles.subsection}>
+        </motion.div>
+
+        <motion.div
+          className={styles.subsection}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.25 }}
+        >
           <div className={styles.subsectionHeader}>
             <div className={styles.optionHeader}>Brand tone</div>
             <div className={styles.helper}>Accent and visual cues that tint your profile surfaces.</div>
@@ -265,77 +350,148 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
           <label className={styles.row}>
             <span className={styles.label}>Accent color</span>
             <div className={styles.colorRow}>
-              <input className={styles.colorPicker} type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} />
-              <input className={styles.input} value={accentColor} onChange={(event) => setAccentColor(event.target.value)} />
+              <motion.input
+                className={styles.colorPicker}
+                type="color"
+                value={accentColor}
+                onChange={(event) => setAccentColor(event.target.value)}
+                whileHover={{ scale: 1.05 }}
+              />
+              <motion.input
+                className={styles.input}
+                value={accentColor}
+                onChange={(event) => setAccentColor(event.target.value)}
+                whileFocus={{ borderColor: "rgba(168, 85, 247, 0.4)" }}
+              />
             </div>
           </label>
-        </div>
-        <div className={styles.actions}>
-          <button type="button" className={styles.saveButton} disabled={saving} onClick={() => void handleSave()}>
+        </motion.div>
+
+        <motion.div
+          className={styles.actions}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.3 }}
+        >
+          <motion.button
+            type="button"
+            className={styles.saveButton}
+            disabled={saving}
+            onClick={() => void handleSave()}
+            whileHover={!saving ? { scale: 1.02, y: -2, boxShadow: "0 8px 30px rgba(168, 85, 247, 0.4)" } : {}}
+            whileTap={!saving ? { scale: 0.98 } : {}}
+          >
             {saving ? "Saving..." : "Save profile"}
-          </button>
+          </motion.button>
           <div className={styles.helper}>Changes apply immediately in your current session after save.</div>
-        </div>
-      </div>
-      <div className={styles.section}>
+        </motion.div>
+      </motion.div>
+
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, delay: 0.15 }}
+      >
         <div className={styles.sectionHeader}>
           <div>
             <h2 className={styles.sectionTitle}>Appearance</h2>
             <p className={styles.sectionLead}>Tune the tone of the workspace and how dense information feels on screen.</p>
           </div>
         </div>
-        <div className={styles.subsection}>
+
+        <motion.div
+          className={styles.subsection}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.2 }}
+        >
           <div className={styles.subsectionHeader}>
             <div className={styles.optionHeader}>Theme</div>
             <div className={styles.helper}>Switch the overall mood of the app shell.</div>
           </div>
           <div className={styles.optionRow}>
-            <OptionButton value="night" current={preferences.theme} label="Night" onSelect={applyTheme} />
-            <OptionButton value="dusk" current={preferences.theme} label="Dusk" onSelect={applyTheme} />
-            <OptionButton value="paper" current={preferences.theme} label="Paper" onSelect={applyTheme} />
-            <OptionButton value="forest" current={preferences.theme} label="Forest" onSelect={applyTheme} />
+            <OptionButton value="night" current={preferences.theme} label="Night" preview={<span className={styles.themePreview} style={{ background: "linear-gradient(135deg, #1a1a2e, #16213e)" }} />} onSelect={applyTheme} />
+            <OptionButton value="dusk" current={preferences.theme} label="Dusk" preview={<span className={styles.themePreview} style={{ background: "linear-gradient(135deg, #2d1b4e, #1f1b3d)" }} />} onSelect={applyTheme} />
+            <OptionButton value="paper" current={preferences.theme} label="Paper" preview={<span className={styles.themePreview} style={{ background: "linear-gradient(135deg, #f5f5f5, #e8e8e8)" }} />} onSelect={applyTheme} />
+            <OptionButton value="forest" current={preferences.theme} label="Forest" preview={<span className={styles.themePreview} style={{ background: "linear-gradient(135deg, #1a3a2a, #0d2018)" }} />} onSelect={applyTheme} />
           </div>
-        </div>
-        <div className={styles.subsection}>
+        </motion.div>
+
+        <motion.div
+          className={styles.subsection}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.25 }}
+        >
           <div className={styles.subsectionHeader}>
             <div className={styles.optionHeader}>Density</div>
             <div className={styles.helper}>Control spacing and visual breathing room inside lists and panels.</div>
           </div>
           <div className={styles.optionRow}>
-            <OptionButton value="compact" current={preferences.density} label="Compact" onSelect={applyDensity} />
-            <OptionButton value="comfortable" current={preferences.density} label="Comfortable" onSelect={applyDensity} />
+            <OptionButton value="compact" current={preferences.density} label="Compact" preview={<span className={styles.densityPreview}><span /><span /><span /></span>} onSelect={applyDensity} />
+            <OptionButton value="comfortable" current={preferences.density} label="Comfortable" preview={<span className={styles.densityPreview}><span /><span /><span /></span>} onSelect={applyDensity} />
           </div>
-        </div>
-      </div>
-      <div className={styles.section}>
+        </motion.div>
+      </motion.div>
+
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, delay: 0.2 }}
+      >
         <div className={styles.sectionHeader}>
           <div>
             <h2 className={styles.sectionTitle}>Calls and devices</h2>
             <p className={styles.sectionLead}>Pick the input route Cotton should favor when you jump into voice.</p>
           </div>
         </div>
-        <div className={styles.subsection}>
+
+        <motion.div
+          className={styles.subsection}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.25 }}
+        >
           <div className={styles.subsectionHeader}>
             <div className={styles.optionHeader}>Capture</div>
             <div className={styles.helper}>Choose a microphone now and keep it sticky across sessions.</div>
           </div>
           <label className={styles.row}>
             <span className={styles.label}>Preferred microphone</span>
-            <select className={styles.select} value={preferences.selectedInputDeviceId ?? ""} onChange={(event) => setSelectedInputDeviceId(event.target.value || null)}>
+            <motion.select
+              className={styles.select}
+              value={preferences.selectedInputDeviceId ?? ""}
+              onChange={(event) => setSelectedInputDeviceId(event.target.value || null)}
+              whileFocus={{ borderColor: "rgba(168, 85, 247, 0.4)" }}
+            >
               <option value="">System default</option>
               {audioInputs.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${device.deviceId.slice(0, 6)}`}</option>)}
-            </select>
+            </motion.select>
           </label>
-        </div>
-      </div>
-      <div className={styles.section}>
+        </motion.div>
+      </motion.div>
+
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, delay: 0.25 }}
+      >
         <div className={styles.sectionHeader}>
           <div>
             <h2 className={styles.sectionTitle}>Preferences</h2>
             <p className={styles.sectionLead}>Small behavioral toggles for notifications, message composition, and motion.</p>
           </div>
         </div>
-        <div className={styles.preferenceGrid}>
+
+        <motion.div
+          className={styles.preferenceGrid}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.3 }}
+        >
           <ToggleRow
             label="Desktop notifications"
             description="Show native notifications when new messages arrive."
@@ -366,11 +522,18 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
             enabled={preferences.enterToSend}
             onChange={setEnterToSend}
           />
-        </div>
-        <div className={styles.helper} style={{ marginTop: 20, textAlign: "center", letterSpacing: "0.18em", textTransform: "uppercase" }}>
+        </motion.div>
+
+        <motion.div
+          className={styles.helper}
+          style={{ marginTop: 20, textAlign: "center", letterSpacing: "0.18em", textTransform: "uppercase" }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.35 }}
+        >
           Cotton {APP_VERSION}
-        </div>
-      </div>
-    </section>
+        </motion.div>
+      </motion.div>
+    </motion.section>
   );
 }

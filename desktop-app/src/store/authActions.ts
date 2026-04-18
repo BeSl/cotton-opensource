@@ -1,4 +1,4 @@
-import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
+ import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { mapMessageToUiMessage, mapUserToCurrentUser } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend, fetchPresenceSnapshot } from "../services/backend";
@@ -21,11 +21,22 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         return;
       }
       try {
+        console.log("[Initialize] Fetching current user...");
         const { user } = await tauriAuth.getCurrentUser(token);
+        console.log("[Initialize] Got user:", user.username);
+        
+        console.log("[Initialize] Fetching rooms...");
         const rooms = await tauriBackend.getRooms(token);
+        console.log("[Initialize] Got rooms:", rooms.length);
 
         const roomsById = indexRooms(rooms);
-        const presenceSnapshot = await fetchPresenceSnapshot(token).catch(() => ({ presence_by_user_id: {} }));
+        
+        console.log("[Initialize] Fetching presence...");
+        const presenceSnapshot = await fetchPresenceSnapshot(token).catch((err) => {
+          console.warn("[Initialize] Failed to fetch presence:", err);
+          return { presence_by_user_id: {} };
+        });
+        
         const presenceByUserId = Object.fromEntries(
           Object.values(presenceSnapshot.presence_by_user_id).map((presence) => [
             presence.user_id,
@@ -44,7 +55,11 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           (persistedSelectedChatId && chats.some((chat) => chat.id === persistedSelectedChatId) ? persistedSelectedChatId : null) ??
           chats[0]?.id ??
           null;
+        
+        console.log("[Initialize] Selected chat:", selectedChatId);
         const initialMessages = selectedChatId ? await tauriBackend.getMessages(token, selectedChatId) : [];
+        console.log("[Initialize] Got messages:", initialMessages.length);
+        
         const unreadMessageIds =
           selectedChatId && currentUser ? getPendingReceiptMessageIds(initialMessages, currentUser.id) : [];
         const nextCurrentUser = mapUserToCurrentUser(user, backend.resolveMediaUrl);
@@ -68,6 +83,8 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           isAuthLoading: false,
           authError: null,
         });
+        
+        console.log("[Initialize] Loading sessions...");
         void get().loadSessions();
 
         if (selectedChatId && unreadMessageIds.length > 0) {
@@ -78,9 +95,13 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           }));
           }
 
+        console.log("[Initialize] Connecting realtime...");
         get().connectRealtime();
+        console.log("[Initialize] Complete!");
       } catch (error) {
+        console.error("[Initialize] Error:", error);
         if (refreshToken && error instanceof Error && error.message.toLowerCase().includes("session")) {
+          console.log("[Initialize] Trying to refresh token...");
           try {
             const refreshed = await tauriAuth.refresh(refreshToken);
             token = refreshed.token;
@@ -91,9 +112,11 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
               currentSessionId: refreshed.session.id,
               currentUser: mapUserToCurrentUser(refreshed.user, backend.resolveMediaUrl),
             });
+            console.log("[Initialize] Token refreshed, retrying initialize...");
             await get().initialize();
             return;
-          } catch {
+          } catch (refreshError) {
+            console.error("[Initialize] Refresh failed:", refreshError);
             // fall through to reset state
           }
         }
@@ -129,6 +152,7 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         });
         await get().initialize();
       } catch (error) {
+        console.error("[Login] Error:", error);
         set({
           isAuthLoading: false,
           authError:
@@ -160,6 +184,7 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         });
         await get().initialize();
       } catch (error) {
+        console.error("[Register] Error:", error);
         set({
           isAuthLoading: false,
           authError:

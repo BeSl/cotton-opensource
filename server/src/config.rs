@@ -6,6 +6,8 @@ pub struct Config {
     pub redis_url: String,
     pub port: u16,
     pub request_timeout_secs: u64,
+    /// Per-check wall time for DB/Redis in `/ready` so orchestrators do not hang on a wedged dependency.
+    pub readiness_probe_timeout_secs: u64,
     pub jwt_secret: String,
     pub jwt_issuer: String,
     pub jwt_audience: String,
@@ -18,6 +20,8 @@ pub struct Config {
     pub upload_dir: String,
     pub ws_max_message_size: usize,
     pub ws_max_binary_size: usize,
+    /// Hard cap on a single WebSocket frame at the protocol layer (Axum / tungstenite).
+    pub ws_max_frame_size: usize,
     pub ws_idle_timeout_secs: u64,
     pub ws_heartbeat_interval_secs: u64,
     pub api_rate_limit_per_minute: usize,
@@ -85,6 +89,22 @@ impl Config {
             }
         }
 
+        let ws_max_message_size: usize = std::env::var("WS_MAX_MESSAGE_SIZE")
+            .unwrap_or_else(|_| "65536".to_string())
+            .parse()?;
+        let ws_max_binary_size: usize = std::env::var("WS_MAX_BINARY_SIZE")
+            .unwrap_or_else(|_| "8192".to_string())
+            .parse()?;
+        let ws_max_frame_size: usize = std::env::var("WS_MAX_FRAME_SIZE")
+            .ok()
+            .and_then(|raw| raw.parse().ok())
+            .unwrap_or_else(|| {
+                (ws_max_message_size.max(ws_max_binary_size))
+                    .saturating_mul(4)
+                    .max(1_048_576)
+                    .min(16 * 1024 * 1024)
+            });
+
         Ok(Self {
             database_url: std::env::var("DATABASE_URL")
                 .unwrap_or_else(|_| "postgres://cotton:cotton@localhost/cotton".to_string()),
@@ -95,6 +115,9 @@ impl Config {
                 .parse()?,
             request_timeout_secs: std::env::var("REQUEST_TIMEOUT_SECS")
                 .unwrap_or_else(|_| "30".to_string())
+                .parse()?,
+            readiness_probe_timeout_secs: std::env::var("READINESS_PROBE_TIMEOUT_SECS")
+                .unwrap_or_else(|_| "5".to_string())
                 .parse()?,
             jwt_secret,
             jwt_issuer: std::env::var("JWT_ISSUER")
@@ -120,12 +143,9 @@ impl Config {
                 .unwrap_or_else(|_| "10485760".to_string()) // 10MB
                 .parse()?,
             upload_dir: std::env::var("UPLOAD_DIR").unwrap_or_else(|_| "./uploads".to_string()),
-            ws_max_message_size: std::env::var("WS_MAX_MESSAGE_SIZE")
-                .unwrap_or_else(|_| "65536".to_string())
-                .parse()?,
-            ws_max_binary_size: std::env::var("WS_MAX_BINARY_SIZE")
-                .unwrap_or_else(|_| "8192".to_string())
-                .parse()?,
+            ws_max_message_size,
+            ws_max_binary_size,
+            ws_max_frame_size,
             ws_idle_timeout_secs: std::env::var("WS_IDLE_TIMEOUT_SECS")
                 .unwrap_or_else(|_| "60".to_string())
                 .parse()?,
@@ -141,9 +161,11 @@ impl Config {
             auth_register_rate_limit_per_hour: std::env::var("AUTH_REGISTER_RATE_LIMIT_PER_HOUR")
                 .unwrap_or_else(|_| "3".to_string())
                 .parse()?,
-            auth_identity_rate_limit_per_minute: std::env::var("AUTH_IDENTITY_RATE_LIMIT_PER_MINUTE")
-                .unwrap_or_else(|_| "8".to_string())
-                .parse()?,
+            auth_identity_rate_limit_per_minute: std::env::var(
+                "AUTH_IDENTITY_RATE_LIMIT_PER_MINUTE",
+            )
+            .unwrap_or_else(|_| "8".to_string())
+            .parse()?,
             messages_rate_limit_per_minute: std::env::var("MESSAGES_RATE_LIMIT_PER_MINUTE")
                 .unwrap_or_else(|_| "60".to_string())
                 .parse()?,

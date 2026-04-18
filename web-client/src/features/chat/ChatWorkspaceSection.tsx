@@ -7,7 +7,6 @@ import { InfoIcon, LogoutIcon, MicIcon, MicOffIcon, PhoneIcon, UsersIcon, Volume
 import { initials, resolveMediaUrl } from "../../utils/media";
 import type { Message, Room, RoomMemberProfile, User, VoiceEvent } from "../../types/models";
 
-type SocketStatus = "connecting" | "connected" | "reconnecting" | "offline";
 type TimelineEntry =
   | { kind: "date"; key: string; label: string }
   | { kind: "unread"; key: string; label: string }
@@ -43,7 +42,6 @@ interface ChatWorkspaceSectionProps {
   selectedServer: Room | null;
   sendError: string | null;
   showJumpToLatest: boolean;
-  socketStatus: SocketStatus;
   threadMessageCount: number;
   timelineEntries: TimelineEntry[];
   timelineRef: React.RefObject<HTMLDivElement | null>;
@@ -76,7 +74,6 @@ export function ChatWorkspaceSection({
   activeThreadMessages,
   activeThreadRootId,
   activeVoiceRoomId,
-  backendStatus,
   chatMembers,
   currentUser,
   highlightedMessageId,
@@ -93,7 +90,6 @@ export function ChatWorkspaceSection({
   selectedServer,
   sendError,
   showJumpToLatest,
-  socketStatus,
   threadMessageCount,
   timelineEntries,
   timelineRef,
@@ -157,10 +153,6 @@ export function ChatWorkspaceSection({
             </div>
           </div>
           <div className={styles.chatActions}>
-            <div className={`${styles.socketStatus} ${styles[`socketStatus${socketStatus[0].toUpperCase()}${socketStatus.slice(1)}`]}`}>{socketStatus}</div>
-            <div className={`${styles.socketStatus} ${styles[`socketStatus${backendStatus === "ready" ? "Connected" : backendStatus === "checking" ? "Connecting" : "Offline"}`]}`}>
-              {backendStatus === "ready" ? "backend online" : backendStatus === "checking" ? "checking backend" : "backend offline"}
-            </div>
             {selectedRoom ? (
               <button type="button" className={styles.iconButton} aria-label="Toggle voice" onClick={onToggleVoiceRoom}>
                 {activeVoiceRoomId === selectedRoom.id ? <VolumeIcon width={16} height={16} /> : <PhoneIcon width={16} height={16} />}
@@ -216,7 +208,7 @@ export function ChatWorkspaceSection({
                           inThread={Boolean(entry.message.thread_root_message_id)}
                           members={chatMembers}
                           onReply={onThreadReply}
-                          onOpenThread={(message) => onToggleThread(message.thread_root_message_id || message.id)}
+                          onOpenThread={(message: Message) => onToggleThread(message.thread_root_message_id || message.id)}
                           onJumpToMessage={onThreadJumpToMessage}
                           onOpenUser={onOpenUserProfile}
                         />
@@ -258,7 +250,7 @@ export function ChatWorkspaceSection({
                 members={chatMembers}
                 onReply={onThreadReply}
                 onOpenThread={() => onToggleThread(activeThreadRootId)}
-                onJumpToMessage={(messageId) => onThreadJumpToMessage(messageId)}
+                onJumpToMessage={(messageId: string) => onThreadJumpToMessage(messageId)}
                 onOpenUser={onOpenUserProfile}
               />
             ))}

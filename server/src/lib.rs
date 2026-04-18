@@ -1,12 +1,16 @@
 use axum::{
+    error_handling::HandleErrorLayer,
     extract::DefaultBodyLimit,
-    http::{header, HeaderValue, Method},
+    http::{header, HeaderValue, Method, StatusCode},
     middleware::from_fn_with_state,
+    response::IntoResponse,
     routing::get,
     Router,
 };
 use serde::Serialize;
 use std::sync::Arc;
+use std::time::Duration;
+use tower::{timeout::TimeoutLayer, BoxError, ServiceBuilder};
 use tower_http::{
     cors::{Any, CorsLayer},
     set_header::SetResponseHeaderLayer,
@@ -35,11 +39,14 @@ pub struct AppState {
     pub rate_limiter: rate_limit::RateLimiter,
 }
 
+/// Liveness: process is up and the HTTP stack answers. Use for Kubernetes `livenessProbe`
+/// (or `/live`). Does **not** check Postgres/Redis — a blip there must not restart the pod.
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
 }
 
+/// Readiness: dependencies required to serve traffic are reachable. Use for `readinessProbe`.
 #[derive(Serialize)]
 struct ReadyResponse {
     status: &'static str,
@@ -67,15 +74,43 @@ pub async fn build_app(config: config::Config) -> anyhow::Result<Router> {
 
     let cors = build_cors_layer(&config)?;
 
+    let api_stack = ServiceBuilder::new()
+        .layer(HandleErrorLayer::new(|err: BoxError| async move {
+            if err.is::<tower::timeout::error::Elapsed>() {
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    axum::Json(serde_json::json!({
+                        "error": "request_timeout",
+                        "message": "request took too long",
+                    })),
+                )
+                    .into_response();
+            }
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({
+                    "error": "internal",
+                    "message": "unexpected error",
+                })),
+            )
+                .into_response()
+        }))
+        .layer(TimeoutLayer::new(Duration::from_secs(
+            config.request_timeout_secs.max(1),
+        )));
+
     Ok(Router::new()
         .route("/health", get(health_check))
+        .route("/live", get(health_check))
         .route("/ready", get(ready_check))
         .nest(
             "/api/v1",
-            api::routes().route_layer(from_fn_with_state(
-                state.clone(),
-                rate_limit::middleware,
-            )),
+            api::routes()
+                .route_layer(from_fn_with_state(
+                    state.clone(),
+                    rate_limit::middleware,
+                ))
+                .layer(api_stack),
         )
         .nest("/ws", ws::routes())
         .nest_service("/uploads", ServeDir::new(&config.upload_dir))
@@ -143,32 +178,62 @@ async fn ready_check(
     axum::Json<ReadyResponse>,
     (axum::http::StatusCode, axum::Json<serde_json::Value>),
 > {
-    if let Err(error) = sqlx::query("SELECT 1").execute(&state.db).await {
-        tracing::error!(?error, "readiness database check failed");
-        return Err((
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(serde_json::json!({
-                "status": "unavailable",
-                "component": "database",
-            })),
-        ));
+    let probe = Duration::from_secs(state.config.readiness_probe_timeout_secs.max(1));
+
+    match tokio::time::timeout(probe, sqlx::query("SELECT 1").execute(&state.db)).await {
+        Err(_) => {
+            tracing::error!("readiness database check timed out");
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({
+                    "status": "unavailable",
+                    "component": "database",
+                    "reason": "timeout",
+                })),
+            ));
+        }
+        Ok(Err(error)) => {
+            tracing::error!(?error, "readiness database check failed");
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({
+                    "status": "unavailable",
+                    "component": "database",
+                })),
+            ));
+        }
+        Ok(Ok(_)) => {}
     }
 
-    if let Err(error) = state.realtime_bus.ping().await {
-        tracing::error!(?error, "readiness redis check failed");
-        return Err((
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(serde_json::json!({
-                "status": "unavailable",
-                "component": "redis",
-            })),
-        ));
+    match tokio::time::timeout(probe, state.realtime_bus.ping()).await {
+        Err(_) => {
+            tracing::error!("readiness redis check timed out");
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({
+                    "status": "unavailable",
+                    "component": "redis",
+                    "reason": "timeout",
+                })),
+            ));
+        }
+        Ok(Err(error)) => {
+            tracing::error!(?error, "readiness redis check failed");
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({
+                    "status": "unavailable",
+                    "component": "redis",
+                })),
+            ));
+        }
+        Ok(Ok(())) => {}
     }
 
     if let Some(ref url) = state.config.livekit_url {
         if url.trim().is_empty() {
             return Err((
-                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::SERVICE_UNAVAILABLE,
                 axum::Json(serde_json::json!({
                     "status": "unavailable",
                     "component": "livekit",
@@ -182,12 +247,19 @@ async fn ready_check(
             .clone()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| normalize_livekit_url(url));
+        let livekit_timeout = Duration::from_secs(
+            state
+                .config
+                .readiness_probe_timeout_secs
+                .min(10)
+                .max(1),
+        );
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(3))
+            .timeout(livekit_timeout)
             .build()
             .map_err(|_| {
                 (
-                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::SERVICE_UNAVAILABLE,
                     axum::Json(serde_json::json!({
                         "status": "unavailable",
                         "component": "livekit",
@@ -195,28 +267,44 @@ async fn ready_check(
                 )
             })?;
 
-        match client.get(&health_url).send().await {
-            Ok(response)
+        match tokio::time::timeout(
+            probe,
+            client.get(&health_url).send(),
+        )
+        .await
+        {
+            Err(_) => {
+                tracing::error!(health_url, "readiness livekit check timed out");
+                return Err((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "status": "unavailable",
+                        "component": "livekit",
+                        "reason": "timeout",
+                    })),
+                ));
+            }
+            Ok(Err(error)) => {
+                tracing::error!(?error, health_url, "readiness livekit check failed");
+                return Err((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "status": "unavailable",
+                        "component": "livekit",
+                    })),
+                ));
+            }
+            Ok(Ok(response))
                 if response.status().is_success()
                     || response.status().is_redirection()
                     || response.status().as_u16() == 404 => {}
-            Ok(response) => {
+            Ok(Ok(response)) => {
                 return Err((
-                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::SERVICE_UNAVAILABLE,
                     axum::Json(serde_json::json!({
                         "status": "unavailable",
                         "component": "livekit",
                         "status_code": response.status().as_u16(),
-                    })),
-                ));
-            }
-            Err(error) => {
-                tracing::error!(?error, health_url, "readiness livekit check failed");
-                return Err((
-                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                    axum::Json(serde_json::json!({
-                        "status": "unavailable",
-                        "component": "livekit",
                     })),
                 ));
             }

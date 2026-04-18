@@ -1,8 +1,10 @@
-@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
+@import "./styles/components.css";
 
 @theme {
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-mono: "Inter", monospace;
   --color-cotton-bg: #f6f7fc;
   --color-cotton-panel: #ffffff;
   --color-cotton-line: rgba(120, 141, 197, 0.14);
@@ -35,6 +37,15 @@
   --avatar-ring: #f0f2f7;
   --window-glass: rgba(240, 242, 247, 0.78);
   --panel-glass: rgba(245, 246, 250, 0.66);
+  
+  /* New accent colors */
+  --accent-primary: #6366f1;
+  --accent-primary-light: #818cf8;
+  --accent-secondary: #ec4899;
+  --accent-success: #10b981;
+  --accent-warning: #f59e0b;
+  --accent-danger: #ef4444;
+  
   font-family: var(--font-sans), "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   color: var(--color-cotton-text);
   background: transparent;
@@ -78,6 +89,14 @@ body {
   --sidebar-bg: #121c2b;
   --chat-panel-bg: #111a29;
   --chat-surface-bg: #0f1724;
+  
+  /* Dark theme accents */
+  --accent-primary: #818cf8;
+  --accent-primary-light: #a5b4fc;
+  --accent-secondary: #f472b6;
+  --accent-success: #34d399;
+  --accent-warning: #fbbf24;
+  --accent-danger: #f87171;
   --composer-bg: #111a29;
   --panel-border: rgba(148, 163, 184, 0.12);
   --search-bg: rgba(255, 255, 255, 0.04);

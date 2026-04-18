@@ -3,6 +3,7 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::Emitter;
@@ -25,8 +26,16 @@ struct AuthApiState {
   app_version: String,
 }
 
+#[derive(Clone)]
 struct RealtimeState {
-  sender: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
+  next_bridge_id: Arc<AtomicU64>,
+  connection: Arc<Mutex<Option<RealtimeBridge>>>,
+}
+
+struct RealtimeBridge {
+  id: u64,
+  outbound: mpsc::UnboundedSender<String>,
+  runner: tauri::async_runtime::JoinHandle<()>,
 }
 
 struct AppRuntimeState {
@@ -121,7 +130,7 @@ struct RevokeSessionRequest<'a> {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ReadyResponse {
-  ok: bool,
+  status: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -424,7 +433,7 @@ async fn auth_get_current_user(state: tauri::State<'_, AuthApiState>, token: Str
 async fn auth_check_ready(state: tauri::State<'_, AuthApiState>) -> Result<ReadyResponse, String> {
   let response = state
     .client
-    .get(format!("{}/../ready", state.api_base_url))
+    .get(format!("{}/ready", api_public_origin(&state.api_base_url)))
     .send()
     .await
     .map_err(|err| err.to_string())?;
@@ -994,6 +1003,23 @@ fn ws_base_url(api_base_url: &str) -> String {
     .replace("/api/v1", "/ws")
 }
 
+fn api_public_origin(api_base_url: &str) -> String {
+  let trimmed = api_base_url.trim_end_matches('/');
+  if let Some(prefix) = trimmed.strip_suffix("/api/v1") {
+    prefix.to_string()
+  } else {
+    trimmed.to_string()
+  }
+}
+
+fn embedded_api_base_url() -> Option<&'static str> {
+  option_env!("VITE_API_BASE_URL").or(option_env!("COTTON_API_BASE_URL"))
+}
+
+fn embedded_ws_base_url() -> Option<&'static str> {
+  option_env!("VITE_WS_BASE_URL").or(option_env!("COTTON_WS_BASE_URL"))
+}
+
 fn normalize_profile(raw: &str) -> &'static str {
   match raw.trim().to_lowercase().as_str() {
     "development" | "dev" | "local" => "development",
@@ -1030,14 +1056,18 @@ fn default_api_base_url_for_profile(profile: &str) -> &'static str {
 }
 
 fn resolve_runtime_profile() -> String {
+  let from_runtime = env_value(&["COTTON_ENV_PROFILE", "VITE_COTTON_ENV_PROFILE", "APP_ENV"]);
+  let from_embed = option_env!("VITE_COTTON_ENV_PROFILE").map(str::to_string);
+  let fallback = if cfg!(debug_assertions) {
+    "development".to_string()
+  } else {
+    "production".to_string()
+  };
+
   normalize_profile(
-    &env_value(&["COTTON_ENV_PROFILE", "VITE_COTTON_ENV_PROFILE", "APP_ENV"]).unwrap_or_else(|| {
-      if cfg!(debug_assertions) {
-        "development".to_string()
-      } else {
-        "production".to_string()
-      }
-    }),
+    &(from_runtime
+      .or(from_embed)
+      .unwrap_or(fallback)),
   )
   .to_string()
 }
@@ -1052,15 +1082,20 @@ fn resolve_api_base_url(profile: &str) -> String {
   let vite_dynamic_key = format!("VITE_{profile_key}_API_BASE_URL");
   let default = default_api_base_url_for_profile(profile);
 
-  normalize_api_base_url(
-    &env_value(&[
-      "COTTON_API_BASE_URL",
-      "VITE_API_BASE_URL",
-      dynamic_key.as_str(),
-      vite_dynamic_key.as_str(),
-    ])
-    .unwrap_or_else(|| default.to_string()),
-  )
+  if let Some(value) = env_value(&[
+    "COTTON_API_BASE_URL",
+    "VITE_API_BASE_URL",
+    dynamic_key.as_str(),
+    vite_dynamic_key.as_str(),
+  ]) {
+    return normalize_api_base_url(&value);
+  }
+
+  if let Some(value) = embedded_api_base_url() {
+    return normalize_api_base_url(value);
+  }
+
+  normalize_api_base_url(&default.to_string())
 }
 
 fn resolve_ws_base_url(profile: &str, api_base_url: &str) -> String {
@@ -1072,13 +1107,20 @@ fn resolve_ws_base_url(profile: &str, api_base_url: &str) -> String {
   let dynamic_key = format!("COTTON_{profile_key}_WS_BASE_URL");
   let vite_dynamic_key = format!("VITE_{profile_key}_WS_BASE_URL");
 
-  env_value(&[
+  if let Some(value) = env_value(&[
     "COTTON_WS_BASE_URL",
     "VITE_WS_BASE_URL",
     dynamic_key.as_str(),
     vite_dynamic_key.as_str(),
-  ])
-  .unwrap_or_else(|| ws_base_url(api_base_url))
+  ]) {
+    return value.trim().to_string();
+  }
+
+  if let Some(value) = embedded_ws_base_url() {
+    return value.trim().to_string();
+  }
+
+  ws_base_url(api_base_url)
 }
 
 async fn emit_status(app: &tauri::AppHandle, status: &str, reason: Option<String>) {
@@ -1091,6 +1133,13 @@ async fn emit_status(app: &tauri::AppHandle, status: &str, reason: Option<String
   );
 }
 
+async fn stop_realtime_bridge(realtime_state: &RealtimeState) {
+  let mut guard = realtime_state.connection.lock().await;
+  if let Some(bridge) = guard.take() {
+    bridge.runner.abort();
+  }
+}
+
 #[tauri::command]
 async fn realtime_connect(
   app: tauri::AppHandle,
@@ -1098,50 +1147,74 @@ async fn realtime_connect(
   realtime_state: tauri::State<'_, RealtimeState>,
   token: String,
 ) -> Result<(), String> {
+  stop_realtime_bridge(&realtime_state).await;
+
   let ws_url = format!("{}?token={}", auth_state.ws_base_url, urlencoding::encode(token.trim()));
   emit_status(&app, "connecting", None).await;
 
   let (socket, _) = connect_async(&ws_url).await.map_err(|err| err.to_string())?;
   let (mut writer, mut reader) = socket.split();
   let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-  {
-    let mut guard = realtime_state.sender.lock().await;
-    *guard = Some(tx);
-  }
 
-  let app_writer = app.clone();
-  tauri::async_runtime::spawn(async move {
-    emit_status(&app_writer, "connected", None).await;
-    while let Some(payload) = rx.recv().await {
-      if writer.send(Message::Text(payload)).await.is_err() {
-        emit_status(&app_writer, "degraded", Some("send_failed".to_string())).await;
-        break;
+  let bridge_id = realtime_state.next_bridge_id.fetch_add(1, Ordering::Relaxed);
+  let app_loop = app.clone();
+  let cleanup_state: RealtimeState = (*realtime_state).clone();
+  let runner = tauri::async_runtime::spawn(async move {
+    emit_status(&app_loop, "connected", None).await;
+    loop {
+      tokio::select! {
+        outbound = rx.recv() => {
+          match outbound {
+            Some(payload) => {
+              if writer.send(Message::Text(payload.into())).await.is_err() {
+                emit_status(&app_loop, "degraded", Some("send_failed".to_string())).await;
+                break;
+              }
+            }
+            None => {
+              emit_status(&app_loop, "reconnecting", Some("channel_closed".to_string())).await;
+              break;
+            }
+          }
+        }
+        inbound = reader.next() => {
+          match inbound {
+            None => {
+              emit_status(&app_loop, "reconnecting", Some("stream_ended".to_string())).await;
+              break;
+            }
+            Some(Ok(Message::Text(text))) => {
+              let _ = app_loop.emit(REALTIME_EVENT_NAME, text.to_string());
+            }
+            Some(Ok(Message::Close(_))) => {
+              emit_status(&app_loop, "reconnecting", Some("closed".to_string())).await;
+              break;
+            }
+            Some(Ok(_)) => {}
+            Some(Err(err)) => {
+              emit_status(&app_loop, "degraded", Some(err.to_string())).await;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    let _ = writer.close().await;
+
+    let mut guard = cleanup_state.connection.lock().await;
+    if let Some(active) = guard.as_ref() {
+      if active.id == bridge_id {
+        *guard = None;
       }
     }
   });
 
-  let app_reader = app.clone();
-  let realtime_state_reader = realtime_state.sender.clone();
-  tauri::async_runtime::spawn(async move {
-    while let Some(next) = reader.next().await {
-      match next {
-        Ok(Message::Text(text)) => {
-          let _ = app_reader.emit(REALTIME_EVENT_NAME, text);
-        }
-        Ok(Message::Close(_)) => {
-          emit_status(&app_reader, "reconnecting", Some("closed".to_string())).await;
-          break;
-        }
-        Ok(_) => {}
-        Err(err) => {
-          emit_status(&app_reader, "degraded", Some(err.to_string())).await;
-          break;
-        }
-      }
-    }
-
-    let mut guard = realtime_state_reader.lock().await;
-    *guard = None;
+  let mut guard = realtime_state.connection.lock().await;
+  *guard = Some(RealtimeBridge {
+    id: bridge_id,
+    outbound: tx,
+    runner,
   });
 
   Ok(())
@@ -1149,15 +1222,17 @@ async fn realtime_connect(
 
 #[tauri::command]
 async fn realtime_send(realtime_state: tauri::State<'_, RealtimeState>, payload: String) -> Result<(), String> {
-  let guard = realtime_state.sender.lock().await;
-  let sender = guard.as_ref().ok_or_else(|| "realtime is not connected".to_string())?;
-  sender.send(payload).map_err(|_| "realtime send failed".to_string())
+  let guard = realtime_state.connection.lock().await;
+  let bridge = guard.as_ref().ok_or_else(|| "realtime is not connected".to_string())?;
+  bridge
+    .outbound
+    .send(payload)
+    .map_err(|_| "realtime send failed".to_string())
 }
 
 #[tauri::command]
 async fn realtime_disconnect(realtime_state: tauri::State<'_, RealtimeState>) -> Result<(), String> {
-  let mut guard = realtime_state.sender.lock().await;
-  *guard = None;
+  stop_realtime_bridge(&realtime_state).await;
   Ok(())
 }
 
@@ -1187,7 +1262,8 @@ pub fn run() {
   tauri::Builder::default()
     .manage(auth_state)
     .manage(RealtimeState {
-      sender: Arc::new(Mutex::new(None)),
+      next_bridge_id: Arc::new(AtomicU64::new(0)),
+      connection: Arc::new(Mutex::new(None)),
     })
     .manage(AppRuntimeState {
       snapshot: Arc::new(Mutex::new(initial_snapshot)),
@@ -1284,5 +1360,17 @@ mod tests {
   fn invalid_snapshot_falls_back_to_empty_object() {
     let migrated = migrate_snapshot_value(serde_json::json!(["unexpected"]));
     assert_eq!(migrated, serde_json::json!({}));
+  }
+
+  #[test]
+  fn api_public_origin_strips_versioned_path() {
+    assert_eq!(
+      api_public_origin("http://127.0.0.1:8008/api/v1"),
+      "http://127.0.0.1:8008"
+    );
+    assert_eq!(
+      api_public_origin("https://example.com/api/v1/"),
+      "https://example.com"
+    );
   }
 }

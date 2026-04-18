@@ -27,11 +27,10 @@ function classifyRealtimeStatus(
   }
   if (
     normalizedReason.includes("401") ||
-    normalizedReason.includes("403") ||
+    (normalizedReason.includes("403") && (normalizedReason.includes("token") || normalizedReason.includes("jwt"))) ||
     normalizedReason.includes("unauthorized") ||
-    normalizedReason.includes("forbidden") ||
-    normalizedReason.includes("jwt") ||
-    normalizedReason.includes("token")
+    (normalizedReason.includes("jwt") && normalizedReason.includes("invalid")) ||
+    (normalizedReason.includes("token") && (normalizedReason.includes("invalid") || normalizedReason.includes("expired")))
   ) {
     return "auth_expired" as const;
   }
@@ -110,21 +109,26 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
   return {
     connectRealtime: () => {
       const { token, ws } = get();
+      console.log("[Realtime] connectRealtime called, token:", !!token, "ws:", !!ws);
       if (!token || ws) return;
 
       clearReconnectTimer();
       set({ networkStatus: navigator.onLine ? "connecting" : "offline" });
       set({ ws: { readyState: 0 } });
+      console.log("[Realtime] Calling tauriRealtime.connect...");
       void tauriRealtime.connect(
         token,
         (message) => {
+          console.log("[Realtime] Received message:", message.substring(0, 100));
           const payload = parseRealtimeEvent(message);
           if (payload) {
             get().applyRealtimeEvent(payload);
           }
         },
         (status) => {
+          console.log("[Realtime] Status update:", status);
           const classifiedStatus = classifyRealtimeStatus(status.status, status.reason);
+          console.log("[Realtime] Classified as:", classifiedStatus);
           if (status.status === "connected") {
             reconnectAttempt = 0;
             clearReconnectTimer();
@@ -177,8 +181,10 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           set({ ws: null, networkStatus: classifiedStatus });
         },
       ).catch((error) => {
+        console.error("[Realtime] Connect error:", error);
         const reason = error instanceof Error ? error.message : String(error);
         const classifiedStatus = classifyRealtimeStatus("degraded", reason);
+        console.log("[Realtime] Error classified as:", classifiedStatus);
         set({ ws: null, networkStatus: classifiedStatus });
         scheduleReconnect(reason);
       });

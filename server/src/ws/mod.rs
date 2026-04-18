@@ -64,7 +64,9 @@ async fn ws_handler(
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
 
-    ws.on_upgrade(move |socket| handle_socket(socket, state, user_id))
+    ws.max_frame_size(state.config.ws_max_frame_size)
+        .max_message_size(state.config.ws_max_message_size)
+        .on_upgrade(move |socket| handle_socket(socket, state, user_id))
 }
 
 fn origin_allowed(state: &AppState, headers: &HeaderMap) -> bool {
@@ -72,17 +74,26 @@ fn origin_allowed(state: &AppState, headers: &HeaderMap) -> bool {
         return true;
     }
 
-    headers
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok())
-        .map(|origin| {
+    // If no Origin header is present (e.g., from native apps), allow if desktop origins are configured
+    let origin_header = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok());
+    
+    match origin_header {
+        Some(origin) => {
             state
                 .config
                 .ws_allowed_origins
                 .iter()
                 .any(|allowed| allowed == origin)
-        })
-        .unwrap_or(false)
+        }
+        None => {
+            // Allow connections without Origin header if any desktop origin is in the allowed list
+            state
+                .config
+                .ws_allowed_origins
+                .iter()
+                .any(|allowed| allowed.starts_with("tauri://") || allowed.starts_with("http://tauri."))
+        }
+    }
 }
 
 pub(crate) async fn presence_recipient_ids(state: &AppState, user_id: Uuid) -> anyhow::Result<Vec<Uuid>> {

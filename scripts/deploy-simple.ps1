@@ -173,17 +173,38 @@ services:
 
 compose_storage_override = '''
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: cotton-simple-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cotton
+      POSTGRES_USER: cotton
+      POSTGRES_PASSWORD: cotton_secure_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cotton"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
   redis:
     image: redis:7-alpine
     container_name: cotton-simple-redis
     restart: unless-stopped
   backend:
+    depends_on:
+      - db
+      - redis
     environment:
+      DATABASE_URL: postgresql://cotton:cotton_secure_password@db:5432/cotton
       REDIS_URL: redis://redis:6379/
       UPLOAD_DIR: /data/uploads
-      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://localhost:1420"
+      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://localhost:1420,tauri://localhost,https://tauri.localhost"
     volumes:
       - /opt/cotton-server/uploads:/data/uploads
+volumes:
+  postgres-data:
 '''.strip()
 
 commands = [
@@ -242,7 +263,7 @@ deploy_commands = [
     "curl -I http://127.0.0.1:7880/ || true",
     "echo",
     "echo === Frontend ===",
-    "curl -I http://127.0.0.1:4174/ || true",
+    "curl -I http://127.0.0.1:3000/ || true",
     "rm -f /root/server-upload.tar.gz /root/web-client-dist-upload.tar.gz",
 ]
 

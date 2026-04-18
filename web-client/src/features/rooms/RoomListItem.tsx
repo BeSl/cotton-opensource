@@ -23,14 +23,14 @@ export function RoomListItem({ room, active, preview, timeLabel, unreadCount, ha
   return (
     <button type="button" className={`${styles.item} ${active ? styles.itemActive : ""} ${hasUnread ? styles.itemUnread : ""}`} onClick={onClick}>
       <div className={styles.avatar}>
-        <SafeImage className={styles.avatarImage} src={avatarUrl ?? undefined} alt={room.name} fallback={initials(room.name)} />
-        {room.is_direct ? <span className={`${styles.presenceDot} ${presence === "online" ? styles.presenceOnline : styles.presenceOffline}`} /> : null}
+        <SafeImage src={avatarUrl ?? undefined} alt={room.name} fallback={initials(room.name)} />
+        {room.is_direct && <span className={`${styles.presenceDot} ${presence === "online" ? styles.presenceOnline : styles.presenceOffline}`} />}
       </div>
       <div className={styles.body}>
         <div className={styles.row}>
           <div className={styles.name}>
-            {room.room_kind === "server_text" ? <HashtagIcon width={12} height={12} /> : null}
-            {isVoice ? <VolumeIcon width={12} height={12} /> : null}
+            {room.room_kind === "server_text" && <HashtagIcon width={12} height={12} />}
+            {isVoice && <VolumeIcon width={12} height={12} />}
             <span>{room.name}</span>
           </div>
         </div>
@@ -38,7 +38,7 @@ export function RoomListItem({ room, active, preview, timeLabel, unreadCount, ha
       </div>
       <div className={styles.meta}>
         <div className={styles.time}>{timeLabel}</div>
-        {unreadCount > 0 ? <div className={styles.badge}>{unreadCount}</div> : null}
+        {unreadCount > 0 && <div className={styles.badge}>{unreadCount}</div>}
       </div>
     </button>
   );
