@@ -232,6 +232,19 @@ export function mapMessageToUiMessage(
         ? "image"
         : "text";
 
+  const reactions = (message.reactions ?? [])
+    .map((reaction) => ({
+      emoji: reaction.emoji,
+      count: reaction.count,
+      reactedByViewer: Boolean(reaction.reacted_by_viewer),
+    }))
+    .filter((reaction) => reaction.count > 0)
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      if (a.reactedByViewer !== b.reactedByViewer) return Number(b.reactedByViewer) - Number(a.reactedByViewer);
+      return a.emoji.localeCompare(b.emoji);
+    });
+
   return {
     id: message.id,
     chatId: message.room_id,
@@ -248,13 +261,7 @@ export function mapMessageToUiMessage(
     isEdited: Boolean(message.updated_at && message.updated_at !== message.created_at),
     isDeleted: Boolean(message.deleted_at),
     deliveryState: null,
-    reactions: (message.reactions ?? [])
-      .map((reaction) => ({
-        emoji: reaction.emoji,
-        count: reaction.count,
-        reactedByViewer: Boolean(reaction.reacted_by_viewer),
-      }))
-      .filter((reaction) => reaction.count > 0),
+    reactions,
     replyTo: message.reply_to
       ? {
           id: message.reply_to.id,

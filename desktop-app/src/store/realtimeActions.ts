@@ -88,6 +88,21 @@ function extractMentions(text: string, currentUser: { username: string; displayN
   });
 }
 
+function sortReactions(
+  reactions: Array<{ emoji: string; count: number; reactedByViewer: boolean }>,
+  selfEmoji: string | null,
+) {
+  return [...reactions].sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    if (a.reactedByViewer !== b.reactedByViewer) return Number(b.reactedByViewer) - Number(a.reactedByViewer);
+    if (selfEmoji) {
+      if (a.emoji === selfEmoji) return -1;
+      if (b.emoji === selfEmoji) return 1;
+    }
+    return a.emoji.localeCompare(b.emoji);
+  });
+}
+
 export function createRealtimeActions({ set, get }: ChatActionContext): ChatActionSlice<"connectRealtime" | "disconnectRealtime" | "applyRealtimeEvent"> {
   let reconnectAttempt = 0;
   let reconnectTimer: number | null = null;
@@ -588,7 +603,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
               } else {
                 next.push({ emoji: reaction.emoji, count, reactedByViewer });
               }
-              return { ...message, reactions: next.sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji)) };
+              return { ...message, reactions: sortReactions(next, reaction.emoji) };
             }),
           },
         }));

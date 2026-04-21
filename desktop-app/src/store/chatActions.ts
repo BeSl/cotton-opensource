@@ -40,6 +40,21 @@ function inferAttachmentKind(file: File, isVoiceNote: boolean) {
   return "file" as const;
 }
 
+function sortReactions(
+  reactions: NonNullable<UiMessage["reactions"]>,
+  selfEmoji: string | null,
+) {
+  return [...reactions].sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    if (a.reactedByViewer !== b.reactedByViewer) return Number(b.reactedByViewer) - Number(a.reactedByViewer);
+    if (selfEmoji) {
+      if (a.emoji === selfEmoji) return -1;
+      if (b.emoji === selfEmoji) return 1;
+    }
+    return a.emoji.localeCompare(b.emoji);
+  });
+}
+
 export function createChatActions({ set, get }: ChatActionContext): ChatActionSlice<
   | "selectChat"
   | "setSearchQuery"
@@ -552,13 +567,13 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
           if (nextCount <= 0) {
             if (index >= 0) next.splice(index, 1);
-            return next;
+            return sortReactions(next, emoji);
           }
 
           const nextReaction = { emoji, count: nextCount, reactedByViewer: nextViewer };
           if (index >= 0) next[index] = nextReaction;
           else next.push(nextReaction);
-          return next.sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji));
+          return sortReactions(next, emoji);
         });
       };
 
