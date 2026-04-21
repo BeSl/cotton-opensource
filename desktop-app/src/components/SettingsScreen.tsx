@@ -1,8 +1,10 @@
 import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 import { 
   ArrowLeft, 
   Camera, 
   Check, 
+  Code2,
   Globe, 
   LogOut, 
   Palette, 
@@ -12,12 +14,12 @@ import {
   UserRound,
   Bell
 } from "lucide-react";
-import { useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
+import { getJobQueueSnapshot } from "../services/jobQueue";
 import { Avatar } from "./Avatar";
 import type { BackendUserSessionSummary, CurrentUser, Language, ThemeMode } from "../types/chat";
 
-type Section = "profile" | "appearance" | "account";
+type Section = "profile" | "appearance" | "account" | "dev";
 const APP_VERSION = "v1.0.0";
 
 function ProfileEditor({
@@ -214,6 +216,20 @@ function ProfileEditor({
   );
 }
 
+function QueueStatCard({ label, queued, active, completed, failed }: { label: string; queued: number; active: number; completed: number; failed: number }) {
+  return (
+    <div className="rounded-2xl border border-[var(--panel-border)] bg-[var(--window-bg)]/60 p-4">
+      <div className="text-sm font-semibold text-[var(--text-strong)]">{label}</div>
+      <div className="mt-3 grid grid-cols-2 gap-3 text-sm text-[var(--text-muted)]">
+        <div>Queued: {queued}</div>
+        <div>Active: {active}</div>
+        <div>Done: {completed}</div>
+        <div>Failed: {failed}</div>
+      </div>
+    </div>
+  );
+}
+
 export function SettingsScreen({
   isOpen,
   currentUser,
@@ -256,7 +272,27 @@ export function SettingsScreen({
   onUploadAvatar: (file: File) => void;
 }) {
   const [activeSection, setActiveSection] = useState<Section>("profile");
+  const [queueSnapshot, setQueueSnapshot] = useState(getJobQueueSnapshot());
   const { t } = useI18n();
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+
+    const update = () => setQueueSnapshot(getJobQueueSnapshot());
+    update();
+    const timer = window.setInterval(update, 500);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.shiftKey && event.altKey && event.code === "KeyD") {
+        setActiveSection("dev");
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   if (!isOpen) {
     return null;
@@ -320,6 +356,9 @@ export function SettingsScreen({
               { id: "profile", label: t("profile.profile"), icon: UserRound, description: "Personal information" },
               { id: "appearance", label: t("profile.theme"), icon: Palette, description: "Theme and language" },
               { id: "account", label: t("profile.account"), icon: Settings2, description: "Account settings" },
+              ...(import.meta.env.DEV
+                ? [{ id: "dev", label: "Dev tools", icon: Code2, description: "Queue stats and diagnostics" }]
+                : []),
             ].map((item, index) => {
               const Icon = item.icon;
               const active = activeSection === item.id;
@@ -452,7 +491,7 @@ export function SettingsScreen({
               </motion.div>
           )}
 
-{activeSection === "account" && (
+          {activeSection === "account" && (
             <motion.div 
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
@@ -662,6 +701,41 @@ export function SettingsScreen({
                 <LogOut size={18} />
                 {t("profile.signOut")}
               </motion.button>
+            </motion.div>
+          )}
+
+          {activeSection === "dev" && import.meta.env.DEV && (
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="mx-auto max-w-2xl space-y-6"
+            >
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 }}
+                className="rounded-[32px] border border-[var(--panel-border)] bg-gradient-to-br from-[var(--chat-surface-bg)] to-[var(--window-bg)] p-8 shadow-lg"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br from-[#8fb0ff] to-[#7698ef] text-white shadow-lg shadow-[#8fb0ff]/30">
+                    <Code2 size={22} />
+                  </div>
+                  <div>
+                    <div className="text-xl font-bold text-[var(--text-strong)]">Queue diagnostics</div>
+                    <div className="text-sm text-[var(--text-muted)]">Hidden dev view for side-effect channels</div>
+                  </div>
+                </div>
+                <div className="mt-6 grid gap-4 md:grid-cols-3">
+                  <QueueStatCard label="Writes" {...queueSnapshot.writes} />
+                  <QueueStatCard label="Receipts" {...queueSnapshot.receipts} />
+                  <QueueStatCard label="Profile" {...queueSnapshot.profile} />
+                </div>
+                <div className="mt-6 rounded-2xl border border-[var(--panel-border)] bg-[var(--window-bg)]/50 px-5 py-4 text-sm text-[var(--text-muted)]">
+                  Shortcut: <span className="font-semibold text-[var(--text-strong)]">Shift + Alt + D</span>
+                </div>
+              </motion.div>
             </motion.div>
           )}
 

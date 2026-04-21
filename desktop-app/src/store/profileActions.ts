@@ -1,6 +1,7 @@
 import { mapUserToCurrentUser, mapUserToProfileUser } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
+import { enqueueProfile } from "../services/jobQueue";
 import { tauriBackend } from "../services/tauriBackend";
 import { tauriUpload } from "../services/tauriUpload";
 import type { ChatActionContext, ChatActionSlice } from "./types";
@@ -46,7 +47,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
         });
 
         try {
-          const user = await tauriBackend.getUserById(token, chatContact.id);
+          const user = await enqueueProfile(`load-profile:${chatContact.id}`, () => tauriBackend.getUserById(token, chatContact.id));
           if (requestId !== profileRequestId) return;
           set({
             isSettingsOpen: false,
@@ -92,7 +93,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
       });
 
       try {
-        const user = await tauriBackend.getUserById(token, userId);
+        const user = await enqueueProfile(`load-profile:${userId}`, () => tauriBackend.getUserById(token, userId));
         if (requestId !== profileRequestId) return;
         set({
           isSettingsOpen: false,
@@ -115,11 +116,13 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
 
       set({ isProfileSaving: true, authError: null });
       try {
-        const user = await tauriBackend.updateCurrentUser(token, {
-          display_name: payload.displayName.trim() || null,
-          bio: payload.bio.trim() || null,
-          accent_color: payload.accentColor.trim() || null,
-        });
+        const user = await enqueueProfile("update-current-user", () =>
+          tauriBackend.updateCurrentUser(token, {
+            display_name: payload.displayName.trim() || null,
+            bio: payload.bio.trim() || null,
+            accent_color: payload.accentColor.trim() || null,
+          }),
+        );
         const currentPreviewUrl = get().currentUser?.avatarPreviewUrl ?? null;
         const previousAvatarUrl = get().currentUser?.avatarUrl ?? null;
         const mappedCurrentUser = mapUserToCurrentUser(user, backend.resolveMediaUrl);
@@ -166,7 +169,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
 
       set({ isProfileSaving: true, authError: null });
       try {
-        const user = await tauriUpload.uploadAvatar(token, file);
+        const user = await enqueueProfile("upload-avatar", () => tauriUpload.uploadAvatar(token, file));
         set({
           currentUser: {
             ...mapUserToCurrentUser(user, backend.resolveMediaUrl),

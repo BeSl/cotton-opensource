@@ -1,6 +1,7 @@
 import { getChatSubtitleFromMessage, getChatSubtitleFromSummary, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { parseRealtimeEvent } from "@cotton/chat-core/realtime";
 import { backend, fetchPresenceSnapshot } from "../services/backend";
+import { enqueueReceipt } from "../services/jobQueue";
 import { tauriBackend } from "../services/tauriBackend";
 import { tauriRealtime } from "../services/tauriRealtime";
 import { applyPresenceToChats, buildChats, mergeRoom } from "./state";
@@ -313,8 +314,13 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           })(),
         }));
         if (mapped.author === "contact" && isActiveChat && token) {
-          void tauriBackend.markMessagesDelivered(token, mapped.chatId, [mapped.id]).catch(() => undefined);
-          void tauriBackend.markMessagesRead(token, mapped.chatId, [mapped.id]).catch(() => undefined);
+          void enqueueReceipt(`mark-message-read:${mapped.chatId}:${mapped.id}`, () =>
+              Promise.all([
+                tauriBackend.markMessagesDelivered(token, mapped.chatId, [mapped.id]),
+                tauriBackend.markMessagesRead(token, mapped.chatId, [mapped.id]),
+              ]),
+            )
+            .catch(() => undefined);
         }
 
         if (mapped.author === "contact" && !isActiveChat) {

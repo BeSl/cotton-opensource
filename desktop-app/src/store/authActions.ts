@@ -2,6 +2,7 @@ import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { mapMessageToUiMessage, mapUserToCurrentUser } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend, fetchPresenceSnapshot } from "../services/backend";
+import { enqueueReceipt } from "../services/jobQueue";
 import { tauriBackend } from "../services/tauriBackend";
 import { tauriAuth } from "../services/tauriAuth";
 import { applyPresenceToChats, buildChats, indexRooms, initialChatState } from "./state";
@@ -94,8 +95,15 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         void get().loadSessions();
 
         if (selectedChatId && unreadMessageIds.length > 0) {
-          void tauriBackend.markMessagesDelivered(token, selectedChatId, unreadMessageIds).catch(() => undefined);
-          void tauriBackend.markMessagesRead(token, selectedChatId, unreadMessageIds).catch(() => undefined);
+          const authToken = token as string;
+          const chatId = selectedChatId as string;
+          void enqueueReceipt(`mark-initial-read:${chatId}`, () =>
+              Promise.all([
+                tauriBackend.markMessagesDelivered(authToken, chatId, unreadMessageIds),
+                tauriBackend.markMessagesRead(authToken, chatId, unreadMessageIds),
+              ]),
+            )
+            .catch(() => undefined);
           set((state) => ({
             chats: state.chats.map((chat) => (chat.id === selectedChatId ? { ...chat, unreadCount: 0 } : chat)),
           }));

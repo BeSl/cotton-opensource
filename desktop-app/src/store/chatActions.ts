@@ -3,6 +3,7 @@ import { createIdempotencyKey, getChatSubtitleFromMessage, mapMessageToUiMessage
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
 import { addMessageReaction, removeMessageReaction } from "../services/backend";
+import { enqueueReceipt, enqueueWrite } from "../services/jobQueue";
 import { tauriBackend } from "../services/tauriBackend";
 import { tauriRealtime } from "../services/tauriRealtime";
 import { tauriUpload } from "../services/tauriUpload";
@@ -321,8 +322,13 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
         const pendingIds = getPendingReceiptMessageIds(messages, currentUser.id);
         if (pendingIds.length > 0) {
-          void tauriBackend.markMessagesDelivered(token, resolvedChatId, pendingIds).catch(() => undefined);
-          void tauriBackend.markMessagesRead(token, resolvedChatId, pendingIds).catch(() => undefined);
+          void enqueueReceipt(`mark-selected-chat-read:${resolvedChatId}`, () =>
+              Promise.all([
+                tauriBackend.markMessagesDelivered(token, resolvedChatId, pendingIds),
+                tauriBackend.markMessagesRead(token, resolvedChatId, pendingIds),
+              ]),
+            )
+            .catch(() => undefined);
         }
       } catch (error) {
         if (requestId !== selectChatRequestId) return;
@@ -449,7 +455,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       }));
 
       try {
-        await sendQueuedMessage(clientId);
+        await enqueueWrite(`send-message:${clientId}`, () => sendQueuedMessage(clientId));
       } finally {
         set({ isSending: false, composerUploadProgress: {} });
       }
@@ -461,7 +467,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
       for (const entry of pendingOutgoingMessages) {
         if (entry.status === "sending") continue;
-        await sendQueuedMessage(entry.clientId);
+        await enqueueWrite(`send-message:${entry.clientId}`, () => sendQueuedMessage(entry.clientId));
       }
     },
 
@@ -470,7 +476,9 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token || !selectedChatId || !currentUser) return;
 
       try {
-        const nextMessage = await tauriBackend.updateMessage(token, selectedChatId, messageId, { content: content.trim() });
+        const nextMessage = await enqueueWrite(`update-message:${selectedChatId}:${messageId}`, () =>
+          tauriBackend.updateMessage(token, selectedChatId, messageId, { content: content.trim() }),
+        );
         const mapped = mapMessageToUiMessage(nextMessage, currentUser.id, backend.resolveMediaUrl);
         set((state) => ({
           messagesByChatId: {
@@ -505,7 +513,9 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token || !selectedChatId) return;
 
       try {
-        await tauriBackend.deleteMessage(token, selectedChatId, messageId);
+        await enqueueWrite(`delete-message:${selectedChatId}:${messageId}`, () =>
+          tauriBackend.deleteMessage(token, selectedChatId, messageId),
+        );
         set((state) => ({
           messagesByChatId: {
             ...state.messagesByChatId,
@@ -582,9 +592,13 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
       try {
         if (isAlreadyReacted) {
-          await removeMessageReaction(token, selectedChatId, messageId, emoji);
+          await enqueueWrite(`remove-reaction:${selectedChatId}:${messageId}:${emoji}`, () =>
+            removeMessageReaction(token, selectedChatId, messageId, emoji),
+          );
         } else {
-          await addMessageReaction(token, selectedChatId, messageId, emoji);
+          await enqueueWrite(`add-reaction:${selectedChatId}:${messageId}:${emoji}`, () =>
+            addMessageReaction(token, selectedChatId, messageId, emoji),
+          );
         }
         set({ chatError: null });
       } catch (error) {
@@ -604,7 +618,9 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        const room = await tauriBackend.createDirectRoom(token, userId, createIdempotencyKey(`room:direct:${userId}`));
+        const room = await enqueueWrite(`create-direct-room:${userId}`, () =>
+          tauriBackend.createDirectRoom(token, userId, createIdempotencyKey(`room:direct:${userId}`)),
+        );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
@@ -632,17 +648,19 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const idempotencyKey = createIdempotencyKey(
           `room:create:group:${name.trim()}:${topic.trim()}:${memberIds.slice().sort().join(",")}:${iconUrl?.trim() ?? ""}`,
         );
-        const room = await tauriBackend.createRoom(
-          token,
-          {
-            name: name.trim(),
-            topic: topic.trim() || undefined,
-            is_direct: false,
-            member_ids: memberIds,
-            room_kind: "group",
-            icon_url: iconUrl?.trim() || undefined,
-          },
-          idempotencyKey,
+        const room = await enqueueWrite(`create-group-room:${name.trim()}`, () =>
+          tauriBackend.createRoom(
+            token,
+            {
+              name: name.trim(),
+              topic: topic.trim() || undefined,
+              is_direct: false,
+              member_ids: memberIds,
+              room_kind: "group",
+              icon_url: iconUrl?.trim() || undefined,
+            },
+            idempotencyKey,
+          ),
         );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
@@ -671,17 +689,19 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
         const idempotencyKey = createIdempotencyKey(
           `room:create:server:${name.trim()}:${topic.trim()}:${memberIds.slice().sort().join(",")}:${iconUrl?.trim() ?? ""}`,
         );
-        const room = await tauriBackend.createRoom(
-          token,
-          {
-            name: name.trim(),
-            topic: topic.trim() || undefined,
-            is_direct: false,
-            member_ids: memberIds,
-            room_kind: "server",
-            icon_url: iconUrl?.trim() || undefined,
-          },
-          idempotencyKey,
+        const room = await enqueueWrite(`create-server-room:${name.trim()}`, () =>
+          tauriBackend.createRoom(
+            token,
+            {
+              name: name.trim(),
+              topic: topic.trim() || undefined,
+              is_direct: false,
+              member_ids: memberIds,
+              room_kind: "server",
+              icon_url: iconUrl?.trim() || undefined,
+            },
+            idempotencyKey,
+          ),
         );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
@@ -707,14 +727,16 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        const room = await tauriBackend.updateRoom(
-          token,
-          roomId,
-          {
-            name: payload.name.trim(),
-            topic: payload.topic.trim() || undefined,
-          },
-          createIdempotencyKey(`room:update:${roomId}`),
+        const room = await enqueueWrite(`update-room:${roomId}`, () =>
+          tauriBackend.updateRoom(
+            token,
+            roomId,
+            {
+              name: payload.name.trim(),
+              topic: payload.topic.trim() || undefined,
+            },
+            createIdempotencyKey(`room:update:${roomId}`),
+          ),
         );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
@@ -738,7 +760,9 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        const room = await tauriBackend.addRoomMembers(token, roomId, memberIds, createIdempotencyKey(`room:add-members:${roomId}`));
+        const room = await enqueueWrite(`add-room-members:${roomId}`, () =>
+          tauriBackend.addRoomMembers(token, roomId, memberIds, createIdempotencyKey(`room:add-members:${roomId}`)),
+        );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
@@ -761,7 +785,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
-        await tauriBackend.deleteRoom(token, roomId);
+        await enqueueWrite(`delete-room:${roomId}`, () => tauriBackend.deleteRoom(token, roomId));
         set((state) => {
           const nextRoomsById = { ...state.roomsById };
           delete nextRoomsById[roomId];
@@ -807,7 +831,9 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       }
 
       try {
-        const room = await tauriBackend.setRoomPinned(token, roomId, pinned);
+        const room = await enqueueWrite(`set-room-pinned:${roomId}:${pinned}`, () =>
+          tauriBackend.setRoomPinned(token, roomId, pinned),
+        );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
           roomsById,
@@ -992,8 +1018,13 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           ?.filter((message) => message.author === "contact")
           .map((message) => message.id) ?? [];
         if (unread.length > 0) {
-          void tauriBackend.markMessagesDelivered(token, notification.chatId, unread).catch(() => undefined);
-          void tauriBackend.markMessagesRead(token, notification.chatId, unread).catch(() => undefined);
+          void enqueueReceipt(`mark-notification-read:${notification.chatId}`, () =>
+              Promise.all([
+                tauriBackend.markMessagesDelivered(token, notification.chatId as string, unread),
+                tauriBackend.markMessagesRead(token, notification.chatId as string, unread),
+              ]),
+            )
+            .catch(() => undefined);
         }
       }
 
@@ -1042,8 +1073,10 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           ?.filter((message) => message.author === "contact")
           .map((message) => message.id) ?? [];
         if (unread.length > 0) {
-          void tauriBackend.markMessagesDelivered(token, chatId, unread).catch(() => undefined);
-          void tauriBackend.markMessagesRead(token, chatId, unread).catch(() => undefined);
+          void enqueueReceipt(`mark-chat-read:${chatId}`, () =>
+              Promise.all([tauriBackend.markMessagesDelivered(token, chatId, unread), tauriBackend.markMessagesRead(token, chatId, unread)]),
+            )
+            .catch(() => undefined);
           set((state) => ({
             chats: state.chats.map((chat) => (chat.id === chatId ? { ...chat, unreadCount: 0 } : chat)),
           }));
