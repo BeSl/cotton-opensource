@@ -1421,9 +1421,9 @@ async fn delete_message(
 async fn publish_reaction_event(
     state: &AppState,
     room_id: Uuid,
+    member_ids: Vec<Uuid>,
     event: MessageReactionEvent,
 ) -> Result<()> {
-    let member_ids = room_member_ids(state, room_id).await?;
     state
         .realtime_bus
         .publish_durable(&WsEvent {
@@ -1490,7 +1490,8 @@ async fn add_reaction(
         created_at: Utc::now(),
     };
 
-    publish_reaction_event(&state, room_id, event.clone()).await?;
+    let member_ids = room_member_ids(&state, room_id).await?;
+    publish_reaction_event(&state, room_id, member_ids, event.clone()).await?;
     Ok(Json(event))
 }
 
@@ -1527,7 +1528,8 @@ async fn remove_reaction(
         created_at: Utc::now(),
     };
 
-    publish_reaction_event(&state, room_id, event.clone()).await?;
+    let member_ids = room_member_ids(&state, room_id).await?;
+    publish_reaction_event(&state, room_id, member_ids, event.clone()).await?;
     Ok(Json(event))
 }
 

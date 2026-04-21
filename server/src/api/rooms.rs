@@ -148,16 +148,145 @@ async fn fetch_room_participants(
     .await?)
 }
 
+#[derive(sqlx::FromRow)]
+struct RoomEventRow {
+    id: Uuid,
+    name: String,
+    topic: Option<String>,
+    creator_id: Uuid,
+    is_direct: bool,
+    room_kind: String,
+    server_id: Option<Uuid>,
+    position: i32,
+    icon_url: Option<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+    unread_count: i64,
+    pinned_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_read_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_message_id: Option<Uuid>,
+    last_message_content: Option<String>,
+    last_message_type: Option<String>,
+    last_message_attachments: Option<serde_json::Value>,
+    last_message_created_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_message_sender_id: Option<Uuid>,
+    direct_user_id: Option<Uuid>,
+    direct_username: Option<String>,
+    direct_display_name: Option<String>,
+    direct_avatar_url: Option<String>,
+}
+
 async fn fetch_room_summary_for_user(
     state: &AppState,
     user_id: Uuid,
     room_id: Uuid,
 ) -> Result<RoomSummary> {
-    let mut room = fetch_room_summaries(state, user_id, None)
-        .await?
-        .into_iter()
-        .find(|room| room.id == room_id)
-        .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
+    let row = sqlx::query_as::<_, RoomEventRow>(
+        r#"
+        SELECT
+            r.id,
+            r.name,
+            r.topic,
+            r.creator_id,
+            r.is_direct,
+            r.room_kind,
+            r.server_id,
+            r.position,
+            r.icon_url,
+            r.created_at,
+            r.updated_at,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr_unread
+                INNER JOIN messages unread ON unread.id = mr_unread.message_id
+                WHERE (
+                    unread.room_id = r.id
+                    OR (r.room_kind = 'server' AND unread.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
+                )
+                  AND mr_unread.user_id = rm.user_id
+                  AND unread.sender_id <> rm.user_id
+                  AND mr_unread.read_at IS NULL
+            ), 0) AS unread_count,
+            rm.pinned_at,
+            rm.last_read_at,
+            lm.id AS last_message_id,
+            lm.content AS last_message_content,
+            lm.message_type AS last_message_type,
+            lm.attachments AS last_message_attachments,
+            lm.created_at AS last_message_created_at,
+            lm.sender_id AS last_message_sender_id,
+            du.id AS direct_user_id,
+            du.username AS direct_username,
+            du.display_name AS direct_display_name,
+            du.avatar_url AS direct_avatar_url
+        FROM rooms r
+        INNER JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = $1
+        LEFT JOIN LATERAL (
+            SELECT
+                m.id,
+                m.content,
+                m.message_type,
+                m.attachments,
+                m.created_at,
+                m.sender_id
+            FROM messages m
+            WHERE
+                m.room_id = r.id
+                OR (r.room_kind = 'server' AND m.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT 1
+        ) lm ON TRUE
+        LEFT JOIN room_members rm_other ON rm_other.room_id = r.id AND rm_other.user_id <> $1 AND r.is_direct = TRUE
+        LEFT JOIN users du ON du.id = rm_other.user_id
+        WHERE r.id = $2
+        "#,
+    )
+    .bind(user_id)
+    .bind(room_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
+
+    let mut room = RoomSummary {
+        id: row.id,
+        name: row
+            .direct_display_name
+            .clone()
+            .or(row.direct_username.clone())
+            .unwrap_or(row.name),
+        topic: row.topic,
+        creator_id: row.creator_id,
+        is_direct: row.is_direct,
+        room_kind: row.room_kind,
+        server_id: row.server_id,
+        position: row.position,
+        icon_url: row.icon_url,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        direct_user: row.direct_user_id.map(|id| RoomMemberProfile {
+            id,
+            username: row.direct_username.unwrap_or_default(),
+            display_name: row.direct_display_name,
+            avatar_url: row.direct_avatar_url,
+        }),
+        participants: Vec::new(),
+        unread_count: row.unread_count,
+        is_pinned: row.pinned_at.is_some(),
+        pinned_at: row.pinned_at,
+        last_read_at: row.last_read_at,
+        last_message: row.last_message_id.map(|id| MessageSummary {
+            id,
+            content: row.last_message_content.unwrap_or_default(),
+            message_type: row.last_message_type,
+            attachments: row
+                .last_message_attachments
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or_default(),
+            created_at: row.last_message_created_at.unwrap_or(row.updated_at),
+            sender_id: row.last_message_sender_id.unwrap_or(row.creator_id),
+            sender_display_name: None,
+        }),
+    };
     room.participants = fetch_room_participants(state, room_id).await?;
     Ok(room)
 }
