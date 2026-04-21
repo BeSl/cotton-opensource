@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -118,7 +119,7 @@ pub(crate) async fn presence_recipient_ids(state: &AppState, user_id: Uuid) -> a
 
 async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
     let (mut sender, mut receiver) = socket.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<WsEvent>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Arc<WsEvent>>();
     state.session_registry.register(user_id, tx).await;
 
     if let Ok(presence) = state.realtime_bus.set_presence(user_id, "online").await {
@@ -158,7 +159,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: Uuid) {
             maybe_event = rx.recv() => {
                 match maybe_event {
                     Some(event) => {
-                        let payload = match serde_json::to_string(&event) {
+                        let payload = match serde_json::to_string(&*event) {
                             Ok(payload) => payload,
                             Err(_) => continue,
                         };

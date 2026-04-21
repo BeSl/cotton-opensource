@@ -12,20 +12,21 @@ use crate::{
 
 #[derive(Default)]
 pub struct SessionRegistry {
-    sessions: RwLock<HashMap<Uuid, Vec<mpsc::UnboundedSender<WsEvent>>>>,
+    sessions: RwLock<HashMap<Uuid, Vec<mpsc::UnboundedSender<Arc<WsEvent>>>>>,
 }
 
 impl SessionRegistry {
-    pub async fn register(&self, user_id: Uuid, sender: mpsc::UnboundedSender<WsEvent>) {
+    pub async fn register(&self, user_id: Uuid, sender: mpsc::UnboundedSender<Arc<WsEvent>>) {
         let mut sessions = self.sessions.write().await;
         sessions.entry(user_id).or_default().push(sender);
     }
 
     pub async fn broadcast_local(&self, user_ids: &[Uuid], event: &WsEvent) {
+        let event = Arc::new(event.clone());
         let mut sessions = self.sessions.write().await;
         for user_id in user_ids {
             if let Some(connections) = sessions.get_mut(user_id) {
-                connections.retain(|sender| sender.send(event.clone()).is_ok());
+                connections.retain(|sender| sender.send(Arc::clone(&event)).is_ok());
             }
         }
     }

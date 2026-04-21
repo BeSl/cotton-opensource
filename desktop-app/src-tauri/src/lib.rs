@@ -45,12 +45,6 @@ struct AppRuntimeState {
   uploads: Arc<Mutex<HashMap<String, PendingUpload>>>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct PersistedSnapshotEnvelope {
-  version: u64,
-  payload: serde_json::Value,
-}
-
 #[derive(Clone)]
 struct PendingUpload {
   file_name: String,
@@ -292,14 +286,13 @@ fn save_snapshot_to_disk(path: &PathBuf, snapshot: &serde_json::Value) -> Result
     std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
   }
 
-  let envelope = PersistedSnapshotEnvelope {
-    version: SNAPSHOT_SCHEMA_VERSION,
-    payload: snapshot.clone(),
-  };
-
   std::fs::write(
     path,
-    serde_json::to_vec_pretty(&envelope).map_err(|err| err.to_string())?,
+    serde_json::to_vec_pretty(&serde_json::json!({
+      "version": SNAPSHOT_SCHEMA_VERSION,
+      "payload": snapshot,
+    }))
+    .map_err(|err| err.to_string())?,
   )
   .map_err(|err| err.to_string())
 }
