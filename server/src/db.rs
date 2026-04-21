@@ -165,6 +165,15 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
         )
         "#,
         r#"
+        CREATE TABLE IF NOT EXISTS message_reactions (
+            message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            emoji TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (message_id, user_id, emoji)
+        )
+        "#,
+        r#"
         CREATE TABLE IF NOT EXISTS idempotency_keys (
             user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             operation VARCHAR(64) NOT NULL,
@@ -206,6 +215,8 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_message_receipts_user_id ON message_receipts(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_message_receipts_message_id ON message_receipts(message_id)",
         "CREATE INDEX IF NOT EXISTS idx_message_receipts_message_user ON message_receipts(message_id, user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_message_reactions_message_id ON message_reactions(message_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_message_reactions_user_id ON message_reactions(user_id, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at)",
         "CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id, last_used_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_user_sessions_refresh_hash ON user_sessions(refresh_token_hash)",

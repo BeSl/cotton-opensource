@@ -19,8 +19,9 @@ use crate::{
     idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
         DeleteMessageResponse, Message, MessageAttachment, MessageContext, MessagePage,
-        MessagePageCursor, MessageReceiptSummary, MessageSender, MessageWithSender,
-        SendMessageRequest, UpdateMessageRequest, UpdateReceiptsRequest,
+        MessagePageCursor, MessageReactionEvent, MessageReactionSummary, MessageReceiptSummary,
+        MessageSender, MessageWithSender, ReactionAction, SendMessageRequest, UpdateMessageRequest,
+        UpdateReceiptsRequest,
         UploadedAttachmentResponse, WsEvent, WsEventKind,
     },
     AppState,
@@ -41,6 +42,14 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/{room_id}/{message_id}",
             axum::routing::patch(update_message).delete(delete_message),
+        )
+        .route(
+            "/{room_id}/{message_id}/reactions",
+            post(add_reaction),
+        )
+        .route(
+            "/{room_id}/{message_id}/reactions/{emoji}",
+            axum::routing::delete(remove_reaction),
         )
         .route("/{room_id}/attachments", post(upload_attachment))
         .route(
@@ -155,8 +164,21 @@ struct MessagePermissionRow {
     server_id: Option<Uuid>,
 }
 
+#[derive(Deserialize)]
+struct ReactionRequest {
+    emoji: String,
+}
+
 fn parse_attachments(value: serde_json::Value) -> Vec<MessageAttachment> {
     serde_json::from_value(value).unwrap_or_default()
+}
+
+fn normalize_reaction_emoji(value: &str) -> Result<String> {
+    let emoji = value.trim();
+    if emoji.is_empty() || emoji.chars().count() > 16 {
+        return Err(AppError::BadRequest("Invalid reaction emoji".to_string()));
+    }
+    Ok(emoji.to_string())
 }
 
 fn normalize_message_type(value: Option<&str>) -> Result<String> {
@@ -437,7 +459,11 @@ fn extension_from_filename(filename: &str) -> Option<String> {
         .filter(|value| !value.is_empty() && value.len() <= 10)
 }
 
-fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSender {
+fn map_message(
+    row: MessageRow,
+    receipt: MessageReceiptSummary,
+    reactions: Vec<MessageReactionSummary>,
+) -> MessageWithSender {
     let reply_to = row.reply_to_message_id.and_then(|id| {
         let created_at = row.reply_to_created_at?;
         let sender_id = row.reply_to_sender_id?;
@@ -471,6 +497,7 @@ fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSe
         receipts: receipt,
         reply_to,
         thread_root_message_id: row.thread_root_message_id,
+        reactions,
     }
 }
 
@@ -691,6 +718,7 @@ async fn fetch_messages_by_ids(
     .await?;
 
     let receipts = fetch_receipt_summaries(state, message_ids).await?;
+    let reactions = fetch_reaction_summaries(state, message_ids, Uuid::nil()).await?;
 
     Ok(rows
         .into_iter()
@@ -704,7 +732,8 @@ async fn fetch_messages_by_ids(
                     delivered_count: 0,
                     read_count: 0,
                 });
-            map_message(row, receipt)
+            let reaction_rows = reactions.get(&row.id).cloned().unwrap_or_default();
+            map_message(row, receipt, reaction_rows)
         })
         .collect())
 }
@@ -712,6 +741,7 @@ async fn fetch_messages_by_ids(
 async fn fetch_room_messages(
     state: &AppState,
     room_id: Uuid,
+    viewer_id: Uuid,
     limit: i64,
     before_created_at: Option<DateTime<Utc>>,
     before_id: Option<Uuid>,
@@ -766,6 +796,7 @@ async fn fetch_room_messages(
 
     let message_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let receipts = fetch_receipt_summaries(state, &message_ids).await?;
+    let reactions = fetch_reaction_summaries(state, &message_ids, viewer_id).await?;
 
     Ok(rows
         .into_iter()
@@ -779,7 +810,8 @@ async fn fetch_room_messages(
                     delivered_count: 0,
                     read_count: 0,
                 });
-            map_message(row, receipt)
+            let reaction_rows = reactions.get(&row.id).cloned().unwrap_or_default();
+            map_message(row, receipt, reaction_rows)
         })
         .collect())
 }
@@ -787,6 +819,7 @@ async fn fetch_room_messages(
 async fn search_room_messages(
     state: &AppState,
     room_id: Uuid,
+    viewer_id: Uuid,
     query: &str,
     limit: i64,
 ) -> Result<Vec<MessageWithSender>> {
@@ -843,6 +876,7 @@ async fn search_room_messages(
 
     let message_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let receipts = fetch_receipt_summaries(state, &message_ids).await?;
+    let reactions = fetch_reaction_summaries(state, &message_ids, viewer_id).await?;
 
     Ok(rows
         .into_iter()
@@ -856,7 +890,8 @@ async fn search_room_messages(
                     delivered_count: 0,
                     read_count: 0,
                 });
-            map_message(row, receipt)
+            let reaction_rows = reactions.get(&row.id).cloned().unwrap_or_default();
+            map_message(row, receipt, reaction_rows)
         })
         .collect())
 }
@@ -864,6 +899,7 @@ async fn search_room_messages(
 async fn fetch_message_context(
     state: &AppState,
     room_id: Uuid,
+    viewer_id: Uuid,
     message_id: Uuid,
     before: i64,
     after: i64,
@@ -884,6 +920,7 @@ async fn fetch_message_context(
     let before_rows = fetch_room_messages(
         state,
         room_id,
+        viewer_id,
         before.clamp(0, MAX_PAGE_SIZE),
         Some(anchor.0),
         Some(anchor.1),
@@ -933,6 +970,7 @@ async fn fetch_message_context(
     let mut message_ids: Vec<Uuid> = before_rows.iter().map(|row| row.id).collect();
     message_ids.extend(anchor_and_after_rows.iter().map(|row| row.id));
     let receipts = fetch_receipt_summaries(state, &message_ids).await?;
+    let reactions = fetch_reaction_summaries(state, &message_ids, viewer_id).await?;
 
     let mut items = before_rows;
     items.extend(anchor_and_after_rows.into_iter().map(|row| {
@@ -945,7 +983,8 @@ async fn fetch_message_context(
                 delivered_count: 0,
                 read_count: 0,
             });
-        map_message(row, receipt)
+        let reaction_rows = reactions.get(&row.id).cloned().unwrap_or_default();
+        map_message(row, receipt, reaction_rows)
     }));
 
     Ok(MessageContext {
@@ -967,13 +1006,14 @@ async fn broadcast_receipt_updates(
             .realtime_bus
             .publish_durable(&WsEvent {
                 kind: WsEventKind::MessageReceipt,
-                room_id: Some(room_id),
-                message_id: Some(summary.message_id),
-                user_ids: member_ids.clone(),
-                room: None,
-                message: None,
-                receipt: Some(summary),
-                typing: None,
+            room_id: Some(room_id),
+            message_id: Some(summary.message_id),
+            user_ids: member_ids.clone(),
+            room: None,
+            message: None,
+            reaction: None,
+            receipt: Some(summary),
+            typing: None,
                 presence: None,
                 call: None,
                 voice: None,
@@ -983,6 +1023,54 @@ async fn broadcast_receipt_updates(
     }
 
     Ok(())
+}
+
+async fn fetch_reaction_summaries(
+    state: &AppState,
+    message_ids: &[Uuid],
+    viewer_id: Uuid,
+) -> Result<HashMap<Uuid, Vec<MessageReactionSummary>>> {
+    if message_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct ReactionRow {
+        message_id: Uuid,
+        emoji: String,
+        count: i64,
+        reacted_by_viewer: bool,
+    }
+
+    let rows = sqlx::query_as::<_, ReactionRow>(
+        r#"
+        SELECT
+            message_id,
+            emoji,
+            COUNT(*)::bigint AS count,
+            BOOL_OR(user_id = $2) AS reacted_by_viewer
+        FROM message_reactions
+        WHERE message_id = ANY($1)
+        GROUP BY message_id, emoji
+        ORDER BY message_id ASC, COUNT(*) DESC, emoji ASC
+        "#,
+    )
+    .bind(message_ids)
+    .bind(viewer_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut map: HashMap<Uuid, Vec<MessageReactionSummary>> = HashMap::new();
+    for row in rows {
+        map.entry(row.message_id)
+            .or_default()
+            .push(MessageReactionSummary {
+                emoji: row.emoji,
+                count: row.count,
+                reacted_by_viewer: row.reacted_by_viewer,
+            });
+    }
+    Ok(map)
 }
 
 async fn send_message(
@@ -1121,6 +1209,7 @@ async fn send_message(
             user_ids: member_ids,
             room: None,
             message: Some(message.clone()),
+            reaction: None,
             receipt: None,
             typing: None,
             presence: None,
@@ -1215,6 +1304,7 @@ async fn update_message(
             user_ids: member_ids,
             room: None,
             message: Some(message.clone()),
+            reaction: None,
             receipt: None,
             typing: None,
             presence: None,
@@ -1285,6 +1375,7 @@ async fn delete_message(
             user_ids: member_ids,
             room: None,
             message: None,
+            reaction: None,
             receipt: None,
             typing: None,
             presence: None,
@@ -1307,6 +1398,119 @@ async fn delete_message(
         message_id,
         deleted_by_user_id: user_id,
     }))
+}
+
+async fn publish_reaction_event(
+    state: &AppState,
+    room_id: Uuid,
+    event: MessageReactionEvent,
+) -> Result<()> {
+    let member_ids = room_member_ids(state, room_id).await?;
+    state
+        .realtime_bus
+        .publish_durable(&WsEvent {
+            kind: WsEventKind::MessageReaction,
+            room_id: Some(room_id),
+            message_id: Some(event.message_id),
+            user_ids: member_ids,
+            room: None,
+            message: None,
+            reaction: Some(event),
+            receipt: None,
+            typing: None,
+            presence: None,
+            call: None,
+            voice: None,
+        })
+        .await
+        .map_err(|_| AppError::Internal)
+}
+
+async fn add_reaction(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path((room_id, message_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<ReactionRequest>,
+) -> Result<Json<MessageReactionEvent>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    let emoji = normalize_reaction_emoji(&req.emoji)?;
+
+    let message_room_id = sqlx::query_scalar::<_, Uuid>("SELECT room_id FROM messages WHERE id = $1")
+        .bind(message_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Message not found".to_string()))?;
+
+    if message_room_id != room_id {
+        return Err(AppError::BadRequest("Message belongs to another room".to_string()));
+    }
+
+    let inserted = sqlx::query(
+        r#"
+        INSERT INTO message_reactions (message_id, user_id, emoji)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (message_id, user_id, emoji)
+        DO UPDATE SET created_at = NOW()
+        "#,
+    )
+    .bind(message_id)
+    .bind(user_id)
+    .bind(&emoji)
+    .execute(&state.db)
+    .await?;
+
+    if inserted.rows_affected() == 0 {
+        return Err(AppError::Internal);
+    }
+
+    let event = MessageReactionEvent {
+        room_id,
+        message_id,
+        user_id,
+        emoji,
+        action: ReactionAction::Add,
+        created_at: Utc::now(),
+    };
+
+    publish_reaction_event(&state, room_id, event.clone()).await?;
+    Ok(Json(event))
+}
+
+async fn remove_reaction(
+    State(state): State<AppState>,
+    AuthUser(user_id): AuthUser,
+    Path((room_id, message_id, emoji)): Path<(Uuid, Uuid, String)>,
+) -> Result<Json<MessageReactionEvent>> {
+    ensure_room_member(&state, room_id, user_id).await?;
+    let emoji = normalize_reaction_emoji(&emoji)?;
+
+    let deleted = sqlx::query(
+        r#"
+        DELETE FROM message_reactions
+        WHERE message_id = $1 AND user_id = $2 AND emoji = $3
+        "#,
+    )
+    .bind(message_id)
+    .bind(user_id)
+    .bind(&emoji)
+    .execute(&state.db)
+    .await?;
+
+    if deleted.rows_affected() == 0 {
+        return Err(AppError::NotFound("Reaction not found".to_string()));
+    }
+
+    let event = MessageReactionEvent {
+        room_id,
+        message_id,
+        user_id,
+        emoji,
+        action: ReactionAction::Remove,
+        created_at: Utc::now(),
+    };
+
+    publish_reaction_event(&state, room_id, event.clone()).await?;
+    Ok(Json(event))
 }
 
 async fn upload_attachment(
@@ -1437,6 +1641,7 @@ async fn get_messages(
     let messages = fetch_room_messages(
         &state,
         room_id,
+        user_id,
         limit,
         query.before_created_at,
         query.before_id,
@@ -1464,7 +1669,7 @@ async fn search_messages(
     }
 
     let limit = query.limit.clamp(1, MAX_PAGE_SIZE);
-    let items = search_room_messages(&state, room_id, &search, limit).await?;
+    let items = search_room_messages(&state, room_id, user_id, &search, limit).await?;
     Ok(Json(MessagePage {
         items,
         limit,
@@ -1481,7 +1686,7 @@ async fn get_message_context(
 ) -> Result<Json<MessageContext<MessageWithSender>>> {
     ensure_room_member(&state, room_id, user_id).await?;
     let context =
-        fetch_message_context(&state, room_id, message_id, query.before, query.after).await?;
+        fetch_message_context(&state, room_id, user_id, message_id, query.before, query.after).await?;
     Ok(Json(context))
 }
 
@@ -1497,6 +1702,7 @@ async fn get_thread_messages(
     let messages = fetch_room_messages(
         &state,
         room_id,
+        user_id,
         limit,
         query.before_created_at,
         query.before_id,
@@ -1598,6 +1804,7 @@ mod tests {
             },
             reply_to: None,
             thread_root_message_id: None,
+            reactions: Vec::new(),
         }
     }
 

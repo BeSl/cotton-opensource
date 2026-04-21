@@ -2,6 +2,7 @@ import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { createIdempotencyKey, getChatSubtitleFromMessage, mapMessageToUiMessage } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend } from "../services/backend";
+import { addMessageReaction, removeMessageReaction } from "../services/backend";
 import { tauriBackend } from "../services/tauriBackend";
 import { tauriRealtime } from "../services/tauriRealtime";
 import { tauriUpload } from "../services/tauriUpload";
@@ -50,6 +51,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "flushPendingMessages"
   | "updateMessage"
   | "deleteMessage"
+  | "toggleMessageReaction"
   | "createDirectChat"
   | "createGroupChat"
   | "createServer"
@@ -164,6 +166,17 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
               subtitle: getChatSubtitleFromMessage(nextMessage, chat.subtitle),
             }
           : chat,
+      ),
+    }));
+  };
+
+  const updateMessageReactions = (messageId: string, updater: (current: UiMessage["reactions"]) => UiMessage["reactions"]) => {
+    set((state) => ({
+      messagesByChatId: Object.fromEntries(
+        Object.entries(state.messagesByChatId).map(([chatId, messages]) => [
+          chatId,
+          messages.map((message) => (message.id === messageId ? { ...message, reactions: updater(message.reactions) } : message)),
+        ]),
       ),
     }));
   };
@@ -508,6 +521,58 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           chatError: null,
         }));
       } catch (error) {
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(language, error.message)
+              : translate(language, "errors.requestFailed"),
+        });
+        throw error;
+      }
+    },
+
+    toggleMessageReaction: async (messageId, emoji) => {
+      const { token, selectedChatId, currentUser, language } = get();
+      if (!token || !selectedChatId || !currentUser) return;
+
+      const currentMessage = (get().messagesByChatId[selectedChatId] ?? []).find((message) => message.id === messageId);
+      if (!currentMessage) return;
+
+      const reactions = currentMessage.reactions ?? [];
+      const existing = reactions.find((reaction) => reaction.emoji === emoji);
+      const isAlreadyReacted = Boolean(existing?.reactedByViewer);
+
+      const applyOptimistic = (nextReacted: boolean) => {
+        updateMessageReactions(messageId, (current) => {
+          const next = [...(current ?? [])];
+          const index = next.findIndex((reaction) => reaction.emoji === emoji);
+          const currentCount = index >= 0 ? next[index].count : 0;
+          const nextCount = Math.max(0, currentCount + (nextReacted ? 1 : -1));
+          const nextViewer = nextReacted;
+
+          if (nextCount <= 0) {
+            if (index >= 0) next.splice(index, 1);
+            return next;
+          }
+
+          const nextReaction = { emoji, count: nextCount, reactedByViewer: nextViewer };
+          if (index >= 0) next[index] = nextReaction;
+          else next.push(nextReaction);
+          return next.sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji));
+        });
+      };
+
+      applyOptimistic(!isAlreadyReacted);
+
+      try {
+        if (isAlreadyReacted) {
+          await removeMessageReaction(token, selectedChatId, messageId, emoji);
+        } else {
+          await addMessageReaction(token, selectedChatId, messageId, emoji);
+        }
+        set({ chatError: null });
+      } catch (error) {
+        applyOptimistic(isAlreadyReacted);
         set({
           chatError:
             error instanceof Error

@@ -1,4 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
+import data from "@emoji-mart/data";
+import Picker from "@emoji-mart/react";
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerUpLeft, Pencil, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -96,6 +98,7 @@ export function MessageList({
   bottomInsetClassName = "pb-6",
   onEditMessage,
   onDeleteMessage,
+  onReactToMessage,
   onReplyToMessage,
   onOpenUserProfile,
   searchQuery = "",
@@ -108,6 +111,7 @@ export function MessageList({
   bottomInsetClassName?: string;
   onEditMessage?: (messageId: string, currentText: string) => void;
   onDeleteMessage?: (messageId: string) => void;
+  onReactToMessage?: (messageId: string, emoji: string) => void;
   onReplyToMessage?: (messageId: string, text: string, senderName: string) => void;
   onOpenUserProfile?: (username: string) => void;
   searchQuery?: string;
@@ -134,6 +138,10 @@ export function MessageList({
   const [expandedImageIndex, setExpandedImageIndex] = useState<number | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message } | null>(null);
+  const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
+  const [hoveredMessageId, setHoveredMessageId] = useState<string | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const quickReactions = ["👍", "❤️", "😂", "🔥"];
   const contextMenuPosition = contextMenu
     ? {
         left: Math.max(12, Math.min(contextMenu.x - 10, window.innerWidth - 200)),
@@ -234,6 +242,17 @@ export function MessageList({
   }, [contextMenu]);
 
   useEffect(() => {
+    if (!reactionPickerMessageId) return;
+    const close = () => setReactionPickerMessageId(null);
+    window.addEventListener("click", close);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("blur", close);
+    };
+  }, [reactionPickerMessageId]);
+
+  useEffect(() => {
     if (!activeSearchMessageId) return;
     const messageIndex = messages.findIndex((msg) => msg.id === activeSearchMessageId);
     if (messageIndex === -1) return;
@@ -282,6 +301,24 @@ export function MessageList({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.05 + virtualItem.index * 0.03, duration: 0.22 }}
                   className={cn("flex gap-4", entry.author === "me" && "justify-end")}
+                  onMouseEnter={() => setHoveredMessageId(entry.id)}
+                  onMouseLeave={() => {
+                    setHoveredMessageId((current) => (current === entry.id ? null : current));
+                  }}
+                  onTouchStart={() => {
+                    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                    longPressTimerRef.current = window.setTimeout(() => {
+                      setReactionPickerMessageId(entry.id);
+                    }, 450);
+                  }}
+                  onTouchEnd={() => {
+                    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                    longPressTimerRef.current = null;
+                  }}
+                  onTouchCancel={() => {
+                    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                    longPressTimerRef.current = null;
+                  }}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     setContextMenu({ x: event.clientX, y: event.clientY, message: entry });
@@ -405,6 +442,69 @@ export function MessageList({
                   </div>
                 ) : null}
 
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {entry.reactions && entry.reactions.length > 0 ? (
+                    <>
+                      {entry.reactions.map((reaction) => (
+                        <button
+                          key={`${entry.id}-${reaction.emoji}`}
+                          type="button"
+                          onClick={() => onReactToMessage?.(entry.id, reaction.emoji)}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold leading-none transition",
+                            reaction.reactedByViewer
+                              ? "border-[rgba(143,176,255,0.4)] bg-[rgba(143,176,255,0.16)] text-[var(--text-strong)]"
+                              : "border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.04)] text-[var(--text-muted)] hover:bg-[rgba(255,255,255,0.08)]",
+                          )}
+                          title={reaction.reactedByViewer ? "Click to remove your reaction" : `${reaction.count} reaction${reaction.count === 1 ? "" : "s"}`}
+                        >
+                          <span>{reaction.emoji}</span>
+                          <span>{reaction.count}</span>
+                        </button>
+                      ))}
+                    </>
+                  ) : null}
+                  {(hoveredMessageId === entry.id || reactionPickerMessageId === entry.id) && !entry.isDeleted ? (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setReactionPickerMessageId((current) => (current === entry.id ? null : entry.id));
+                      }}
+                      className="grid h-7 w-7 place-items-center rounded-full border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] text-[var(--text-muted)] transition hover:bg-[rgba(255,255,255,0.08)]"
+                      aria-label="Add reaction"
+                    >
+                      +
+                    </button>
+                  ) : null}
+                </div>
+
+                <AnimatePresence>
+                  {reactionPickerMessageId === entry.id ? (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                      transition={{ duration: 0.15 }}
+                      className="relative mt-3 w-fit rounded-[22px] border border-[rgba(255,255,255,0.08)] bg-[rgba(10,14,20,0.96)] p-2 shadow-[0_18px_44px_rgba(0,0,0,0.34)] backdrop-blur-[18px]"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <Picker
+                        data={data}
+                        onEmojiSelect={(emoji: { native: string }) => {
+                          onReactToMessage?.(entry.id, emoji.native);
+                          setReactionPickerMessageId(null);
+                        }}
+                        theme="dark"
+                        previewPosition="none"
+                        skinTonePosition="none"
+                        navPosition="none"
+                        perLine={8}
+                      />
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
+
                 <div className="pt-2 text-[11px] text-[var(--text-soft)]">
                   {entry.sentAt} · {getMessageStatusLabel(entry, t)}
                 </div>
@@ -447,6 +547,24 @@ export function MessageList({
             <Copy size={14} />
             Copy text
           </button>
+          {quickReactions.length > 0 && !contextMenu.message.isDeleted ? (
+            <div className="grid grid-cols-4 gap-1.5 px-1 py-1.5">
+              {quickReactions.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    onReactToMessage?.(contextMenu.message.id, emoji);
+                    setContextMenu(null);
+                  }}
+                  className="grid h-9 place-items-center rounded-[12px] border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] text-[16px] transition hover:bg-[rgba(255,255,255,0.08)]"
+                  aria-label={`React with ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          ) : null}
           {onReplyToMessage && !contextMenu.message.isDeleted ? (
             <button
               type="button"

@@ -12,6 +12,7 @@ import type {
   LiveKitTokenResponse as SharedLiveKitTokenResponse,
   Message as SharedMessage,
   MessageReceiptSummary as SharedMessageReceiptSummary,
+  MessageReactionSummary as SharedMessageReactionSummary,
   MessageSender as SharedMessageSender,
   MessageSummary as SharedMessageSummary,
   Room as SharedRoomSummary,
@@ -56,6 +57,7 @@ export type BackendRoomMemberProfile = SharedRoomMemberProfile;
 export type BackendMessageSummary = SharedMessageSummary;
 export type BackendRoomSummary = SharedRoomSummary;
 export type BackendMessageReceiptSummary = SharedMessageReceiptSummary;
+export type BackendMessageReactionSummary = SharedMessageReactionSummary;
 export type BackendMessageSender = SharedMessageSender;
 export type BackendMessage = SharedMessage;
 export type BackendWsEvent = SharedWsEvent;

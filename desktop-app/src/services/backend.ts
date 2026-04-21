@@ -40,3 +40,31 @@ export async function fetchPresenceSnapshot(token: string) {
     window.clearTimeout(timeoutId);
   }
 }
+
+export async function addMessageReaction(token: string, roomId: string, messageId: string, emoji: string) {
+  const response = await runtimeFetch(`${runtimeEndpoints.apiBaseUrl}/messages/${roomId}/${messageId}/reactions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ emoji }),
+  });
+  if (!response.ok) {
+    throw new Error(`reaction add failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+export async function removeMessageReaction(token: string, roomId: string, messageId: string, emoji: string) {
+  const response = await runtimeFetch(`${runtimeEndpoints.apiBaseUrl}/messages/${roomId}/${messageId}/reactions/${encodeURIComponent(emoji)}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`reaction remove failed: ${response.status}`);
+  }
+  return response.json();
+}

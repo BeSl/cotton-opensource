@@ -27,6 +27,7 @@ export function ChatWorkspace({
   onReplyToMessage,
   onEditMessage,
   onDeleteMessage,
+  onReactToMessage,
   onTypingChange,
   onStartCall,
   onLeaveCall,
@@ -91,6 +92,7 @@ export function ChatWorkspace({
   onReplyToMessage?: (messageId: string, text: string, senderName: string) => void;
   onEditMessage?: (messageId: string, currentText: string) => void;
   onDeleteMessage?: (messageId: string) => void;
+  onReactToMessage?: (messageId: string, emoji: string) => void;
   onTypingChange?: (isTyping: boolean, activity?: "typing" | "recording_voice") => void;
   onStartCall: () => void;
   onLeaveCall: () => void;
@@ -480,6 +482,7 @@ export function ChatWorkspace({
           onReplyToMessage={onReplyToMessage}
           onEditMessage={onEditMessage}
           onDeleteMessage={onDeleteMessage}
+          onReactToMessage={onReactToMessage}
           onOpenUserProfile={onOpenUserProfile}
           searchQuery={searchQuery}
           matchedMessageIds={matchedMessageIds}

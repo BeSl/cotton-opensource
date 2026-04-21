@@ -560,17 +560,49 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
         }));
       }
 
-      if (event.kind === "message.updated" && event.message && event.message.content.trim().match(/^([^\w\s]*[\p{Emoji_Presentation}\p{Extended_Pictographic}]+[^\w\s]*)$/u)) {
-        const mapped = mapMessageToUiMessage(event.message, currentUser.id, backend.resolveMediaUrl);
-        if (mapped.author === "contact" && selectedChatId !== mapped.chatId) {
-          const chat = chats.find((entry) => entry.id === mapped.chatId);
+      if (event.kind === "message.reaction" && event.reaction) {
+        const reaction = event.reaction;
+        const currentUser = get().currentUser;
+        const chat = chats.find((entry) => entry.id === reaction.room_id);
+        set((state) => ({
+          messagesByChatId: {
+            ...state.messagesByChatId,
+            [reaction.room_id]: (state.messagesByChatId[reaction.room_id] ?? []).map((message) => {
+              if (message.id !== reaction.message_id) return message;
+              const existing = message.reactions ?? [];
+              const next = [...existing];
+              const index = next.findIndex((entry) => entry.emoji === reaction.emoji);
+              const current = index >= 0 ? next[index] : null;
+              const count = Math.max(
+                0,
+                (current?.count ?? 0) + (reaction.action === "add" ? 1 : -1),
+              );
+              const reactedByViewer =
+                currentUser && reaction.user_id === currentUser.id
+                  ? reaction.action === "add"
+                  : current?.reactedByViewer ?? false;
+              if (count <= 0) {
+                if (index >= 0) next.splice(index, 1);
+              } else if (index >= 0) {
+                next[index] = { emoji: reaction.emoji, count, reactedByViewer };
+              } else {
+                next.push({ emoji: reaction.emoji, count, reactedByViewer });
+              }
+              return { ...message, reactions: next.sort((a, b) => b.count - a.count || a.emoji.localeCompare(b.emoji)) };
+            }),
+          },
+        }));
+        if (selectedChatId !== reaction.room_id) {
           const notification = {
             id: crypto.randomUUID(),
             kind: "system",
-            title: `Reaction in ${chat?.title || "chat"}`,
-            body: `${mapped.senderName || "Someone"} reacted with ${mapped.text}`,
-            chatId: mapped.chatId,
-            messageId: mapped.id,
+            title:
+              reaction.action === "add"
+                ? `Reaction added in ${chat?.title || "chat"}`
+                : `Reaction removed in ${chat?.title || "chat"}`,
+            body: `${reaction.emoji} by ${reaction.user_id.slice(0, 8)}`,
+            chatId: reaction.room_id,
+            messageId: reaction.message_id,
             unread: false,
             createdAt: new Date().toISOString(),
             actions: [{ id: "open", label: "Open" }],

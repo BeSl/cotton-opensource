@@ -90,6 +90,12 @@ export interface MessageReceiptSummary {
   read_count: number;
 }
 
+export interface MessageReactionSummary {
+  emoji: string;
+  count: number;
+  reacted_by_viewer?: boolean;
+}
+
 export interface MessageSender {
   id: string;
   username: string;
@@ -120,6 +126,18 @@ export interface Message {
   receipts: MessageReceiptSummary;
   reply_to?: MessageSummary | null;
   thread_root_message_id?: string | null;
+  reactions?: MessageReactionSummary[] | null;
+}
+
+export type ReactionAction = "add" | "remove";
+
+export interface MessageReactionEvent {
+  room_id: string;
+  message_id: string;
+  user_id: string;
+  emoji: string;
+  action: ReactionAction;
+  created_at: string;
 }
 
 export interface DeleteMessageResponse {
@@ -193,6 +211,7 @@ export type WsEventKind =
   | "message.created"
   | "message.updated"
   | "message.deleted"
+  | "message.reaction"
   | "message.receipt"
   | "typing.updated"
   | "presence.updated"
@@ -206,6 +225,7 @@ export interface WsEvent {
   user_ids?: string[];
   room?: Room | null;
   message?: Message | null;
+  reaction?: MessageReactionEvent | null;
   receipt?: MessageReceiptSummary | null;
   typing?: TypingEvent | null;
   presence?: PresenceEvent | null;

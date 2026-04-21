@@ -193,6 +193,14 @@ pub struct MessageReceiptSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageReactionSummary {
+    pub emoji: String,
+    pub count: i64,
+    #[serde(default)]
+    pub reacted_by_viewer: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageSender {
     pub id: Uuid,
     pub username: String,
@@ -228,6 +236,26 @@ pub struct MessageWithSender {
     pub receipts: MessageReceiptSummary,
     pub reply_to: Option<MessageSummary>,
     pub thread_root_message_id: Option<Uuid>,
+    #[serde(default)]
+    pub reactions: Vec<MessageReactionSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ReactionAction {
+    #[serde(rename = "add")]
+    Add,
+    #[serde(rename = "remove")]
+    Remove,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageReactionEvent {
+    pub room_id: Uuid,
+    pub message_id: Uuid,
+    pub user_id: Uuid,
+    pub emoji: String,
+    pub action: ReactionAction,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,6 +272,8 @@ pub enum WsEventKind {
     MessageUpdated,
     #[serde(rename = "message.deleted")]
     MessageDeleted,
+    #[serde(rename = "message.reaction")]
+    MessageReaction,
     #[serde(rename = "message.receipt")]
     MessageReceipt,
     #[serde(rename = "typing.updated")]
@@ -265,6 +295,7 @@ pub struct WsEvent {
     pub user_ids: Vec<Uuid>,
     pub room: Option<RoomSummary>,
     pub message: Option<MessageWithSender>,
+    pub reaction: Option<MessageReactionEvent>,
     pub receipt: Option<MessageReceiptSummary>,
     pub typing: Option<TypingEvent>,
     pub presence: Option<PresenceEvent>,
@@ -531,6 +562,7 @@ mod tests {
             user_ids: Vec::new(),
             room: None,
             message: None,
+            reaction: None,
             receipt: None,
             typing: None,
             presence: None,

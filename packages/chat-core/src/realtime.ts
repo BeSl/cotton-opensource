@@ -7,6 +7,7 @@ const wsEventKinds = new Set<WsEventKind>([
   "message.created",
   "message.updated",
   "message.deleted",
+  "message.reaction",
   "message.receipt",
   "typing.updated",
   "presence.updated",

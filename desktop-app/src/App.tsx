@@ -97,6 +97,7 @@ export default function App() {
     sendMessage,
     updateMessage,
     deleteMessage,
+    toggleMessageReaction,
     createDirectChat,
     createGroupChat,
     createServer,
@@ -616,6 +617,9 @@ export default function App() {
               onEditMessage={(messageId, currentText) => {
                 setEditMessageState({ messageId, currentText });
                 setReplyToMessage(null); // Clear reply when editing
+              }}
+              onReactToMessage={(messageId, emoji) => {
+                void toggleMessageReaction(messageId, emoji);
               }}
               onDeleteMessage={(messageId) => {
                 openConfirm({

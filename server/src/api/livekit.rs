@@ -287,6 +287,7 @@ async fn livekit_webhook(
                             user_ids: member_ids,
                             room: None,
                             message: None,
+                            reaction: None,
                             receipt: None,
                             typing: None,
                             presence: None,

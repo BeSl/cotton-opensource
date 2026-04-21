@@ -65,6 +65,11 @@ export interface UiMessageModel {
   deliveryState?: "queued" | "sending" | "failed" | null;
   isEdited?: boolean;
   isDeleted?: boolean;
+  reactions?: Array<{
+    emoji: string;
+    count: number;
+    reactedByViewer: boolean;
+  }>;
   replyTo?: {
     id: string;
     text: string;
@@ -243,6 +248,13 @@ export function mapMessageToUiMessage(
     isEdited: Boolean(message.updated_at && message.updated_at !== message.created_at),
     isDeleted: Boolean(message.deleted_at),
     deliveryState: null,
+    reactions: (message.reactions ?? [])
+      .map((reaction) => ({
+        emoji: reaction.emoji,
+        count: reaction.count,
+        reactedByViewer: Boolean(reaction.reacted_by_viewer),
+      }))
+      .filter((reaction) => reaction.count > 0),
     replyTo: message.reply_to
       ? {
           id: message.reply_to.id,
