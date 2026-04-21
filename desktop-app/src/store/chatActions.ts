@@ -292,6 +292,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       }));
 
       if (!token || !currentUser) return;
+      if (get().messagesByChatId[resolvedChatId]) return;
 
       try {
         const messages = await tauriBackend.getMessages(token, resolvedChatId);
