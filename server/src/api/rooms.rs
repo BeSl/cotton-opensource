@@ -240,6 +240,10 @@ async fn write_room_summary_cache(key: String, value: Vec<RoomSummary>) {
     cache.insert(key, (Instant::now(), value));
 }
 
+async fn invalidate_room_summary_cache() {
+    room_summary_cache().write().await.clear();
+}
+
 async fn fetch_room_summaries(
     state: &AppState,
     user_id: Uuid,
@@ -543,6 +547,7 @@ async fn create_room(
     }
 
     tx.commit().await?;
+    invalidate_room_summary_cache().await;
     if let Err(err) = publish_room_event(&state, "chat.created", room_id, &broadcast_user_ids).await {
         log_room_event_publish_failure("create_room", room_id, &err);
     }
@@ -672,6 +677,7 @@ async fn create_direct_room(
         room_id
     };
 
+    invalidate_room_summary_cache().await;
     if let Err(err) = publish_room_event(&state, "chat.created", room_id, &[user_id, req.user_id]).await {
         log_room_event_publish_failure("create_direct_room", room_id, &err);
     }
@@ -733,6 +739,7 @@ async fn join_room(
     }
 
     tx.commit().await?;
+    invalidate_room_summary_cache().await;
 
     Ok(Json(room))
 }
@@ -819,6 +826,7 @@ async fn update_room(
     .await?;
     tx.commit().await?;
 
+    invalidate_room_summary_cache().await;
     let summary = fetch_room_summary_for_user(&state, user_id, room_id).await?;
     let member_ids =
         sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
@@ -871,6 +879,7 @@ async fn set_room_pinned(
     .execute(&state.db)
     .await?;
 
+    invalidate_room_summary_cache().await;
     let summary = fetch_room_summary_for_user(&state, user_id, room_id).await?;
     if let Err(err) = publish_room_event(&state, "chat.updated", room_id, &[user_id]).await {
         log_room_event_publish_failure("set_room_pinned", room_id, &err);
@@ -1039,6 +1048,7 @@ async fn delete_room(
         }
     }
 
+    invalidate_room_summary_cache().await;
     Ok(Json(serde_json::json!({ "ok": true, "room_id": room_id })))
 }
 
@@ -1138,6 +1148,7 @@ async fn add_room_members(
         .await?;
     tx.commit().await?;
 
+    invalidate_room_summary_cache().await;
     let member_ids =
         sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
             .bind(room_id)
