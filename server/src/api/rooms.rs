@@ -20,6 +20,14 @@ use crate::{
     AppState,
 };
 
+#[derive(sqlx::FromRow)]
+struct RoomMemberEventRow {
+    user_id: Uuid,
+    unread_count: i64,
+    pinned_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_read_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", post(create_room).get(list_rooms))
@@ -154,14 +162,71 @@ async fn fetch_room_summary_for_user(
     Ok(room)
 }
 
+async fn fetch_room_summary_overrides(
+    state: &AppState,
+    room_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<HashMap<Uuid, RoomMemberEventRow>> {
+    if user_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let rows = sqlx::query_as::<_, RoomMemberEventRow>(
+        r#"
+        SELECT
+            rm.user_id,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr_unread
+                INNER JOIN messages unread ON unread.id = mr_unread.message_id
+                WHERE (
+                    unread.room_id = r.id
+                    OR (r.room_kind = 'server' AND unread.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
+                )
+                  AND mr_unread.user_id = rm.user_id
+                  AND unread.sender_id <> rm.user_id
+                  AND mr_unread.read_at IS NULL
+            ), 0) AS unread_count,
+            rm.pinned_at,
+            rm.last_read_at
+        FROM room_members rm
+        INNER JOIN rooms r ON r.id = rm.room_id
+        WHERE rm.room_id = $1
+          AND rm.user_id = ANY($2)
+        "#,
+    )
+    .bind(room_id)
+    .bind(user_ids)
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.user_id, row))
+        .collect::<HashMap<_, _>>())
+}
+
 pub(crate) async fn publish_room_event(
     state: &AppState,
     kind: &str,
     room_id: Uuid,
     user_ids: &[Uuid],
 ) -> Result<()> {
+    if user_ids.is_empty() {
+        return Ok(());
+    }
+
+    let room = fetch_room_summary_for_user(state, user_ids[0], room_id).await?;
+    let overrides = fetch_room_summary_overrides(state, room_id, user_ids).await?;
+
     for user_id in user_ids {
-        let room = fetch_room_summary_for_user(state, *user_id, room_id).await?;
+        let mut room = room.clone();
+        if let Some(override_row) = overrides.get(user_id) {
+            room.unread_count = override_row.unread_count;
+            room.is_pinned = override_row.pinned_at.is_some();
+            room.pinned_at = override_row.pinned_at;
+            room.last_read_at = override_row.last_read_at;
+        }
         state
             .realtime_bus
             .publish_durable(&WsEvent {
