@@ -149,6 +149,57 @@ async fn fetch_room_participants(
 }
 
 #[derive(sqlx::FromRow)]
+struct RoomParticipantRow {
+    room_id: Uuid,
+    id: Uuid,
+    username: String,
+    display_name: Option<String>,
+    avatar_url: Option<String>,
+}
+
+async fn fetch_room_participants_for_rooms(
+    state: &AppState,
+    room_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<RoomMemberProfile>>> {
+    if room_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let rows = sqlx::query_as::<_, RoomParticipantRow>(
+        r#"
+        SELECT
+            rm.room_id,
+            u.id,
+            u.username,
+            u.display_name,
+            u.avatar_url
+        FROM room_members rm
+        INNER JOIN users u ON u.id = rm.user_id
+        WHERE rm.room_id = ANY($1)
+        ORDER BY rm.room_id, COALESCE(u.display_name, u.username), u.username
+        "#,
+    )
+    .bind(room_ids)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut participants = HashMap::new();
+    for row in rows {
+        participants
+            .entry(row.room_id)
+            .or_insert_with(Vec::new)
+            .push(RoomMemberProfile {
+                id: row.id,
+                username: row.username,
+                display_name: row.display_name,
+                avatar_url: row.avatar_url,
+            });
+    }
+
+    Ok(participants)
+}
+
+#[derive(sqlx::FromRow)]
 struct RoomEventRow {
     id: Uuid,
     name: String,
@@ -291,12 +342,11 @@ async fn fetch_room_summary_for_user(
     Ok(room)
 }
 
-async fn fetch_room_event_payload(
+async fn fetch_room_event_participants(
     state: &AppState,
-    user_id: Uuid,
     room_id: Uuid,
-) -> Result<RoomSummary> {
-    fetch_room_summary_for_user(state, user_id, room_id).await
+) -> Result<Vec<RoomMemberProfile>> {
+    fetch_room_participants(state, room_id).await
 }
 
 async fn fetch_room_summary_overrides(
@@ -353,11 +403,63 @@ pub(crate) async fn publish_room_event(
         return Ok(());
     }
 
-    let room = fetch_room_event_payload(state, user_ids[0], room_id).await?;
+    let room = fetch_room_summary_for_user(state, user_ids[0], room_id).await?;
+    let participants = fetch_room_event_participants(state, room_id).await?;
     let overrides = fetch_room_summary_overrides(state, room_id, user_ids).await?;
 
     for user_id in user_ids {
         let mut room = room.clone();
+        room.participants = participants.clone();
+        if let Some(override_row) = overrides.get(user_id) {
+            room.unread_count = override_row.unread_count;
+            room.is_pinned = override_row.pinned_at.is_some();
+            room.pinned_at = override_row.pinned_at;
+            room.last_read_at = override_row.last_read_at;
+        }
+        state
+            .realtime_bus
+            .publish_durable(&WsEvent {
+                kind: match kind {
+                    "chat.created" => WsEventKind::ChatCreated,
+                    "chat.updated" => WsEventKind::ChatUpdated,
+                    _ => return Err(AppError::Internal),
+                },
+                room_id: Some(room_id),
+                message_id: None,
+                user_ids: vec![*user_id],
+                room: Some(room),
+                message: None,
+                reaction: None,
+                receipt: None,
+                typing: None,
+                presence: None,
+                call: None,
+                voice: None,
+            })
+            .await
+            .map_err(|_| AppError::Internal)?;
+    }
+
+    Ok(())
+}
+
+async fn publish_room_event_with_participants(
+    state: &AppState,
+    kind: &str,
+    room_id: Uuid,
+    user_ids: &[Uuid],
+    participants: Vec<RoomMemberProfile>,
+) -> Result<()> {
+    if user_ids.is_empty() {
+        return Ok(());
+    }
+
+    let room = fetch_room_summary_for_user(state, user_ids[0], room_id).await?;
+    let overrides = fetch_room_summary_overrides(state, room_id, user_ids).await?;
+
+    for user_id in user_ids {
+        let mut room = room.clone();
+        room.participants = participants.clone();
         if let Some(override_row) = overrides.get(user_id) {
             room.unread_count = override_row.unread_count;
             room.is_pinned = override_row.pinned_at.is_some();
@@ -754,8 +856,22 @@ async fn create_room(
         log_room_event_publish_failure("create_room", room_id, &err);
     }
     if room_kind == "server" {
-        for child_room_id in fetch_server_channel_ids(&state, room_id).await? {
-            if let Err(err) = publish_room_event(&state, "chat.created", child_room_id, &broadcast_user_ids).await {
+        let child_room_ids = fetch_server_channel_ids(&state, room_id).await?;
+        let child_participants = fetch_room_participants_for_rooms(&state, &child_room_ids).await?;
+        for child_room_id in child_room_ids {
+            let participants = child_participants
+                .get(&child_room_id)
+                .cloned()
+                .unwrap_or_default();
+            if let Err(err) = publish_room_event_with_participants(
+                &state,
+                "chat.created",
+                child_room_id,
+                &broadcast_user_ids,
+                participants,
+            )
+            .await
+            {
                 log_room_event_publish_failure("create_room_child", child_room_id, &err);
             }
         }

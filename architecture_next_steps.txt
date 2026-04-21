@@ -1,0 +1,49 @@
+What gives the biggest win in this codebase
+
+1. Read model / projections for rooms and messages
+- Biggest payoff: removes repeated SQL work on hot paths.
+- Best targets: room summaries, unread counters, reaction counts, receipt summaries.
+- Why it matters here: the code currently computes a lot of derived state during request/realtime handling.
+
+2. Message history batching
+- Biggest payoff after projections: fewer queries when loading chat history, context, and threads.
+- Best targets: messages + receipts + reactions + reply targets + sender data in one loader.
+- Why it matters here: history fetch is one of the main visible latency paths in the UI.
+
+3. Event pipeline for realtime
+- Biggest payoff for maintainability and fanout cost.
+- Best targets: room updates, message created/updated/deleted, receipts, reactions.
+- Why it matters here: several event types are already close enough that a shared pipeline would simplify the backend.
+
+What to do first
+
+1. Build projections for room summary and message aggregates first.
+- Start with unread counts, last message, pinned state, receipt summary, reaction counts.
+- Keep the current API shape stable while changing how those values are produced.
+- This gives the fastest visible improvement with the least UI churn.
+
+2. Then batch the message history loader.
+- Keep the same payload format.
+- Replace scattered per-message lookups with one loader path for a page of messages.
+
+3. After that, centralize domain event fanout.
+- Use the new projections so event payloads do not need to recompute the same data repeatedly.
+
+What can be deferred without losing quality
+
+1. A full job queue for every side effect.
+- Good long term, but not the highest ROI until profiling shows specific slow side effects.
+
+2. Linux/macOS profiling CI jobs.
+- Valuable for evidence, but not the first thing to build if the bottleneck is already obvious in code.
+
+3. More micro-optimizations in fanout helpers.
+- The current code already removed a lot of repeated work.
+- Further tiny wins are less important than the projection layer.
+
+Practical summary
+
+- First: projections/read model.
+- Second: message batching.
+- Third: event pipeline.
+- Defer: transport split, broad job queue, profiling CI, and further micro-tuning.
