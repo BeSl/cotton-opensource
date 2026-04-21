@@ -1021,10 +1021,10 @@ async fn fetch_message_context(
 async fn broadcast_receipt_updates(
     state: &AppState,
     room_id: Uuid,
+    member_ids: &[Uuid],
     message_ids: &[Uuid],
 ) -> Result<()> {
     let summaries = fetch_receipt_summaries(state, message_ids).await?;
-    let member_ids = room_member_ids(state, room_id).await?;
 
     for summary in summaries.into_values() {
         state
@@ -1033,7 +1033,7 @@ async fn broadcast_receipt_updates(
                 kind: WsEventKind::MessageReceipt,
             room_id: Some(room_id),
             message_id: Some(summary.message_id),
-            user_ids: member_ids.clone(),
+            user_ids: member_ids.to_vec(),
             room: None,
             message: None,
             reaction: None,
@@ -1779,7 +1779,8 @@ async fn mark_messages_delivered(
     .await?;
     tx.commit().await?;
 
-    broadcast_receipt_updates(&state, room_id, &message_ids).await?;
+    let member_ids = room_member_ids(&state, room_id).await?;
+    broadcast_receipt_updates(&state, room_id, &member_ids, &message_ids).await?;
     let response = serde_json::json!({ "ok": true });
     store_idempotent_response(
         &state,
@@ -1940,7 +1941,8 @@ async fn mark_messages_read(
     }
     tx.commit().await?;
 
-    broadcast_receipt_updates(&state, room_id, &message_ids).await?;
+    let member_ids = room_member_ids(&state, room_id).await?;
+    broadcast_receipt_updates(&state, room_id, &member_ids, &message_ids).await?;
     publish_room_updated_for_user(&state, room_id, user_id).await?;
     if let Some(server_id) = fetch_room_parent_server_id(&state, room_id).await? {
         publish_room_updated_for_user(&state, server_id, user_id).await?;

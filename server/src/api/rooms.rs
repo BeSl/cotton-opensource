@@ -291,6 +291,14 @@ async fn fetch_room_summary_for_user(
     Ok(room)
 }
 
+async fn fetch_room_event_payload(
+    state: &AppState,
+    user_id: Uuid,
+    room_id: Uuid,
+) -> Result<RoomSummary> {
+    fetch_room_summary_for_user(state, user_id, room_id).await
+}
+
 async fn fetch_room_summary_overrides(
     state: &AppState,
     room_id: Uuid,
@@ -345,7 +353,7 @@ pub(crate) async fn publish_room_event(
         return Ok(());
     }
 
-    let room = fetch_room_summary_for_user(state, user_ids[0], room_id).await?;
+    let room = fetch_room_event_payload(state, user_ids[0], room_id).await?;
     let overrides = fetch_room_summary_overrides(state, room_id, user_ids).await?;
 
     for user_id in user_ids {
