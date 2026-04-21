@@ -23,7 +23,7 @@ export const tauriAuth = {
       } satisfies AuthCommandPayload,
     }),
   refresh: (refreshToken: string) =>
-    invoke<BackendAuthResponse>("auth_refresh", { refreshToken }),
+    invoke<BackendAuthResponse>("auth_refresh", { refresh_token: refreshToken }),
   logout: (token: string) =>
     invoke<{ ok: boolean; session_id?: string | null; revoked_count?: number | null }>("auth_logout", { token }),
   listSessions: (token: string) =>
@@ -31,7 +31,7 @@ export const tauriAuth = {
   revokeSession: (token: string, sessionId: string) =>
     invoke<{ ok: boolean; session_id?: string | null; revoked_count?: number | null }>("auth_revoke_session", {
       token,
-      sessionId,
+      session_id: sessionId,
     }),
   revokeOtherSessions: (token: string) =>
     invoke<{ ok: boolean; session_id?: string | null; revoked_count?: number | null }>("auth_revoke_other_sessions", {

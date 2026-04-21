@@ -28,6 +28,7 @@ pub mod idempotency;
 pub mod models;
 pub mod rate_limit;
 pub mod realtime;
+pub mod telemetry;
 pub mod ws;
 
 #[derive(Clone)]
@@ -157,16 +158,7 @@ pub async fn build_app(config: config::Config) -> anyhow::Result<Router> {
         .with_state(state))
 }
 
-pub fn init_tracing() {
-    use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::new(
-            std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
-        ))
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-}
+pub use telemetry::init_tracing;
 
 async fn health_check() -> axum::Json<HealthResponse> {
     axum::Json(HealthResponse { status: "ok" })
@@ -180,55 +172,16 @@ async fn ready_check(
 > {
     let probe = Duration::from_secs(state.config.readiness_probe_timeout_secs.max(1));
 
-    match tokio::time::timeout(probe, sqlx::query("SELECT 1").execute(&state.db)).await {
-        Err(_) => {
-            tracing::error!("readiness database check timed out");
-            return Err((
-                StatusCode::SERVICE_UNAVAILABLE,
-                axum::Json(serde_json::json!({
-                    "status": "unavailable",
-                    "component": "database",
-                    "reason": "timeout",
-                })),
-            ));
-        }
-        Ok(Err(error)) => {
-            tracing::error!(?error, "readiness database check failed");
-            return Err((
-                StatusCode::SERVICE_UNAVAILABLE,
-                axum::Json(serde_json::json!({
-                    "status": "unavailable",
-                    "component": "database",
-                })),
-            ));
-        }
-        Ok(Ok(_)) => {}
-    }
+    probe_dependency("database", probe, 3, || async {
+        sqlx::query("SELECT 1")
+            .execute(&state.db)
+            .await
+            .map(|_| ())
+            .map_err(anyhow::Error::from)
+    })
+    .await?;
 
-    match tokio::time::timeout(probe, state.realtime_bus.ping()).await {
-        Err(_) => {
-            tracing::error!("readiness redis check timed out");
-            return Err((
-                StatusCode::SERVICE_UNAVAILABLE,
-                axum::Json(serde_json::json!({
-                    "status": "unavailable",
-                    "component": "redis",
-                    "reason": "timeout",
-                })),
-            ));
-        }
-        Ok(Err(error)) => {
-            tracing::error!(?error, "readiness redis check failed");
-            return Err((
-                StatusCode::SERVICE_UNAVAILABLE,
-                axum::Json(serde_json::json!({
-                    "status": "unavailable",
-                    "component": "redis",
-                })),
-            ));
-        }
-        Ok(Ok(())) => {}
-    }
+    probe_dependency("redis", probe, 3, || async { state.realtime_bus.ping().await }).await?;
 
     if let Some(ref url) = state.config.livekit_url {
         if url.trim().is_empty() {
@@ -267,48 +220,19 @@ async fn ready_check(
                 )
             })?;
 
-        match tokio::time::timeout(
-            probe,
-            client.get(&health_url).send(),
-        )
+        probe_dependency("livekit", probe, 2, || async {
+            let response = client.get(&health_url).send().await?;
+            if response.status().is_success()
+                || response.status().is_redirection()
+                || response.status().as_u16() == 404
+            {
+                Ok(())
+            } else {
+                Err(anyhow::anyhow!("unexpected status {}", response.status()))
+            }
+        })
         .await
-        {
-            Err(_) => {
-                tracing::error!(health_url, "readiness livekit check timed out");
-                return Err((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    axum::Json(serde_json::json!({
-                        "status": "unavailable",
-                        "component": "livekit",
-                        "reason": "timeout",
-                    })),
-                ));
-            }
-            Ok(Err(error)) => {
-                tracing::error!(?error, health_url, "readiness livekit check failed");
-                return Err((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    axum::Json(serde_json::json!({
-                        "status": "unavailable",
-                        "component": "livekit",
-                    })),
-                ));
-            }
-            Ok(Ok(response))
-                if response.status().is_success()
-                    || response.status().is_redirection()
-                    || response.status().as_u16() == 404 => {}
-            Ok(Ok(response)) => {
-                return Err((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    axum::Json(serde_json::json!({
-                        "status": "unavailable",
-                        "component": "livekit",
-                        "status_code": response.status().as_u16(),
-                    })),
-                ));
-            }
-        }
+        .map_err(|(status, body)| (status, body))?;
     }
 
     Ok(axum::Json(ReadyResponse { status: "ready" }))
@@ -346,4 +270,43 @@ fn build_cors_layer(config: &config::Config) -> anyhow::Result<CorsLayer> {
             .collect();
         Ok(layer.allow_origin(origins?))
     }
+}
+
+async fn probe_dependency<F, Fut>(
+    component: &'static str,
+    timeout: Duration,
+    attempts: usize,
+    mut action: F,
+) -> std::result::Result<(), (StatusCode, axum::Json<serde_json::Value>)>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let mut delay_ms = 100u64;
+    let total_attempts = attempts.max(1);
+
+    for attempt in 1..=total_attempts {
+        match tokio::time::timeout(timeout, action()).await {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(error)) => {
+                tracing::warn!(component, attempt, ?error, "readiness probe failed");
+            }
+            Err(_) => {
+                tracing::warn!(component, attempt, "readiness probe timed out");
+            }
+        }
+
+        if attempt < total_attempts {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            delay_ms = (delay_ms * 2).min(500);
+        }
+    }
+
+    Err((
+        StatusCode::SERVICE_UNAVAILABLE,
+        axum::Json(serde_json::json!({
+            "status": "unavailable",
+            "component": component,
+        })),
+    ))
 }

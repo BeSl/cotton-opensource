@@ -12,7 +12,7 @@ use crate::{
     error::{AppError, Result},
     models::{
         AuthResponse, LoginRequest, RefreshTokenRequest, RegisterRequest, RevokeSessionRequest,
-        SessionMutationResponse, User, UserSession, UserSessionSummary,
+        SessionMutationResponse, User, UserPasskeySummary, UserSession, UserSessionSummary,
     },
     AppState,
 };
@@ -45,6 +45,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/register", post(register))
         .route("/login", post(login))
+        .route("/passkeys", get(list_passkeys))
         .route("/refresh", post(refresh))
         .route("/sessions", get(list_sessions).post(revoke_session))
         .route("/sessions/revoke-others", post(revoke_other_sessions))
@@ -58,6 +59,7 @@ fn resolve_ip(headers: &HeaderMap) -> Option<String> {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(',').next())
         .or_else(|| headers.get("x-real-ip").and_then(|value| value.to_str().ok()))
+        .or_else(|| headers.get("x-client-ip").and_then(|value| value.to_str().ok()))
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
@@ -100,6 +102,19 @@ fn resolve_app_version(headers: &HeaderMap) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(|value| value.chars().take(64).collect())
+}
+
+fn is_valid_email(email: &str) -> bool {
+    let mut parts = email.split('@');
+    let local = parts.next().unwrap_or_default();
+    let domain = parts.next().unwrap_or_default();
+    local.len() <= 64
+        && !local.is_empty()
+        && !domain.is_empty()
+        && parts.next().is_none()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
 }
 
 fn hash_refresh_token(token: &str) -> String {
@@ -202,7 +217,7 @@ async fn register(
         return Err(AppError::BadRequest("Username must be 3-32 chars and contain only letters, digits, '_' or '-'".to_string()));
     }
 
-    if !email.contains('@') || email.len() > 254 {
+    if !is_valid_email(&email) || email.len() > 254 {
         audit_auth_failure(&state, &headers, "auth.register_failed", Some(&username), Some(&email), "invalid_email").await;
         return Err(AppError::BadRequest("Invalid email address".to_string()));
     }
@@ -299,6 +314,10 @@ async fn login(
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<AuthResponse>> {
     let username = req.username.trim().to_lowercase();
+    if username.len() < 3 || username.len() > 32 || !username.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+        audit_auth_failure(&state, &headers, "auth.login_failed", Some(&username), None, "invalid_username").await;
+        return Err(AppError::Auth("Invalid credentials".to_string()));
+    }
     throttle_auth_actor(&state, &headers, "login", &username).await?;
 
     // Find user
@@ -337,6 +356,13 @@ async fn login(
     );
 
     Ok(Json(AuthResponse { token, refresh_token, session, user }))
+}
+
+async fn list_passkeys(
+    State(_state): State<AppState>,
+    _auth: AuthSession,
+) -> Result<Json<Vec<UserPasskeySummary>>> {
+    Ok(Json(Vec::new()))
 }
 
 async fn refresh(

@@ -44,7 +44,7 @@ pub fn create_token(user_id: Uuid, session_id: Uuid, config: &crate::config::Con
     let issued_at = now.timestamp() as usize;
     let expiration = now
         .checked_add_signed(chrono::Duration::hours(config.jwt_ttl_hours))
-        .expect("valid timestamp")
+        .ok_or(AppError::Internal)?
         .timestamp() as usize;
 
     let claims = Claims {

@@ -5,6 +5,7 @@ import type { UserProfileAttachmentItem, UserProfileMediaResponse } from "@cotto
 import { AuthScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { NotificationCenter } from "./components/NotificationCenter";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Logo } from "./components/Logo";
@@ -13,6 +14,7 @@ import { useLiveKitVoice } from "./hooks/useLiveKitVoice";
 import { backend } from "./services/backend";
 import { tauriBackend } from "./services/tauriBackend";
 import { useChatStore } from "./store/useChatStore";
+import type { AppNotification } from "./store/types";
 
 // Lazy load heavy components
 const ProfilePanel = lazy(() => import("./components/ProfilePanel").then(m => ({ default: m.ProfilePanel })));
@@ -70,6 +72,8 @@ export default function App() {
     chatError,
     voiceRoomId,
     voicePendingRoomId,
+    notifications,
+    notificationCenterOpen,
     isVoiceMuted,
     isVoiceDeafened,
     isVideoEnabled,
@@ -107,8 +111,6 @@ export default function App() {
     setTyping,
     theme,
     toggleTheme,
-    isFramelessWindow,
-    setFramelessWindow,
     openUserProfile,
     openUserProfileByUsername,
     isSettingsOpen,
@@ -126,6 +128,12 @@ export default function App() {
     deleteChatRoom,
     setChatPinned,
     connectRealtime,
+    openNotificationCenter,
+    closeNotificationCenter,
+    clearNotifications,
+    markAllMentionsRead,
+    dismissNotification,
+    handleNotificationAction,
   } = useChatStore();
 
   // Set composer value when editing
@@ -176,12 +184,17 @@ export default function App() {
   }, [messagesByChatId, selectChat, selectedChat, token]);
 
   useEffect(() => {
+    if (!isReady || !currentUser || selectedChatId || chats.length === 0) return;
+    void selectChat(chats[0].id);
+  }, [chats, currentUser, isReady, selectChat, selectedChatId]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
   useEffect(() => {
-    void appWindow.setDecorations(!isFramelessWindow).catch(() => undefined);
-  }, [isFramelessWindow]);
+    void appWindow.setDecorations(false).catch(() => undefined);
+  }, []);
 
   const liveKitVoice = useLiveKitVoice({
     token,
@@ -355,6 +368,24 @@ export default function App() {
                   },
                 ],
               },
+              notifications: [
+                {
+                  id: crypto.randomUUID(),
+                  kind: "call",
+                  title: activeCall.direction === "incoming" ? `Missed call from ${activeCall.title}` : `${activeCall.title} did not answer`,
+                  body: activeCall.direction === "incoming"
+                    ? "You missed an incoming call. Open the call panel to call back."
+                    : "The other side did not answer before the call timed out.",
+                  chatId: activeCall.roomId,
+                  unread: true,
+                  createdAt: new Date().toISOString(),
+                  actions: [
+                    { id: "open", label: "Open" },
+                    { id: "dismiss", label: "Dismiss" },
+                  ],
+                } satisfies AppNotification,
+                ...state.notifications,
+              ].slice(0, 32),
             }
           : state,
       );
@@ -452,6 +483,15 @@ export default function App() {
           onToggleTheme={toggleTheme}
           connectionLabel={null}
         />
+        <NotificationCenter
+          isOpen={notificationCenterOpen}
+          notifications={notifications}
+          onClose={closeNotificationCenter}
+          onClear={clearNotifications}
+          onMarkAllMentionsRead={markAllMentionsRead}
+          onAction={handleNotificationAction}
+          onDismiss={dismissNotification}
+        />
         <div className="flex-1 overflow-auto">
           <AuthScreen
             onLogin={(form) => void login(form)}
@@ -464,7 +504,7 @@ export default function App() {
     );
   }
 
-  const shouldShowSplash = !isReady;
+  const shouldShowSplash = !isReady && chats.length === 0 && !currentUser;
 
   const openConfirm = (options: NonNullable<typeof confirmState>) => setConfirmState(options);
 
@@ -506,6 +546,17 @@ export default function App() {
             theme={theme}
             onToggleTheme={toggleTheme}
             connectionLabel={titleConnectionLabel}
+            onNotificationsOpen={openNotificationCenter}
+            notificationCount={notifications.length}
+          />
+          <NotificationCenter
+            isOpen={notificationCenterOpen}
+            notifications={notifications}
+            onClose={closeNotificationCenter}
+            onClear={clearNotifications}
+            onMarkAllMentionsRead={markAllMentionsRead}
+            onAction={handleNotificationAction}
+            onDismiss={dismissNotification}
           />
           <div className="relative grid min-h-0 flex-1 grid-cols-[338px_1fr]">
             <Sidebar
@@ -660,7 +711,6 @@ export default function App() {
                 currentSessionId={currentSessionId}
                 theme={theme}
                 language={language}
-                isFramelessWindow={isFramelessWindow}
                 isSessionsLoading={isSessionsLoading}
                 isSaving={isProfileSaving}
                 error={authError}
@@ -671,7 +721,6 @@ export default function App() {
                 onRevokeOtherSessions={() => void revokeOtherSessions()}
                 onToggleTheme={toggleTheme}
                 onChangeLanguage={setLanguage}
-                onToggleFramelessWindow={setFramelessWindow}
                 onSaveProfile={(payload) => void updateProfile(payload)}
                 onUploadAvatar={(file) => void uploadAvatar(file)}
               />

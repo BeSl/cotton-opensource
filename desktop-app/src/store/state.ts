@@ -25,6 +25,8 @@ export const initialChatState: ChatState = {
   replyToMessage: null,
   pendingSendIdempotencyByChatId: {},
   pendingOutgoingMessages: [],
+  notifications: [],
+  notificationCenterOpen: false,
   voicePresenceByRoomId: {},
   theme: "light",
   language: "en",

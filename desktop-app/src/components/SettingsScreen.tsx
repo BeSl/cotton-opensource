@@ -10,8 +10,7 @@ import {
   Shield, 
   Sparkles, 
   UserRound,
-  Bell,
-  SquareDashedBottomCode
+  Bell
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
@@ -222,7 +221,6 @@ export function SettingsScreen({
   currentSessionId,
   theme: _theme,
   language,
-  isFramelessWindow,
   isSessionsLoading,
   isSaving,
   error,
@@ -233,7 +231,6 @@ export function SettingsScreen({
   onRevokeOtherSessions,
   onToggleTheme: _onToggleTheme,
   onChangeLanguage,
-  onToggleFramelessWindow,
   onSaveProfile,
   onUploadAvatar,
 }: {
@@ -244,7 +241,6 @@ export function SettingsScreen({
   theme: ThemeMode;
   _theme?: ThemeMode;
   language: Language;
-  isFramelessWindow: boolean;
   isSessionsLoading: boolean;
   isSaving: boolean;
   error: string | null;
@@ -256,7 +252,6 @@ export function SettingsScreen({
   onToggleTheme: () => void;
   _onToggleTheme?: () => void;
   onChangeLanguage: (language: Language) => void;
-  onToggleFramelessWindow: (value: boolean) => void;
   onSaveProfile: (payload: { displayName: string; bio: string; accentColor: string }) => void;
   onUploadAvatar: (file: File) => void;
 }) {
@@ -454,44 +449,7 @@ export function SettingsScreen({
                 </div>
               </motion.div>
 
-              <motion.div 
-                whileHover={{ scale: 1.01 }}
-                className="overflow-hidden rounded-[28px] border border-[var(--panel-border)] bg-[var(--chat-surface-bg)] p-6 shadow-sm"
-              >
-                <label className="mb-4 flex items-center gap-2 text-sm font-semibold text-[var(--text-strong)]">
-                  <SquareDashedBottomCode size={16} />
-                  Frameless windows
-                </label>
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-base text-[var(--text-strong)]">Use custom glass title bar</div>
-                    <div className="mt-1 text-sm text-[var(--text-muted)]">
-                      Hide the native window frame and keep Cotton chrome only.
-                    </div>
-                  </div>
-                  <motion.button
-                    type="button"
-                    onClick={() => onToggleFramelessWindow(!isFramelessWindow)}
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    className={`relative h-10 w-20 rounded-full shadow-[0_4px_16px_rgba(143,176,255,0.18)] transition ${
-                      isFramelessWindow
-                        ? "bg-gradient-to-r from-[#8fb0ff] to-[#7698ef]"
-                        : "bg-[rgba(255,255,255,0.08)]"
-                    }`}
-                    aria-pressed={isFramelessWindow}
-                  >
-                    <motion.div
-                      animate={{ x: isFramelessWindow ? 42 : 2 }}
-                      transition={{ type: "spring", stiffness: 500, damping: 30 }}
-                      className="absolute top-1 flex h-8 w-8 items-center justify-center rounded-full bg-white shadow-md"
-                    >
-                      <SquareDashedBottomCode size={14} className={isFramelessWindow ? "text-[#7698ef]" : "text-[var(--text-muted)]"} />
-                    </motion.div>
-                  </motion.button>
-                </div>
               </motion.div>
-            </motion.div>
           )}
 
 {activeSection === "account" && (
@@ -511,7 +469,26 @@ export function SettingsScreen({
                 <div className="absolute inset-0 bg-gradient-to-br from-[#8fb0ff]/5 via-transparent to-transparent opacity-0 transition-opacity duration-500 group-hover:opacity-100" />
                 <div className="relative">
                   <div className="flex items-center gap-4 mb-4">
-<motion.div 
+                    <div>
+                      <div className="text-xl font-bold text-[var(--text-strong)]">{t("profile.accountTitle")}</div>
+                      <div className="text-sm text-[var(--text-muted)]">
+                        {t("profile.signedInAs")} @{currentUser.username}
+                      </div>
+                    </div>
+                  </div>
+                  <motion.div 
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.2 }}
+                    className="mt-3 rounded-2xl bg-gradient-to-br from-[#8fb0ff]/10 to-[#7698ef]/5 border border-[var(--panel-border)] px-5 py-4 backdrop-blur-sm"
+                  >
+                    <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-soft)]">Email</div>
+                    <div className="mt-1.5 text-base font-medium text-[var(--text-strong)]">{currentUser.email}</div>
+                  </motion.div>
+                </div>
+              </motion.div>
+
+              <motion.div 
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.15 }}
@@ -602,24 +579,6 @@ export function SettingsScreen({
                   </div>
                 </div>
               </motion.div>
-                    <div>
-                      <div className="text-xl font-bold text-[var(--text-strong)]">{t("profile.accountTitle")}</div>
-                      <div className="text-sm text-[var(--text-muted)]">
-                        {t("profile.signedInAs")} @{currentUser.username}
-                      </div>
-                    </div>
-                  </div>
-                  <motion.div 
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.2 }}
-                    className="mt-5 rounded-2xl bg-[var(--window-bg)]/50 px-5 py-4 backdrop-blur-sm"
-                  >
-                    <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-soft)]">Email</div>
-                    <div className="mt-2 text-base font-medium text-[var(--text-strong)]">{currentUser.email}</div>
-                  </motion.div>
-                </div>
-              </motion.div>
 
               <motion.div 
                 whileHover={{ scale: 1.01 }}
@@ -629,12 +588,16 @@ export function SettingsScreen({
                   <UserRound size={16} />
                   Profile Status
                 </label>
-                <div className="flex items-start gap-4">
-                  <div className={`mt-1 h-4 w-4 rounded-full ${
-                    (currentUser.displayName || currentUser.bio) 
-                      ? "bg-gradient-to-br from-[#4caf50] to-[#45a049] shadow-[0_0_8px_rgba(76,175,80,0.4)]" 
-                      : "bg-gradient-to-br from-[#ff9800] to-[#f57c00] shadow-[0_0_8px_rgba(255,152,0,0.4)]"
-                  }`} />
+                <div className="flex items-center gap-4 rounded-2xl bg-[var(--window-bg)]/50 p-4">
+                  <motion.div 
+                    animate={{ scale: [1, 1.1, 1] }}
+                    transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                    className={`mt-1 h-5 w-5 rounded-full ${
+                      (currentUser.displayName || currentUser.bio) 
+                        ? "bg-gradient-to-br from-[#4caf50] to-[#45a049] shadow-[0_0_12px_rgba(76,175,80,0.5)]" 
+                        : "bg-gradient-to-br from-[#ff9800] to-[#f57c00] shadow-[0_0_12px_rgba(255,152,0,0.5)]"
+                    }`} 
+                  />
                   <div className="flex-1">
                     <div className="text-base font-medium text-[var(--text-strong)]">
                       {(currentUser.displayName || currentUser.bio) 
@@ -663,7 +626,7 @@ export function SettingsScreen({
                     Notifications
                   </label>
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between rounded-2xl bg-[var(--window-bg)]/50 p-4">
                       <div>
                         <div className="text-base font-medium text-[var(--text-strong)]">Desktop notifications</div>
                         <div className="text-sm text-[var(--text-muted)]">Get notified about new messages</div>
@@ -672,14 +635,14 @@ export function SettingsScreen({
                         type="button"
                         whileHover={{ scale: 1.1 }}
                         whileTap={{ scale: 0.9 }}
-                        className="relative h-8 w-14 rounded-full bg-gradient-to-r from-[#8fb0ff] to-[#7698ef] shadow-[0_2px_8px_rgba(143,176,255,0.3)]"
+                        className="relative h-10 w-16 rounded-full bg-gradient-to-r from-[#8fb0ff] to-[#7698ef] shadow-[0_4px_12px_rgba(143,176,255,0.35)]"
                       >
                         <motion.div
-                          animate={{ x: 24 }}
+                          animate={{ x: 26 }}
                           transition={{ type: "spring", stiffness: 500, damping: 30 }}
-                          className="absolute top-1 h-6 w-6 rounded-full bg-white shadow-sm flex items-center justify-center"
+                          className="absolute top-1 flex h-8 w-8 items-center justify-center rounded-full bg-white shadow-lg"
                         >
-                          <Bell size={12} className="text-[#7698ef]" />
+                          <Bell size={14} className="text-[#7698ef]" />
                         </motion.div>
                       </motion.button>
                     </div>

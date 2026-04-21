@@ -243,6 +243,17 @@ export function MessageList({
   return (
     <>
       <div ref={scrollContainerRef} className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto">
+        {messages.length === 0 ? (
+          <div className="flex min-h-[100%] items-center justify-center px-10 py-16">
+            <div className="max-w-md text-center">
+              <div className="mx-auto mb-4 h-14 w-14 rounded-[22px] border border-[var(--panel-border)] bg-[rgba(255,255,255,0.04)]" />
+              <h3 className="text-xl font-semibold text-[var(--text-strong)]">Chat is ready</h3>
+              <p className="mt-3 text-sm leading-6 text-[var(--text-muted)]">
+                Messages will appear here as soon as history finishes loading, and any queued replies will be sent after reconnect.
+              </p>
+            </div>
+          </div>
+        ) : null}
         <div
           style={{
             height: `${virtualizer.getTotalSize()}px`,

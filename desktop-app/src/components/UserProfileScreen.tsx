@@ -71,18 +71,30 @@ export function UserProfileScreen({
       </div>
 
       <div className={styles.content}>
-        <div className="flex flex-col items-center px-6 pb-6 pt-8">
+        <div className="relative flex flex-col items-center px-6 pb-6 pt-8">
+          <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-[var(--chat-surface-bg)] to-transparent" />
           <motion.div
             initial={{ scale: 0.8, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             transition={{ type: "spring", stiffness: 200 }}
+            className="relative z-10"
           >
-            <Avatar
-              from="#50637d"
-              to="#c7d4ea"
-              size="h-32 w-32"
-              imageUrl={user.avatarPreviewUrl || user.avatarUrl}
-            />
+            <div className="relative">
+              <div className="absolute inset-0 rounded-full bg-gradient-to-br from-[#8fb0ff]/30 to-[#7698ef]/10 blur-2xl" />
+              <Avatar
+                from="#50637d"
+                to="#c7d4ea"
+                size="h-32 w-32"
+                imageUrl={user.avatarPreviewUrl || user.avatarUrl}
+              />
+              {isOnline && (
+                <motion.div
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1 }}
+                  className="absolute bottom-1 right-1 h-5 w-5 rounded-full border-4 border-[var(--window-bg)] bg-green-500"
+                />
+              )}
+            </div>
           </motion.div>
 
           <motion.div
@@ -93,7 +105,7 @@ export function UserProfileScreen({
           >
             <h1 className="text-2xl font-bold text-[var(--text-strong)]">{user.displayName || user.username}</h1>
             <div className="mt-1 flex items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
-              <span className={`inline-block h-2 w-2 rounded-full ${isOnline ? "bg-green-500" : "bg-slate-500"}`}></span>
+              <span className={`inline-block h-2 w-2 rounded-full ${isOnline ? "bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]" : "bg-slate-500"}`}></span>
               <span>{statusLabel}</span>
             </div>
             <div className="mt-1 text-sm text-[var(--text-muted)]">@{user.username}</div>
@@ -106,47 +118,55 @@ export function UserProfileScreen({
           transition={{ delay: 0.15 }}
           className="grid grid-cols-4 gap-3 px-6 pb-6"
         >
-          <button
+          <motion.button
             type="button"
             onClick={onSendMessage}
-            className="flex flex-col items-center gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-4 transition hover:bg-[var(--surface-hover)]"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className="group relative flex flex-col items-center gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-4 transition-all hover:bg-gradient-to-br hover:from-[#8fb0ff]/10 hover:to-[#7698ef]/5 hover:shadow-lg hover:shadow-[#8fb0ff]/10"
           >
-            <div className="grid h-12 w-12 place-items-center rounded-full bg-[var(--window-bg)]">
+            <div className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#8fb0ff]/20 to-[#7698ef]/10 shadow-md group-hover:shadow-lg group-hover:shadow-[#8fb0ff]/20">
               <MessageCircle size={20} className="text-[var(--text-strong)]" />
             </div>
             <span className="text-xs text-[var(--text-muted)]">Написать</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             onClick={onStartCall}
-            className="flex flex-col items-center gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-4 transition hover:bg-[var(--surface-hover)]"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className="group relative flex flex-col items-center gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-4 transition-all hover:bg-gradient-to-br hover:from-[#8fb0ff]/10 hover:to-[#7698ef]/5 hover:shadow-lg hover:shadow-[#8fb0ff]/10"
           >
-            <div className="grid h-12 w-12 place-items-center rounded-full bg-[var(--window-bg)]">
+            <div className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#8fb0ff]/20 to-[#7698ef]/10 shadow-md group-hover:shadow-lg group-hover:shadow-[#8fb0ff]/20">
               <Phone size={20} className="text-[var(--text-strong)]" />
             </div>
             <span className="text-xs text-[var(--text-muted)]">Позвонить</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
-            className="flex flex-col items-center gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-4 transition hover:bg-[var(--surface-hover)]"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className="group relative flex flex-col items-center gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-4 transition-all hover:bg-gradient-to-br hover:from-[#8fb0ff]/10 hover:to-[#7698ef]/5 hover:shadow-lg hover:shadow-[#8fb0ff]/10"
           >
-            <div className="grid h-12 w-12 place-items-center rounded-full bg-[var(--window-bg)]">
+            <div className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#8fb0ff]/20 to-[#7698ef]/10 shadow-md group-hover:shadow-lg group-hover:shadow-[#8fb0ff]/20">
               <Bell size={20} className="text-[var(--text-strong)]" />
             </div>
             <span className="text-xs text-[var(--text-muted)]">Убрать звук</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
-            className="flex flex-col items-center gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-4 transition hover:bg-[var(--surface-hover)]"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className="group relative flex flex-col items-center gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-4 transition-all hover:bg-gradient-to-br hover:from-[#8fb0ff]/10 hover:to-[#7698ef]/5 hover:shadow-lg hover:shadow-[#8fb0ff]/10"
           >
-            <div className="grid h-12 w-12 place-items-center rounded-full bg-[var(--window-bg)]">
+            <div className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#8fb0ff]/20 to-[#7698ef]/10 shadow-md group-hover:shadow-lg group-hover:shadow-[#8fb0ff]/20">
               <MoreHorizontal size={20} className="text-[var(--text-strong)]" />
             </div>
             <span className="text-xs text-[var(--text-muted)]">Ещё</span>
-          </button>
+          </motion.button>
         </motion.div>
 
         {user.bio ? (
@@ -154,7 +174,7 @@ export function UserProfileScreen({
             initial={{ y: 20, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ delay: 0.2 }}
-            className="mx-6 mb-4 rounded-2xl bg-[var(--chat-surface-bg)] p-4"
+            className="mx-6 mb-4 rounded-2xl border border-[var(--panel-border)] bg-gradient-to-br from-[var(--chat-surface-bg)] to-[var(--window-bg)] p-4 shadow-md"
           >
             <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-soft)]">О себе</div>
             <div className="text-sm leading-relaxed text-[var(--text-strong)]">{user.bio}</div>
@@ -167,14 +187,14 @@ export function UserProfileScreen({
           transition={{ delay: 0.25 }}
           className="mx-6 mb-4"
         >
-          <div className="flex gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-1">
+          <div className="relative flex gap-2 rounded-2xl bg-[var(--chat-surface-bg)] p-1.5">
             <button
               type="button"
               onClick={() => setActiveTab("media")}
-              className={`flex-1 rounded-xl px-4 py-2 text-sm font-medium transition ${
+              className={`relative flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all ${
                 activeTab === "media"
-                  ? "bg-gradient-to-r from-[#8fb0ff] to-[#7698ef] text-white shadow-md"
-                  : "text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+                  ? "bg-gradient-to-r from-[#8fb0ff] to-[#7698ef] text-white shadow-lg shadow-[#8fb0ff]/25"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--surface-hover)]"
               }`}
             >
               Медиа {mediaCountLabel}
@@ -182,10 +202,10 @@ export function UserProfileScreen({
             <button
               type="button"
               onClick={() => setActiveTab("audio")}
-              className={`flex-1 rounded-xl px-4 py-2 text-sm font-medium transition ${
+              className={`relative flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all ${
                 activeTab === "audio"
-                  ? "bg-gradient-to-r from-[#8fb0ff] to-[#7698ef] text-white shadow-md"
-                  : "text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+                  ? "bg-gradient-to-r from-[#8fb0ff] to-[#7698ef] text-white shadow-lg shadow-[#8fb0ff]/25"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--surface-hover)]"
               }`}
             >
               Аудио {audioCountLabel}
@@ -207,49 +227,56 @@ export function UserProfileScreen({
           ) : null}
 
           {!isMediaLoading && activeTab === "media" ? (
-            <div className="overflow-hidden rounded-2xl bg-[var(--chat-surface-bg)]">
+            <div className="overflow-hidden rounded-2xl border border-[var(--panel-border)] bg-gradient-to-br from-[var(--chat-surface-bg)] to-[var(--window-bg)]">
               {mediaItems.length > 0 ? (
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-3 gap-0.5">
                   {mediaItems.map((item) => (
                     <a
                       key={item.id}
                       href={item.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="relative aspect-square overflow-hidden bg-[var(--window-bg)] transition hover:opacity-80"
+                      className="group relative aspect-square overflow-hidden bg-[var(--window-bg)] transition hover:opacity-90"
                     >
                       {item.kind === "video" ? (
                         <video src={item.url} className="h-full w-full object-cover" muted playsInline />
                       ) : (
                         <img src={item.url} alt={item.file_name} className="h-full w-full object-cover" />
                       )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
                     </a>
                   ))}
                 </div>
               ) : (
-                <div className="flex flex-col items-center gap-3 p-8">
-                  <div className="grid h-16 w-16 place-items-center rounded-full bg-[var(--window-bg)]">
+                <div className="flex flex-col items-center gap-3 p-10">
+                  <div className="grid h-16 w-16 place-items-center rounded-2xl bg-gradient-to-br from-[#8fb0ff]/15 to-[#7698ef]/5 shadow-lg shadow-[#8fb0ff]/10">
                     <Image size={28} className="text-[var(--text-muted)]" />
                   </div>
-                  <div className="text-sm text-[var(--text-muted)]">Здесь будут фото и видео из ваших общих чатов</div>
+                  <div className="text-sm text-[var(--text-muted)] text-center">Здесь будут фото и видео из ваших общих чатов</div>
                 </div>
               )}
             </div>
           ) : null}
 
           {!isMediaLoading && activeTab === "audio" ? (
-            <div className="overflow-hidden rounded-2xl bg-[var(--chat-surface-bg)]">
+            <div className="overflow-hidden rounded-2xl border border-[var(--panel-border)] bg-gradient-to-br from-[var(--chat-surface-bg)] to-[var(--window-bg)]">
               {audioItems.length > 0 ? (
                 <div>
-                  {audioItems.map((item) => (
-                    <div
+                  {audioItems.map((item, idx) => (
+                    <motion.div
                       key={item.id}
-                      className="border-b border-[var(--panel-border)] p-4 last:border-b-0"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: idx * 0.05 }}
+                      className="group border-b border-[var(--panel-border)] p-4 last:border-b-0 transition hover:bg-[var(--surface-hover)]"
                     >
                       <div className="flex items-center gap-4">
-                        <div className="grid h-12 w-12 flex-shrink-0 place-items-center rounded-full bg-[var(--window-bg)]">
+                        <motion.div
+                          whileHover={{ scale: 1.1 }}
+                          className="grid h-12 w-12 flex-shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[#8fb0ff]/20 to-[#7698ef]/10 shadow-md group-hover:shadow-lg group-hover:shadow-[#8fb0ff]/20"
+                        >
                           <Play size={18} className="translate-x-[1px] text-[var(--text-strong)]" />
-                        </div>
+                        </motion.div>
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium text-[var(--text-strong)]">
                             {item.file_name}
@@ -258,15 +285,15 @@ export function UserProfileScreen({
                         </div>
                       </div>
                       <audio className="mt-3 w-full" controls preload="none" src={item.url} />
-                    </div>
+                    </motion.div>
                   ))}
                 </div>
               ) : (
-                <div className="flex flex-col items-center gap-3 p-8">
-                  <div className="grid h-16 w-16 place-items-center rounded-full bg-[var(--window-bg)]">
+                <div className="flex flex-col items-center gap-3 p-10">
+                  <div className="grid h-16 w-16 place-items-center rounded-2xl bg-gradient-to-br from-[#8fb0ff]/15 to-[#7698ef]/5 shadow-lg shadow-[#8fb0ff]/10">
                     <Music size={28} className="text-[var(--text-muted)]" />
                   </div>
-                  <div className="text-sm text-[var(--text-muted)]">Здесь будут голосовые и аудиофайлы из ваших общих чатов</div>
+                  <div className="text-sm text-[var(--text-muted)] text-center">Здесь будут голосовые и аудиофайлы из ваших общих чатов</div>
                 </div>
               )}
             </div>

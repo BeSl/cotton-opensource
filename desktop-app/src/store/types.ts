@@ -15,6 +15,23 @@ import type {
 
 export type ChatActivity = "typing" | "recording_voice";
 
+export interface AppNotificationAction {
+  id: string;
+  label: string;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: "message" | "call" | "system" | "network";
+  title: string;
+  body: string;
+  createdAt: string;
+  chatId?: string | null;
+  messageId?: string | null;
+  unread?: boolean;
+  actions: AppNotificationAction[];
+}
+
 export interface PendingOutgoingMessage {
   clientId: string;
   roomId: string;
@@ -47,6 +64,8 @@ export interface ChatState {
   replyToMessage: { id: string; text: string; senderName: string } | null;
   pendingSendIdempotencyByChatId: Record<string, { key: string; signature: string }>;
   pendingOutgoingMessages: PendingOutgoingMessage[];
+  notifications: AppNotification[];
+  notificationCenterOpen: boolean;
   voicePresenceByRoomId: Record<string, { participantIds: string[]; participantCount: number }>;
   theme: ThemeMode;
   language: Language;
@@ -126,6 +145,12 @@ export interface ChatActions {
   toggleScreenShareEnabled: () => Promise<void>;
   hideCallOverlay: () => void;
   showCallOverlay: () => void;
+  openNotificationCenter: () => void;
+  closeNotificationCenter: () => void;
+  dismissNotification: (notificationId: string) => void;
+  clearNotifications: () => void;
+  markAllMentionsRead: () => void;
+  handleNotificationAction: (notificationId: string, actionId: string) => void;
   toggleTheme: () => void;
   setLanguage: (language: Language) => void;
   setFramelessWindow: (value: boolean) => void;
@@ -137,6 +162,7 @@ export interface ChatActions {
   updateProfile: (payload: { displayName: string; bio: string; accentColor: string }) => Promise<void>;
   uploadAvatar: (file: File) => Promise<void>;
   connectRealtime: () => void;
+  disconnectRealtime: () => void;
   applyRealtimeEvent: (event: BackendWsEvent) => void;
 }
 

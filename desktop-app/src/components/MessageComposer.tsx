@@ -53,6 +53,7 @@ export function MessageComposer({
   const chunksRef = useRef<Blob[]>([]);
   const recordingIntervalRef = useRef<number | null>(null);
   const recordingStartTimeRef = useRef<number>(0);
+  const recordingStartPendingRef = useRef(false);
 
   useEffect(() => {
     const nextPreviews = attachments.map((file, index) => ({
@@ -91,6 +92,11 @@ export function MessageComposer({
   }
 
   async function startRecording() {
+    if (recording || mediaRecorderRef.current || recordingStartPendingRef.current) {
+      return;
+    }
+
+    recordingStartPendingRef.current = true;
     try {
       onTypingChange?.(true, "recording_voice");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -115,8 +121,10 @@ export function MessageComposer({
       recordingIntervalRef.current = window.setInterval(() => {
         setRecordingTime(Math.floor((Date.now() - recordingStartTimeRef.current) / 1000));
       }, 100);
+      recordingStartPendingRef.current = false;
     } catch (error) {
       onTypingChange?.(false, "recording_voice");
+      recordingStartPendingRef.current = false;
       console.error("Failed to start recording:", error);
       alert("Failed to access microphone. Please check permissions.");
     }
@@ -194,6 +202,7 @@ export function MessageComposer({
       window.clearInterval(recordingIntervalRef.current);
       recordingIntervalRef.current = null;
     }
+    recordingStartPendingRef.current = false;
   }
 
   function formatTime(seconds: number): string {
@@ -266,7 +275,7 @@ export function MessageComposer({
         </div>
       ) : null}
       
-      <div className={styles.row}>
+      <div className={styles.row} style={{ minHeight: recording ? 88 : undefined }}>
         {!recording ? (
           <>
             <div className={styles.field}>
@@ -355,6 +364,11 @@ export function MessageComposer({
           </div>
         )}
       </div>
+      {!recording ? (
+        <div className={styles.footerHint}>
+          {isSending ? "Sending message..." : "Enter sends, Shift+Enter adds a new line"}
+        </div>
+      ) : null}
 
       <AnimatePresence>
         {showEmojiPicker && !recording && (

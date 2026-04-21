@@ -293,9 +293,10 @@ export function ChatWorkspace({
       <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--chat-panel-bg)]">
         <div className="flex min-h-0 flex-1 items-center justify-center bg-[var(--chat-surface-bg)] px-10">
           <div className="max-w-md text-center">
-            <h2 className="text-2xl font-semibold text-[var(--text-strong)]">No chats yet</h2>
+            <div className="mx-auto mb-4 h-14 w-14 rounded-[22px] border border-[var(--panel-border)] bg-[rgba(255,255,255,0.04)]" />
+            <h2 className="text-2xl font-semibold text-[var(--text-strong)]">No chat selected</h2>
             <p className="mt-3 text-sm leading-6 text-[var(--text-muted)]">
-              Create a new direct or group chat from the sidebar. The app is loaded, but this account does not have any rooms yet.
+              Your last open chat will appear here as soon as the cache finishes hydrating, or you can pick any room from the sidebar.
             </p>
           </div>
         </div>

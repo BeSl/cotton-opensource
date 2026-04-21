@@ -74,12 +74,27 @@ export function resolveRuntimeEndpoints(
     isDev,
   );
 
+  const apiOverride = normalizeOptionalUrl(
+    String(
+      env.VITE_API_BASE_URL ??
+        env[profileEnvKey(profile, "API_BASE_URL")] ??
+        "",
+    ),
+  );
+  const wsOverride = normalizeOptionalUrl(
+    String(
+      env.VITE_WS_BASE_URL ??
+        env[profileEnvKey(profile, "WS_BASE_URL")] ??
+        "",
+    ),
+  );
+
   if (isDev && options?.location) {
     const protocol = options.location.protocol === "https:" ? "wss:" : "ws:";
     return {
       profile,
-      apiBaseUrl: "/api/v1",
-      wsBaseUrl: `${protocol}//${options.location.host}/ws`,
+      apiBaseUrl: apiOverride ?? "/api/v1",
+      wsBaseUrl: wsOverride ?? `${protocol}//${options.location.host}/ws`,
       liveKitUrl: normalizeOptionalUrl(
         String(env.VITE_LIVEKIT_URL ?? env[profileEnvKey(profile, "LIVEKIT_URL")] ?? ""),
       ),
@@ -89,16 +104,7 @@ export function resolveRuntimeEndpoints(
   const defaults = PROFILE_DEFAULTS[profile];
   const apiBaseUrl = normalizeApiBaseUrl(
     String(
-      env.VITE_API_BASE_URL ??
-        env[profileEnvKey(profile, "API_BASE_URL")] ??
-        defaults.apiBaseUrl,
-    ),
-  );
-  const wsOverride = normalizeOptionalUrl(
-    String(
-      env.VITE_WS_BASE_URL ??
-        env[profileEnvKey(profile, "WS_BASE_URL")] ??
-        "",
+      apiOverride ?? defaults.apiBaseUrl,
     ),
   );
   const liveKitUrl = normalizeOptionalUrl(

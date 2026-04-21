@@ -1,17 +1,19 @@
- import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
+import { getPendingReceiptMessageIds } from "@cotton/chat-core/domain";
 import { mapMessageToUiMessage, mapUserToCurrentUser } from "@cotton/chat-core/presenters";
 import { translate, translateError } from "../i18n/translate";
 import { backend, fetchPresenceSnapshot } from "../services/backend";
 import { tauriBackend } from "../services/tauriBackend";
 import { tauriAuth } from "../services/tauriAuth";
-import { tauriRealtime } from "../services/tauriRealtime";
 import { applyPresenceToChats, buildChats, indexRooms, initialChatState } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
 import type { PresenceEntry } from "../types/chat";
 
 export function createAuthActions({ set, get }: ChatActionContext): ChatActionSlice<"initialize" | "login" | "register" | "logout" | "loadSessions" | "revokeSession" | "revokeOtherSessions"> {
+  let initializeRequestId = 0;
+
   return {
     initialize: async () => {
+      const requestId = ++initializeRequestId;
       let state = get();
       let { token, currentUser, refreshToken } = state;
       console.log("[Initialize] token:", !!token, "currentUser:", !!currentUser);
@@ -28,6 +30,7 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         console.log("[Initialize] Fetching rooms...");
         const rooms = await tauriBackend.getRooms(token);
         console.log("[Initialize] Got rooms:", rooms.length);
+        if (requestId !== initializeRequestId) return;
 
         const roomsById = indexRooms(rooms);
         
@@ -50,6 +53,7 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           ...get().presenceByUserId,
           ...presenceByUserId,
         });
+        if (requestId !== initializeRequestId) return;
         const persistedSelectedChatId = get().selectedChatId;
         const selectedChatId =
           (persistedSelectedChatId && chats.some((chat) => chat.id === persistedSelectedChatId) ? persistedSelectedChatId : null) ??
@@ -58,11 +62,13 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
         
         console.log("[Initialize] Selected chat:", selectedChatId);
         const initialMessages = selectedChatId ? await tauriBackend.getMessages(token, selectedChatId) : [];
+        if (requestId !== initializeRequestId) return;
         console.log("[Initialize] Got messages:", initialMessages.length);
         
         const unreadMessageIds =
           selectedChatId && currentUser ? getPendingReceiptMessageIds(initialMessages, currentUser.id) : [];
         const nextCurrentUser = mapUserToCurrentUser(user, backend.resolveMediaUrl);
+        if (requestId !== initializeRequestId) return;
 
         set({
           currentUser: {
@@ -121,8 +127,36 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
           }
         }
         const { language, theme, isFramelessWindow } = get();
+        const {
+          roomsById,
+          chats,
+          messagesByChatId,
+          typingByChatId,
+          presenceByUserId,
+          voicePresenceByRoomId,
+          selectedChatId,
+          composerDraftsByChatId,
+          pendingOutgoingMessages,
+          pendingSendIdempotencyByChatId,
+          composerValue,
+          composerAttachments,
+          replyToMessage,
+        } = get();
         set({
           ...initialChatState,
+          roomsById,
+          chats,
+          messagesByChatId,
+          typingByChatId,
+          presenceByUserId,
+          voicePresenceByRoomId,
+          selectedChatId,
+          composerDraftsByChatId,
+          pendingOutgoingMessages,
+          pendingSendIdempotencyByChatId,
+          composerValue,
+          composerAttachments,
+          replyToMessage,
           theme,
           language,
           isFramelessWindow,
@@ -197,7 +231,7 @@ export function createAuthActions({ set, get }: ChatActionContext): ChatActionSl
 
     logout: async () => {
       const { token } = get();
-      await tauriRealtime.disconnect().catch(() => undefined);
+      get().disconnectRealtime();
       if (token) {
         await tauriAuth.logout(token).catch(() => undefined);
       }

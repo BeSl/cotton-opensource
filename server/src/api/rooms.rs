@@ -105,12 +105,8 @@ fn map_room_summary(row: RoomRow) -> RoomSummary {
                 .last_message_attachments
                 .and_then(|value| serde_json::from_value(value).ok())
                 .unwrap_or_default(),
-            created_at: row
-                .last_message_created_at
-                .expect("last_message_created_at present"),
-            sender_id: row
-                .last_message_sender_id
-                .expect("last_message_sender_id present"),
+            created_at: row.last_message_created_at.unwrap_or(row.updated_at),
+            sender_id: row.last_message_sender_id.unwrap_or(row.creator_id),
             sender_display_name: None,
         }),
     }
@@ -197,6 +193,15 @@ pub(crate) async fn publish_room_updated_event(
     user_ids: &[Uuid],
 ) -> Result<()> {
     publish_room_event(state, "chat.updated", room_id, user_ids).await
+}
+
+fn log_room_event_publish_failure(action: &str, room_id: Uuid, err: &AppError) {
+    tracing::warn!(
+        action = action,
+        room_id = %room_id,
+        error = ?err,
+        "room event publish failed after database commit"
+    );
 }
 
 async fn fetch_room_summaries(
@@ -495,10 +500,14 @@ async fn create_room(
     }
 
     tx.commit().await?;
-    publish_room_event(&state, "chat.created", room_id, &broadcast_user_ids).await?;
+    if let Err(err) = publish_room_event(&state, "chat.created", room_id, &broadcast_user_ids).await {
+        log_room_event_publish_failure("create_room", room_id, &err);
+    }
     if room_kind == "server" {
         for child_room_id in fetch_server_channel_ids(&state, room_id).await? {
-            publish_room_event(&state, "chat.created", child_room_id, &broadcast_user_ids).await?;
+            if let Err(err) = publish_room_event(&state, "chat.created", child_room_id, &broadcast_user_ids).await {
+                log_room_event_publish_failure("create_room_child", child_room_id, &err);
+            }
         }
     }
     let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;
@@ -620,7 +629,9 @@ async fn create_direct_room(
         room_id
     };
 
-    publish_room_event(&state, "chat.created", room_id, &[user_id, req.user_id]).await?;
+    if let Err(err) = publish_room_event(&state, "chat.created", room_id, &[user_id, req.user_id]).await {
+        log_room_event_publish_failure("create_direct_room", room_id, &err);
+    }
     let room = fetch_room_summary_for_user(&state, user_id, room_id).await?;
     store_idempotent_response(
         &state,
@@ -771,7 +782,9 @@ async fn update_room(
             .bind(room_id)
             .fetch_all(&state.db)
             .await?;
-    publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
+    if let Err(err) = publish_room_event(&state, "chat.updated", room_id, &member_ids).await {
+        log_room_event_publish_failure("update_room", room_id, &err);
+    }
     store_idempotent_response(
         &state,
         user_id,
@@ -816,7 +829,9 @@ async fn set_room_pinned(
     .await?;
 
     let summary = fetch_room_summary_for_user(&state, user_id, room_id).await?;
-    publish_room_event(&state, "chat.updated", room_id, &[user_id]).await?;
+    if let Err(err) = publish_room_event(&state, "chat.updated", room_id, &[user_id]).await {
+        log_room_event_publish_failure("set_room_pinned", room_id, &err);
+    }
     Ok(Json(summary))
 }
 
@@ -902,14 +917,32 @@ async fn delete_room(
                 .await
                 .map_err(|_| AppError::Internal)?;
         }
-    } else {
-        sqlx::query("DELETE FROM rooms WHERE id = $1")
-            .bind(room_id)
-            .execute(&state.db)
-            .await?;
+    } else if room.room_kind == "server" {
+        let mut tx = state.db.begin().await?;
+        let child_room_ids = fetch_server_channel_ids(&state, room_id).await?;
+        let mut rooms_to_delete = Vec::with_capacity(child_room_ids.len() + 1);
+        rooms_to_delete.push(room_id);
+        rooms_to_delete.extend(child_room_ids.iter().copied());
 
-        for affected_room_id in affected_room_ids {
-            state
+        for target_room_id in &rooms_to_delete {
+            sqlx::query("DELETE FROM room_members WHERE room_id = $1")
+                .bind(target_room_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM messages WHERE room_id = $1")
+                .bind(target_room_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM rooms WHERE id = $1")
+                .bind(target_room_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        tx.commit().await?;
+
+        for affected_room_id in rooms_to_delete {
+            if let Err(err) = state
                 .realtime_bus
                 .publish_durable(&WsEvent {
                     kind: WsEventKind::ChatDeleted,
@@ -925,7 +958,38 @@ async fn delete_room(
                     voice: None,
                 })
                 .await
-                .map_err(|_| AppError::Internal)?;
+            {
+                log_room_event_publish_failure("delete_room_server", affected_room_id, &AppError::Internal);
+                tracing::warn!(error = ?err, "room delete event publish failed");
+            }
+        }
+    } else {
+        sqlx::query("DELETE FROM rooms WHERE id = $1")
+            .bind(room_id)
+            .execute(&state.db)
+            .await?;
+
+        for affected_room_id in affected_room_ids {
+            if let Err(err) = state
+                .realtime_bus
+                .publish_durable(&WsEvent {
+                    kind: WsEventKind::ChatDeleted,
+                    room_id: Some(affected_room_id),
+                    message_id: None,
+                    user_ids: member_ids.clone(),
+                    room: None,
+                    message: None,
+                    receipt: None,
+                    typing: None,
+                    presence: None,
+                    call: None,
+                    voice: None,
+                })
+                .await
+            {
+                log_room_event_publish_failure("delete_room", affected_room_id, &AppError::Internal);
+                tracing::warn!(error = ?err, "room delete event publish failed");
+            }
         }
     }
 
@@ -1033,10 +1097,14 @@ async fn add_room_members(
             .bind(room_id)
             .fetch_all(&state.db)
             .await?;
-    publish_room_event(&state, "chat.updated", room_id, &member_ids).await?;
+    if let Err(err) = publish_room_event(&state, "chat.updated", room_id, &member_ids).await {
+        log_room_event_publish_failure("add_room_members", room_id, &err);
+    }
     if room.room_kind == "server" {
         for child_room_id in fetch_server_channel_ids(&state, room_id).await? {
-            publish_room_event(&state, "chat.updated", child_room_id, &member_ids).await?;
+            if let Err(err) = publish_room_event(&state, "chat.updated", child_room_id, &member_ids).await {
+                log_room_event_publish_failure("add_room_members_child", child_room_id, &err);
+            }
         }
     }
     let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;

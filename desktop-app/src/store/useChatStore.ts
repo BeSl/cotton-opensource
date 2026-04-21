@@ -14,10 +14,18 @@ const SNAPSHOT_KEYS = new Set([
   "selectedChatId",
   "composerDraftsByChatId",
   "currentSessionId",
+  "roomsById",
+  "chats",
+  "messagesByChatId",
+  "typingByChatId",
+  "presenceByUserId",
+  "voicePresenceByRoomId",
   "theme",
   "language",
   "isFramelessWindow",
 ]);
+
+let lastSnapshotSignature: string | null = null;
 
 function buildPersistedSnapshot(state: ChatStore) {
   return {
@@ -32,6 +40,12 @@ function buildPersistedSnapshot(state: ChatStore) {
     selectedChatId: state.selectedChatId,
     composerDraftsByChatId: state.composerDraftsByChatId,
     currentSessionId: state.currentSessionId,
+    roomsById: state.roomsById,
+    chats: state.chats,
+    messagesByChatId: state.messagesByChatId,
+    typingByChatId: state.typingByChatId,
+    presenceByUserId: state.presenceByUserId,
+    voicePresenceByRoomId: state.voicePresenceByRoomId,
     theme: state.theme,
     language: state.language,
     isFramelessWindow: state.isFramelessWindow,
@@ -62,5 +76,9 @@ void tauriState.getSnapshot()
   .catch(() => undefined);
 
 useChatStore.subscribe((state) => {
-  void tauriState.setSnapshot(buildPersistedSnapshot(state)).catch(() => undefined);
+  const snapshot = buildPersistedSnapshot(state);
+  const signature = JSON.stringify(snapshot);
+  if (signature === lastSnapshotSignature) return;
+  lastSnapshotSignature = signature;
+  void tauriState.setSnapshot(snapshot).catch(() => undefined);
 });

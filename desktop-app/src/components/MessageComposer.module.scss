@@ -219,6 +219,16 @@
   gap: 14px;
 }
 
+.footerHint {
+  position: relative;
+  z-index: 1;
+  min-height: 18px;
+  padding: 8px 6px 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-soft);
+}
+
 .iconGroup {
   display: flex;
   align-items: center;

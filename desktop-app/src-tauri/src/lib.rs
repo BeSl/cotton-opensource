@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::Emitter;
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -929,8 +930,11 @@ async fn upload_commit_message_attachment(
   kind: Option<String>,
 ) -> Result<serde_json::Value, String> {
   let upload = {
-    let mut uploads = app_state.uploads.lock().await;
-    uploads.remove(session_id.trim()).ok_or_else(|| "upload session not found".to_string())?
+    let uploads = app_state.uploads.lock().await;
+    uploads
+      .get(session_id.trim())
+      .cloned()
+      .ok_or_else(|| "upload session not found".to_string())?
   };
 
   let part = reqwest::multipart::Part::bytes(upload.bytes)
@@ -941,7 +945,7 @@ async fn upload_commit_message_attachment(
   if let Some(kind) = kind.as_ref().filter(|value| !value.trim().is_empty()) {
     form = form.text("kind", kind.trim().to_string());
   }
-  request_json_value(
+  let response = request_json_value(
     &auth_state.client,
     auth_state
       .client
@@ -949,7 +953,14 @@ async fn upload_commit_message_attachment(
       .headers(auth_headers(&auth_state, token.trim())?)
       .multipart(form),
   )
-  .await
+  .await?;
+
+  {
+    let mut uploads = app_state.uploads.lock().await;
+    uploads.remove(session_id.trim());
+  }
+
+  Ok(response)
 }
 
 #[tauri::command]
@@ -960,8 +971,11 @@ async fn upload_commit_avatar(
   session_id: String,
 ) -> Result<serde_json::Value, String> {
   let upload = {
-    let mut uploads = app_state.uploads.lock().await;
-    uploads.remove(session_id.trim()).ok_or_else(|| "upload session not found".to_string())?
+    let uploads = app_state.uploads.lock().await;
+    uploads
+      .get(session_id.trim())
+      .cloned()
+      .ok_or_else(|| "upload session not found".to_string())?
   };
 
   let part = reqwest::multipart::Part::bytes(upload.bytes)
@@ -969,7 +983,7 @@ async fn upload_commit_avatar(
     .mime_str(&upload.mime_type)
     .map_err(|err| err.to_string())?;
   let form = reqwest::multipart::Form::new().part("avatar", part);
-  request_json_value(
+  let response = request_json_value(
     &auth_state.client,
     auth_state
       .client
@@ -977,7 +991,14 @@ async fn upload_commit_avatar(
       .headers(auth_headers(&auth_state, token.trim())?)
       .multipart(form),
   )
-  .await
+  .await?;
+
+  {
+    let mut uploads = app_state.uploads.lock().await;
+    uploads.remove(session_id.trim());
+  }
+
+  Ok(response)
 }
 
 #[tauri::command]
@@ -1133,6 +1154,13 @@ async fn emit_status(app: &tauri::AppHandle, status: &str, reason: Option<String
   );
 }
 
+async fn notify_message_action(app: &tauri::AppHandle, title: &str, body: &str) {
+  let _ = app.notification().builder()
+    .title(title)
+    .body(body)
+    .show();
+}
+
 async fn stop_realtime_bridge(realtime_state: &RealtimeState) {
   let mut guard = realtime_state.connection.lock().await;
   if let Some(bridge) = guard.take() {
@@ -1185,6 +1213,7 @@ async fn realtime_connect(
             }
             Some(Ok(Message::Text(text))) => {
               let _ = app_loop.emit(REALTIME_EVENT_NAME, text.to_string());
+              let _ = notify_message_action(&app_loop, "Cotton", "New realtime event received").await;
             }
             Some(Ok(Message::Close(_))) => {
               emit_status(&app_loop, "reconnecting", Some("closed".to_string())).await;
@@ -1248,18 +1277,24 @@ pub fn run() {
     .join("desktop-state.json");
   let initial_snapshot = load_snapshot_from_disk(&snapshot_path);
   let auth_state = AuthApiState {
-    client: reqwest::Client::builder()
+    client: match reqwest::Client::builder()
       .connect_timeout(Duration::from_secs(8))
       .timeout(Duration::from_secs(25))
       .tcp_keepalive(Duration::from_secs(30))
       .build()
-      .expect("reqwest client"),
+    {
+      Ok(client) => client,
+      Err(err) => {
+        log::error!("failed to build reqwest client: {err}");
+        return;
+      }
+    },
     api_base_url,
     ws_base_url,
     app_version,
   };
 
-  tauri::Builder::default()
+  let _ = tauri::Builder::default()
     .manage(auth_state)
     .manage(RealtimeState {
       next_bridge_id: Arc::new(AtomicU64::new(0)),
@@ -1325,8 +1360,7 @@ pub fn run() {
 
       Ok(())
     })
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
+    .run(tauri::generate_context!());
 }
 
 #[cfg(test)]

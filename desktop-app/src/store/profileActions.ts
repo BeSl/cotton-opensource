@@ -8,11 +8,14 @@ import type { ChatActionContext, ChatActionSlice } from "./types";
 export function createProfileActions({ set, get }: ChatActionContext): ChatActionSlice<
   "openSettings" | "closeSettings" | "closeProfile" | "openUserProfile" | "openUserProfileByUsername" | "updateProfile" | "uploadAvatar"
 > {
+  let profileRequestId = 0;
+
   return {
     openSettings: () => set({ isSettingsOpen: true, isProfileOpen: false, profileMode: "self" }),
     closeSettings: () => set({ isSettingsOpen: false }),
     closeProfile: () => set({ isProfileOpen: false, profileMode: "self", selectedProfile: null }),
     openUserProfileByUsername: async (username: string) => {
+      const requestId = ++profileRequestId;
       const { token, currentUser, chats, language } = get();
       if (!token) return;
 
@@ -44,6 +47,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
 
         try {
           const user = await tauriBackend.getUserById(token, chatContact.id);
+          if (requestId !== profileRequestId) return;
           set({
             isSettingsOpen: false,
             isProfileOpen: true,
@@ -61,6 +65,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
       }
     },
     openUserProfile: async (userId) => {
+      const requestId = ++profileRequestId;
       const { token, currentUser, chats, language } = get();
       if (!token) return;
 
@@ -88,6 +93,7 @@ export function createProfileActions({ set, get }: ChatActionContext): ChatActio
 
       try {
         const user = await tauriBackend.getUserById(token, userId);
+        if (requestId !== profileRequestId) return;
         set({
           isSettingsOpen: false,
           isProfileOpen: true,

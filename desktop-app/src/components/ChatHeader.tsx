@@ -39,7 +39,7 @@ export function ChatHeader({
           </div>
           <div className={styles.statusRow}>
             <span className={`${styles.statusDot} ${isOnline ? styles.statusOnline : styles.statusOffline}`} />
-            <span className={styles.statusText}>{statusLabel}</span>
+            <span className={styles.statusText}>{statusLabel ?? "Loading chat history"}</span>
           </div>
         </div>
       </button>

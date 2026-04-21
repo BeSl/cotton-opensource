@@ -438,6 +438,20 @@ fn extension_from_filename(filename: &str) -> Option<String> {
 }
 
 fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSender {
+    let reply_to = row.reply_to_message_id.and_then(|id| {
+        let created_at = row.reply_to_created_at?;
+        let sender_id = row.reply_to_sender_id?;
+        Some(crate::models::MessageSummary {
+            id,
+            content: row.reply_to_content.unwrap_or_default(),
+            message_type: None,
+            attachments: Vec::new(),
+            created_at,
+            sender_id,
+            sender_display_name: row.reply_to_sender_display_name,
+        })
+    });
+
     MessageWithSender {
         id: row.id,
         room_id: row.room_id,
@@ -455,19 +469,7 @@ fn map_message(row: MessageRow, receipt: MessageReceiptSummary) -> MessageWithSe
             avatar_url: row.sender_avatar_url,
         },
         receipts: receipt,
-        reply_to: row
-            .reply_to_message_id
-            .map(|id| crate::models::MessageSummary {
-                id,
-                content: row.reply_to_content.unwrap_or_default(),
-                message_type: None,
-                attachments: Vec::new(),
-                created_at: row
-                    .reply_to_created_at
-                    .expect("reply_to_created_at present"),
-                sender_id: row.reply_to_sender_id.expect("reply_to_sender_id present"),
-                sender_display_name: row.reply_to_sender_display_name,
-            }),
+        reply_to,
         thread_root_message_id: row.thread_root_message_id,
     }
 }
@@ -513,6 +515,15 @@ async fn publish_room_updates_for_message_activity(state: &AppState, room_id: Uu
         publish_room_updated_for_members(state, server_id).await?;
     }
     Ok(())
+}
+
+fn log_message_event_publish_failure(action: &str, room_id: Uuid, err: &AppError) {
+    tracing::warn!(
+        action = action,
+        room_id = %room_id,
+        error = ?err,
+        "message event publish failed after database commit"
+    );
 }
 
 async fn publish_room_updated_for_user(
@@ -1101,7 +1112,7 @@ async fn send_message(
     let message = messages.pop().ok_or(AppError::Internal)?;
     let member_ids = room_member_ids(&state, room_id).await?;
 
-    state
+    if let Err(err) = state
         .realtime_bus
         .publish_durable(&WsEvent {
             kind: WsEventKind::MessageCreated,
@@ -1117,7 +1128,10 @@ async fn send_message(
             voice: None,
         })
         .await
-        .map_err(|_| AppError::Internal)?;
+    {
+        log_message_event_publish_failure("send_message", room_id, &AppError::Internal);
+        tracing::warn!(error = ?err, "message created event publish failed");
+    }
 
     tracing::info!(
         audit_event = "send_message",
@@ -1128,7 +1142,9 @@ async fn send_message(
         "audit"
     );
 
-    publish_room_updates_for_message_activity(&state, room_id).await?;
+    if let Err(err) = publish_room_updates_for_message_activity(&state, room_id).await {
+        tracing::warn!(room_id = %room_id, error = ?err, "message room update publish failed");
+    }
 
     store_idempotent_response(
         &state,
@@ -1190,7 +1206,7 @@ async fn update_message(
     let message = messages.pop().ok_or(AppError::Internal)?;
     let member_ids = room_member_ids(&state, room_id).await?;
 
-    state
+    if let Err(err) = state
         .realtime_bus
         .publish_durable(&WsEvent {
             kind: WsEventKind::MessageUpdated,
@@ -1206,9 +1222,14 @@ async fn update_message(
             voice: None,
         })
         .await
-        .map_err(|_| AppError::Internal)?;
+    {
+        log_message_event_publish_failure("update_message", room_id, &AppError::Internal);
+        tracing::warn!(error = ?err, "message updated event publish failed");
+    }
 
-    publish_room_updates_for_message_activity(&state, room_id).await?;
+    if let Err(err) = publish_room_updates_for_message_activity(&state, room_id).await {
+        tracing::warn!(room_id = %room_id, error = ?err, "message room update publish failed");
+    }
 
     Ok(Json(message))
 }
@@ -1255,7 +1276,7 @@ async fn delete_message(
         .await?;
 
     let member_ids = room_member_ids(&state, room_id).await?;
-    state
+    if let Err(err) = state
         .realtime_bus
         .publish_durable(&WsEvent {
             kind: WsEventKind::MessageDeleted,
@@ -1271,9 +1292,14 @@ async fn delete_message(
             voice: None,
         })
         .await
-        .map_err(|_| AppError::Internal)?;
+    {
+        log_message_event_publish_failure("delete_message", room_id, &AppError::Internal);
+        tracing::warn!(error = ?err, "message deleted event publish failed");
+    }
 
-    publish_room_updates_for_message_activity(&state, room_id).await?;
+    if let Err(err) = publish_room_updates_for_message_activity(&state, room_id).await {
+        tracing::warn!(room_id = %room_id, error = ?err, "message room update publish failed");
+    }
 
     Ok(Json(DeleteMessageResponse {
         ok: true,

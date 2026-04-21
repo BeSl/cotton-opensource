@@ -67,10 +67,18 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
   | "toggleScreenShareEnabled"
   | "hideCallOverlay"
   | "showCallOverlay"
+  | "openNotificationCenter"
+  | "closeNotificationCenter"
+  | "dismissNotification"
+  | "clearNotifications"
+  | "markAllMentionsRead"
+  | "handleNotificationAction"
   | "toggleTheme"
   | "setLanguage"
   | "setFramelessWindow"
 > {
+  let selectChatRequestId = 0;
+
   const markPendingMessageState = (clientId: string, status: "queued" | "sending" | "failed") => {
     set((state) => ({
       pendingOutgoingMessages: state.pendingOutgoingMessages.map((entry) =>
@@ -213,6 +221,17 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
           : "failed";
 
       markPendingMessageState(clientId, nextStatus);
+      if (nextStatus === "queued") {
+        set((state) => ({
+          pendingSendIdempotencyByChatId: {
+            ...state.pendingSendIdempotencyByChatId,
+            [queuedMessage.roomId]: {
+              key: queuedMessage.idempotencyKey,
+              signature: queuedMessage.signature,
+            },
+          },
+        }));
+      }
       set({
         chatError:
           error instanceof Error
@@ -224,6 +243,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
   return {
     selectChat: async (chatId) => {
+      const requestId = ++selectChatRequestId;
       const { token, currentUser } = get();
       const initialRoom = get().roomsById[chatId];
       const resolvedChatId =
@@ -245,32 +265,44 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
 
       if (!token || !currentUser) return;
 
-      const messages = await tauriBackend.getMessages(token, resolvedChatId);
-      set((state) => ({
-        messagesByChatId: {
-          ...state.messagesByChatId,
-          [resolvedChatId]: [
-            ...messages.reverse().map((message) => mapMessageToUiMessage(message, currentUser.id, backend.resolveMediaUrl)),
-            ...state.pendingOutgoingMessages
-              .filter((entry) => entry.roomId === resolvedChatId)
-              .map((entry) =>
-                buildOptimisticMessage(
-                  entry.clientId,
-                  entry.roomId,
-                  entry.content,
-                  entry.attachments,
-                  entry.replyToMessage,
-                  entry.status,
+      try {
+        const messages = await tauriBackend.getMessages(token, resolvedChatId);
+        if (requestId !== selectChatRequestId) return;
+        set((state) => ({
+          messagesByChatId: {
+            ...state.messagesByChatId,
+            [resolvedChatId]: [
+              ...messages.reverse().map((message) => mapMessageToUiMessage(message, currentUser.id, backend.resolveMediaUrl)),
+              ...state.pendingOutgoingMessages
+                .filter((entry) => entry.roomId === resolvedChatId)
+                .map((entry) =>
+                  buildOptimisticMessage(
+                    entry.clientId,
+                    entry.roomId,
+                    entry.content,
+                    entry.attachments,
+                    entry.replyToMessage,
+                    entry.status,
+                  ),
                 ),
-              ),
-          ],
-        },
-      }));
+            ],
+          },
+          chatError: null,
+        }));
 
-      const pendingIds = getPendingReceiptMessageIds(messages, currentUser.id);
-      if (pendingIds.length > 0) {
-        void tauriBackend.markMessagesDelivered(token, resolvedChatId, pendingIds).catch(() => undefined);
-        void tauriBackend.markMessagesRead(token, resolvedChatId, pendingIds).catch(() => undefined);
+        const pendingIds = getPendingReceiptMessageIds(messages, currentUser.id);
+        if (pendingIds.length > 0) {
+          void tauriBackend.markMessagesDelivered(token, resolvedChatId, pendingIds).catch(() => undefined);
+          void tauriBackend.markMessagesRead(token, resolvedChatId, pendingIds).catch(() => undefined);
+        }
+      } catch (error) {
+        if (requestId !== selectChatRequestId) return;
+        set({
+          chatError:
+            error instanceof Error
+              ? translateError(get().language, error.message)
+              : translate(get().language, "errors.failedToFetch"),
+        });
       }
     },
 
@@ -516,6 +548,9 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
+        const idempotencyKey = createIdempotencyKey(
+          `room:create:group:${name.trim()}:${topic.trim()}:${memberIds.slice().sort().join(",")}:${iconUrl?.trim() ?? ""}`,
+        );
         const room = await tauriBackend.createRoom(
           token,
           {
@@ -526,7 +561,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
             room_kind: "group",
             icon_url: iconUrl?.trim() || undefined,
           },
-          createIdempotencyKey(`room:create:group:${name.trim()}`),
+          idempotencyKey,
         );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
@@ -552,6 +587,9 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
       if (!token) return;
 
       try {
+        const idempotencyKey = createIdempotencyKey(
+          `room:create:server:${name.trim()}:${topic.trim()}:${memberIds.slice().sort().join(",")}:${iconUrl?.trim() ?? ""}`,
+        );
         const room = await tauriBackend.createRoom(
           token,
           {
@@ -562,7 +600,7 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
             room_kind: "server",
             icon_url: iconUrl?.trim() || undefined,
           },
-          createIdempotencyKey(`room:create:server:${name.trim()}`),
+          idempotencyKey,
         );
         const roomsById = mergeRoom(get().roomsById, room);
         set({
@@ -854,6 +892,101 @@ export function createChatActions({ set, get }: ChatActionContext): ChatActionSl
     },
     hideCallOverlay: () => set({ isCallOverlayHidden: true }),
     showCallOverlay: () => set({ isCallOverlayHidden: false }),
+    openNotificationCenter: () => set({ notificationCenterOpen: true }),
+    closeNotificationCenter: () => set({ notificationCenterOpen: false }),
+    dismissNotification: (notificationId: string) =>
+      set((state) => ({ notifications: state.notifications.filter((entry) => entry.id !== notificationId) })),
+    clearNotifications: () => set({ notifications: [] }),
+    markAllMentionsRead: () => {
+      const { token } = get();
+      const mentionNotifications = get().notifications.filter((entry) => entry.kind === "message" && entry.body.toLowerCase().includes("mentioned you"));
+      if (!token || mentionNotifications.length === 0) {
+        set((state) => ({ notifications: state.notifications.filter((entry) => !(entry.kind === "message" && entry.body.toLowerCase().includes("mentioned you"))) }));
+        return;
+      }
+
+      for (const notification of mentionNotifications) {
+        if (typeof notification.chatId !== "string") continue;
+        const unread = get().messagesByChatId[notification.chatId]
+          ?.filter((message) => message.author === "contact")
+          .map((message) => message.id) ?? [];
+        if (unread.length > 0) {
+          void tauriBackend.markMessagesDelivered(token, notification.chatId, unread).catch(() => undefined);
+          void tauriBackend.markMessagesRead(token, notification.chatId, unread).catch(() => undefined);
+        }
+      }
+
+      set((state) => ({
+        notifications: state.notifications.filter((entry) => !(entry.kind === "message" && entry.body.toLowerCase().includes("mentioned you"))),
+      }));
+    },
+    handleNotificationAction: (notificationId: string, actionId: string) => {
+      const notification = get().notifications.find((entry) => entry.id === notificationId);
+      if (!notification) return;
+
+      if (actionId === "open" && notification.chatId) {
+        const chatId = notification.chatId;
+        if (typeof chatId !== "string") return;
+        void get().selectChat(chatId);
+        set({ notificationCenterOpen: false });
+        return;
+      }
+
+      if (actionId === "reply" && notification.chatId) {
+        const chatId = notification.chatId;
+        if (typeof chatId !== "string") return;
+        const message = notification.messageId
+          ? get().messagesByChatId[chatId]?.find((entry) => entry.id === notification.messageId)
+          : null;
+        if (message) {
+          set({
+            replyToMessage: {
+              id: message.id,
+              text: message.text,
+              senderName: message.senderName,
+            },
+            notificationCenterOpen: false,
+          });
+        }
+        void get().selectChat(chatId);
+        return;
+      }
+
+      if (actionId === "mark-read" && notification.chatId && get().token) {
+        const token = get().token;
+        if (typeof token !== "string") return;
+        const chatId = notification.chatId;
+        if (typeof chatId !== "string") return;
+        const unread = get().messagesByChatId[chatId]
+          ?.filter((message) => message.author === "contact")
+          .map((message) => message.id) ?? [];
+        if (unread.length > 0) {
+          void tauriBackend.markMessagesDelivered(token, chatId, unread).catch(() => undefined);
+          void tauriBackend.markMessagesRead(token, chatId, unread).catch(() => undefined);
+          set((state) => ({
+            chats: state.chats.map((chat) => (chat.id === chatId ? { ...chat, unreadCount: 0 } : chat)),
+          }));
+        }
+        set((state) => ({ notifications: state.notifications.filter((entry) => entry.id !== notificationId) }));
+        return;
+      }
+
+      if (actionId === "accept-call") {
+        void get().acceptIncomingCall();
+        set({ notificationCenterOpen: false });
+        return;
+      }
+
+      if (actionId === "decline-call") {
+        get().declineIncomingCall();
+        set({ notificationCenterOpen: false });
+        return;
+      }
+
+      if (actionId === "dismiss") {
+        set((state) => ({ notifications: state.notifications.filter((entry) => entry.id !== notificationId) }));
+      }
+    },
     toggleTheme: () => set((state) => ({ theme: state.theme === "light" ? "dark" : "light" })),
     setFramelessWindow: (value) => set({ isFramelessWindow: value }),
     setLanguage: (language) =>

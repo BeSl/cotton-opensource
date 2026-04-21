@@ -208,6 +208,7 @@ export function Sidebar({
     () => buildCollections(chats, searchQuery),
     [chats, searchQuery],
   );
+  const isFiltering = searchQuery.trim().length > 0;
 
   useEffect(() => {
     const handler = () => inputRef.current?.focus();
@@ -299,6 +300,19 @@ export function Sidebar({
               ))}
             </div>
           </section>
+        ) : !isFiltering ? (
+          <section className="rounded-[24px] border border-[var(--panel-border)] bg-[rgba(255,255,255,0.02)] px-4 py-5">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-soft)]">
+              Messages & groups
+            </div>
+            <div className="mt-4 space-y-3">
+              <div className="h-12 rounded-[18px] bg-[rgba(255,255,255,0.04)]" />
+              <div className="h-12 rounded-[18px] bg-[rgba(255,255,255,0.04)]" />
+              <p className="pt-2 text-sm leading-6 text-[var(--text-muted)]">
+                Your rooms will appear here as soon as sync completes.
+              </p>
+            </div>
+          </section>
         ) : null}
 
         {servers.length > 0 ? (
@@ -388,6 +402,15 @@ export function Sidebar({
                 );
               })}
             </div>
+          </section>
+        ) : !isFiltering ? (
+          <section className="rounded-[24px] border border-[var(--panel-border)] bg-[rgba(255,255,255,0.02)] px-4 py-5">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-soft)]">
+              Servers
+            </div>
+            <p className="mt-4 text-sm leading-6 text-[var(--text-muted)]">
+              Server channels will show up here when they are available.
+            </p>
           </section>
         ) : null}
       </div>

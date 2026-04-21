@@ -5,6 +5,7 @@ import { tauriBackend } from "../services/tauriBackend";
 import { tauriRealtime } from "../services/tauriRealtime";
 import { applyPresenceToChats, buildChats, mergeRoom } from "./state";
 import type { ChatActionContext, ChatActionSlice } from "./types";
+import type { AppNotification } from "./types";
 
 function normalizePresenceState(state: string): "online" | "away" {
   return state === "online" ? "online" : "away";
@@ -77,7 +78,17 @@ function createLocalSystemMessage(roomId: string, text: string) {
   };
 }
 
-export function createRealtimeActions({ set, get }: ChatActionContext): ChatActionSlice<"connectRealtime" | "applyRealtimeEvent"> {
+function extractMentions(text: string, currentUser: { username: string; displayName?: string | null }) {
+  const mentionMatches = text.match(/@([\w.-]+)/g) ?? [];
+  const normalizedUsername = currentUser.username.toLowerCase();
+  const normalizedDisplayName = currentUser.displayName?.trim().toLowerCase() ?? "";
+  return mentionMatches.some((mention) => {
+    const value = mention.slice(1).toLowerCase();
+    return value === normalizedUsername || (normalizedDisplayName.length > 0 && value === normalizedDisplayName);
+  });
+}
+
+export function createRealtimeActions({ set, get }: ChatActionContext): ChatActionSlice<"connectRealtime" | "disconnectRealtime" | "applyRealtimeEvent"> {
   let reconnectAttempt = 0;
   let reconnectTimer: number | null = null;
 
@@ -86,6 +97,11 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
       window.clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
+  };
+
+  const resetReconnectState = () => {
+    reconnectAttempt = 0;
+    clearReconnectTimer();
   };
 
   const scheduleReconnect = (reason?: string | null) => {
@@ -107,6 +123,11 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
   };
 
   return {
+    disconnectRealtime: () => {
+      resetReconnectState();
+      set({ ws: null, networkStatus: navigator.onLine ? "connecting" : "offline" });
+      void tauriRealtime.disconnect().catch(() => undefined);
+    },
     connectRealtime: () => {
       const { token, ws } = get();
       console.log("[Realtime] connectRealtime called, token:", !!token, "ws:", !!ws);
@@ -130,8 +151,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
           const classifiedStatus = classifyRealtimeStatus(status.status, status.reason);
           console.log("[Realtime] Classified as:", classifiedStatus);
           if (status.status === "connected") {
-            reconnectAttempt = 0;
-            clearReconnectTimer();
+            resetReconnectState();
             set({ networkStatus: "connected", ws: { readyState: 1 } });
             void get().flushPendingMessages().catch(() => undefined);
             void fetchPresenceSnapshot(token)
@@ -178,6 +198,7 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
             return;
           }
 
+          clearReconnectTimer();
           set({ ws: null, networkStatus: classifiedStatus });
         },
       ).catch((error) => {
@@ -222,6 +243,10 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
       if (event.kind === "message.created" && event.message) {
         const mapped = mapMessageToUiMessage(event.message, currentUser.id, backend.resolveMediaUrl);
         const isActiveChat = selectedChatId === mapped.chatId;
+        const chat = chats.find((entry) => entry.id === mapped.chatId);
+        const rawText = event.message.content ?? "";
+        const hasMention = mapped.author === "contact" && extractMentions(rawText, currentUser);
+        const isThreadReply = mapped.author === "contact" && Boolean(event.message.reply_to || event.message.thread_root_message_id);
         set((state) => ({
           ...(() => {
             let matchedPendingClientId: string | null = null;
@@ -275,6 +300,35 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
         if (mapped.author === "contact" && isActiveChat && token) {
           void tauriBackend.markMessagesDelivered(token, mapped.chatId, [mapped.id]).catch(() => undefined);
           void tauriBackend.markMessagesRead(token, mapped.chatId, [mapped.id]).catch(() => undefined);
+        }
+
+        if (mapped.author === "contact" && !isActiveChat) {
+          const notification = {
+            id: crypto.randomUUID(),
+            kind: "message",
+            title: hasMention
+              ? `Mention in ${chat?.title || "chat"}`
+              : isThreadReply
+                ? `Reply in ${chat?.title || "thread"}`
+                : mapped.senderName || chat?.title || "New message",
+            body: hasMention
+              ? `${mapped.senderName || "Someone"} mentioned you: ${mapped.text || "open the message"}`
+              : isThreadReply
+                ? `${mapped.senderName || "Someone"} replied in a thread: ${mapped.text || "open the thread"}`
+                : mapped.text || mapped.fileName || (mapped.kind === "voice_note" ? "Voice note" : "New attachment"),
+            chatId: mapped.chatId,
+            messageId: mapped.id,
+            unread: true,
+            createdAt: new Date().toISOString(),
+            actions: [
+              { id: "open", label: "Open" },
+              { id: "reply", label: "Reply" },
+              { id: "mark-read", label: "Mark read" },
+            ],
+          } satisfies AppNotification;
+          set((state) => ({
+            notifications: [notification, ...state.notifications].slice(0, 32),
+          }));
         }
       }
 
@@ -397,6 +451,22 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
         const title = chat?.title ?? room?.name ?? "Call";
 
         if (call.action === "invite") {
+          const notification = {
+            id: crypto.randomUUID(),
+            kind: "call",
+            title: `Incoming call from ${title}`,
+            body: "Open the call panel to accept or decline.",
+            chatId: call.room_id,
+            unread: true,
+            createdAt: new Date().toISOString(),
+            actions: [
+              { id: "accept-call", label: "Accept" },
+              { id: "decline-call", label: "Decline" },
+            ],
+          } satisfies AppNotification;
+          set((state) => ({
+            notifications: [notification, ...state.notifications].slice(0, 32),
+          }));
           set({
             voicePendingRoomId: call.room_id,
             voiceRoomId: null,
@@ -471,6 +541,43 @@ export function createRealtimeActions({ set, get }: ChatActionContext): ChatActi
                 }
               : state,
           );
+        }
+      }
+
+      if (event.kind === "chat.updated" && event.room) {
+        const notification = {
+          id: crypto.randomUUID(),
+          kind: "system",
+          title: event.room!.name,
+          body: event.room!.last_message?.content || event.room!.topic || "Chat updated",
+          chatId: event.room!.id,
+          unread: false,
+          createdAt: new Date().toISOString(),
+          actions: [{ id: "open", label: "Open" }],
+        } satisfies AppNotification;
+        set((state) => ({
+          notifications: [notification, ...state.notifications].slice(0, 32),
+        }));
+      }
+
+      if (event.kind === "message.updated" && event.message && event.message.content.trim().match(/^([^\w\s]*[\p{Emoji_Presentation}\p{Extended_Pictographic}]+[^\w\s]*)$/u)) {
+        const mapped = mapMessageToUiMessage(event.message, currentUser.id, backend.resolveMediaUrl);
+        if (mapped.author === "contact" && selectedChatId !== mapped.chatId) {
+          const chat = chats.find((entry) => entry.id === mapped.chatId);
+          const notification = {
+            id: crypto.randomUUID(),
+            kind: "system",
+            title: `Reaction in ${chat?.title || "chat"}`,
+            body: `${mapped.senderName || "Someone"} reacted with ${mapped.text}`,
+            chatId: mapped.chatId,
+            messageId: mapped.id,
+            unread: false,
+            createdAt: new Date().toISOString(),
+            actions: [{ id: "open", label: "Open" }],
+          } satisfies AppNotification;
+          set((state) => ({
+            notifications: [notification, ...state.notifications].slice(0, 32),
+          }));
         }
       }
 
