@@ -4,6 +4,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use std::{collections::HashMap, sync::OnceLock, time::{Duration, Instant}};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -205,11 +206,50 @@ fn log_room_event_publish_failure(action: &str, room_id: Uuid, err: &AppError) {
     );
 }
 
+fn room_summary_cache() -> &'static tokio::sync::RwLock<HashMap<String, (Instant, Vec<RoomSummary>)>> {
+    static CACHE: OnceLock<tokio::sync::RwLock<HashMap<String, (Instant, Vec<RoomSummary>)>>> = OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::RwLock::new(HashMap::new()))
+}
+
+const ROOM_SUMMARY_CACHE_TTL: Duration = Duration::from_secs(3);
+
+fn room_summary_cache_key(user_id: Uuid, search: Option<&str>) -> String {
+    format!(
+        "{}:{}",
+        user_id,
+        search
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_default()
+    )
+}
+
+async fn read_room_summary_cache(key: &str) -> Option<Vec<RoomSummary>> {
+    let cache = room_summary_cache().read().await;
+    cache.get(key).and_then(|(created_at, value)| {
+        if created_at.elapsed() <= ROOM_SUMMARY_CACHE_TTL {
+            Some(value.clone())
+        } else {
+            None
+        }
+    })
+}
+
+async fn write_room_summary_cache(key: String, value: Vec<RoomSummary>) {
+    let mut cache = room_summary_cache().write().await;
+    cache.insert(key, (Instant::now(), value));
+}
+
 async fn fetch_room_summaries(
     state: &AppState,
     user_id: Uuid,
     search: Option<&str>,
 ) -> Result<Vec<RoomSummary>> {
+    let cache_key = room_summary_cache_key(user_id, search);
+    if let Some(cached) = read_room_summary_cache(&cache_key).await {
+        return Ok(cached);
+    }
+
     let pattern = search
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -292,7 +332,9 @@ async fn fetch_room_summaries(
     .fetch_all(&state.db)
     .await?;
 
-    Ok(rows.into_iter().map(map_room_summary).collect())
+    let summaries: Vec<RoomSummary> = rows.into_iter().map(map_room_summary).collect();
+    write_room_summary_cache(cache_key, summaries.clone()).await;
+    Ok(summaries)
 }
 
 async fn create_room(

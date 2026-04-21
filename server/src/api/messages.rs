@@ -146,6 +146,10 @@ struct MessageRow {
     reply_to_sender_id: Option<Uuid>,
     reply_to_sender_display_name: Option<String>,
     thread_root_message_id: Option<Uuid>,
+    total_recipients: i64,
+    delivered_count: i64,
+    read_count: i64,
+    reactions: serde_json::Value,
 }
 
 #[derive(sqlx::FromRow)]
@@ -459,11 +463,7 @@ fn extension_from_filename(filename: &str) -> Option<String> {
         .filter(|value| !value.is_empty() && value.len() <= 10)
 }
 
-fn map_message(
-    row: MessageRow,
-    receipt: MessageReceiptSummary,
-    reactions: Vec<MessageReactionSummary>,
-) -> MessageWithSender {
+fn map_message(row: MessageRow) -> MessageWithSender {
     let reply_to = row.reply_to_message_id.and_then(|id| {
         let created_at = row.reply_to_created_at?;
         let sender_id = row.reply_to_sender_id?;
@@ -477,6 +477,8 @@ fn map_message(
             sender_display_name: row.reply_to_sender_display_name,
         })
     });
+
+    let reactions = serde_json::from_value::<Vec<MessageReactionSummary>>(row.reactions).unwrap_or_default();
 
     MessageWithSender {
         id: row.id,
@@ -494,27 +496,16 @@ fn map_message(
             display_name: row.sender_display_name,
             avatar_url: row.sender_avatar_url,
         },
-        receipts: receipt,
+        receipts: MessageReceiptSummary {
+            message_id: row.id,
+            total_recipients: row.total_recipients,
+            delivered_count: row.delivered_count,
+            read_count: row.read_count,
+        },
         reply_to,
         thread_root_message_id: row.thread_root_message_id,
         reactions,
     }
-}
-
-fn receipt_map(rows: Vec<ReceiptRow>) -> HashMap<Uuid, MessageReceiptSummary> {
-    rows.into_iter()
-        .map(|row| {
-            (
-                row.message_id,
-                MessageReceiptSummary {
-                    message_id: row.message_id,
-                    total_recipients: row.total_recipients,
-                    delivered_count: row.delivered_count,
-                    read_count: row.read_count,
-                },
-            )
-        })
-        .collect()
 }
 
 async fn room_member_ids(state: &AppState, room_id: Uuid) -> Result<Vec<Uuid>> {
@@ -648,34 +639,6 @@ async fn ensure_room_member(state: &AppState, room_id: Uuid, user_id: Uuid) -> R
     Ok(())
 }
 
-async fn fetch_receipt_summaries(
-    state: &AppState,
-    message_ids: &[Uuid],
-) -> Result<HashMap<Uuid, MessageReceiptSummary>> {
-    if message_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let rows = sqlx::query_as::<_, ReceiptRow>(
-        r#"
-        SELECT
-            mr.message_id,
-            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id) AS total_recipients,
-            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL) AS delivered_count,
-            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL) AS read_count
-        FROM message_receipts mr
-        INNER JOIN messages m ON m.id = mr.message_id
-        WHERE mr.message_id = ANY($1)
-        GROUP BY mr.message_id
-        "#,
-    )
-    .bind(message_ids)
-    .fetch_all(&state.db)
-    .await?;
-
-    Ok(receipt_map(rows))
-}
-
 async fn fetch_messages_by_ids(
     state: &AppState,
     message_ids: &[Uuid],
@@ -704,7 +667,38 @@ async fn fetch_messages_by_ids(
             parent.created_at AS reply_to_created_at,
             parent.sender_id AS reply_to_sender_id,
             parent_sender.display_name AS reply_to_sender_display_name,
-            m.thread_root_message_id
+            m.thread_root_message_id,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id
+            ), 0) AS total_recipients,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL
+            ), 0) AS delivered_count,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL
+            ), 0) AS read_count,
+            COALESCE((
+                SELECT jsonb_agg(
+                    jsonb_build_object(
+                        'emoji', reaction_stats.emoji,
+                        'count', reaction_stats.count,
+                        'reacted_by_viewer', FALSE
+                    )
+                    ORDER BY reaction_stats.count DESC, reaction_stats.emoji ASC
+                )
+                FROM (
+                    SELECT emoji, COUNT(*)::bigint AS count
+                    FROM message_reactions
+                    WHERE message_id = m.id
+                    GROUP BY emoji
+                ) reaction_stats
+            ), '[]'::jsonb) AS reactions
         FROM messages m
         INNER JOIN users u ON u.id = m.sender_id
         LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
@@ -717,25 +711,7 @@ async fn fetch_messages_by_ids(
     .fetch_all(&state.db)
     .await?;
 
-    let receipts = fetch_receipt_summaries(state, message_ids).await?;
-    let reactions = fetch_reaction_summaries(state, message_ids, Uuid::nil()).await?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let receipt = receipts
-                .get(&row.id)
-                .cloned()
-                .unwrap_or(MessageReceiptSummary {
-                    message_id: row.id,
-                    total_recipients: 0,
-                    delivered_count: 0,
-                    read_count: 0,
-                });
-            let reaction_rows = reactions.get(&row.id).cloned().unwrap_or_default();
-            map_message(row, receipt, reaction_rows)
-        })
-        .collect())
+    Ok(rows.into_iter().map(map_message).collect())
 }
 
 async fn fetch_room_messages(
@@ -767,7 +743,41 @@ async fn fetch_room_messages(
             parent.created_at AS reply_to_created_at,
             parent.sender_id AS reply_to_sender_id,
             parent_sender.display_name AS reply_to_sender_display_name,
-            m.thread_root_message_id
+            m.thread_root_message_id,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id
+            ), 0) AS total_recipients,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL
+            ), 0) AS delivered_count,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL
+            ), 0) AS read_count,
+            COALESCE((
+                SELECT jsonb_agg(
+                    jsonb_build_object(
+                        'emoji', reaction_stats.emoji,
+                        'count', reaction_stats.count,
+                        'reacted_by_viewer', reaction_stats.reacted_by_viewer
+                    )
+                    ORDER BY reaction_stats.count DESC, reaction_stats.reacted_by_viewer DESC, reaction_stats.emoji ASC
+                )
+                FROM (
+                    SELECT
+                        mr.emoji,
+                        COUNT(*)::bigint AS count,
+                        BOOL_OR(mr.user_id = $6) AS reacted_by_viewer
+                    FROM message_reactions mr
+                    WHERE mr.message_id = m.id
+                    GROUP BY mr.emoji
+                ) reaction_stats
+            ), '[]'::jsonb) AS reactions
         FROM messages m
         INNER JOIN users u ON u.id = m.sender_id
         LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
@@ -791,35 +801,17 @@ async fn fetch_room_messages(
     .bind(before_id)
     .bind(limit.clamp(1, MAX_PAGE_SIZE))
     .bind(thread_root_message_id)
+    .bind(viewer_id)
     .fetch_all(&state.db)
     .await?;
 
-    let message_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let receipts = fetch_receipt_summaries(state, &message_ids).await?;
-    let reactions = fetch_reaction_summaries(state, &message_ids, viewer_id).await?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let receipt = receipts
-                .get(&row.id)
-                .cloned()
-                .unwrap_or(MessageReceiptSummary {
-                    message_id: row.id,
-                    total_recipients: 0,
-                    delivered_count: 0,
-                    read_count: 0,
-                });
-            let reaction_rows = reactions.get(&row.id).cloned().unwrap_or_default();
-            map_message(row, receipt, reaction_rows)
-        })
-        .collect())
+    Ok(rows.into_iter().map(map_message).collect())
 }
 
 async fn search_room_messages(
     state: &AppState,
     room_id: Uuid,
-    viewer_id: Uuid,
+    _viewer_id: Uuid,
     query: &str,
     limit: i64,
 ) -> Result<Vec<MessageWithSender>> {
@@ -844,7 +836,41 @@ async fn search_room_messages(
             parent.created_at AS reply_to_created_at,
             parent.sender_id AS reply_to_sender_id,
             parent_sender.display_name AS reply_to_sender_display_name,
-            m.thread_root_message_id
+            m.thread_root_message_id,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id
+            ), 0) AS total_recipients,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL
+            ), 0) AS delivered_count,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL
+            ), 0) AS read_count,
+            COALESCE((
+                SELECT jsonb_agg(
+                    jsonb_build_object(
+                        'emoji', reaction_stats.emoji,
+                        'count', reaction_stats.count,
+                        'reacted_by_viewer', reaction_stats.reacted_by_viewer
+                    )
+                    ORDER BY reaction_stats.count DESC, reaction_stats.reacted_by_viewer DESC, reaction_stats.emoji ASC
+                )
+                FROM (
+                    SELECT
+                        mr.emoji,
+                        COUNT(*)::bigint AS count,
+                        BOOL_OR(mr.user_id = $4) AS reacted_by_viewer
+                    FROM message_reactions mr
+                    WHERE mr.message_id = m.id
+                    GROUP BY mr.emoji
+                ) reaction_stats
+            ), '[]'::jsonb) AS reactions
         FROM messages m
         INNER JOIN users u ON u.id = m.sender_id
         LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
@@ -871,29 +897,11 @@ async fn search_room_messages(
     .bind(room_id)
     .bind(pattern)
     .bind(limit.clamp(1, MAX_PAGE_SIZE))
+    .bind(Uuid::nil())
     .fetch_all(&state.db)
     .await?;
 
-    let message_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let receipts = fetch_receipt_summaries(state, &message_ids).await?;
-    let reactions = fetch_reaction_summaries(state, &message_ids, viewer_id).await?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let receipt = receipts
-                .get(&row.id)
-                .cloned()
-                .unwrap_or(MessageReceiptSummary {
-                    message_id: row.id,
-                    total_recipients: 0,
-                    delivered_count: 0,
-                    read_count: 0,
-                });
-            let reaction_rows = reactions.get(&row.id).cloned().unwrap_or_default();
-            map_message(row, receipt, reaction_rows)
-        })
-        .collect())
+    Ok(rows.into_iter().map(map_message).collect())
 }
 
 async fn fetch_message_context(
@@ -948,7 +956,41 @@ async fn fetch_message_context(
             parent.created_at AS reply_to_created_at,
             parent.sender_id AS reply_to_sender_id,
             parent_sender.display_name AS reply_to_sender_display_name,
-            m.thread_root_message_id
+            m.thread_root_message_id,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id
+            ), 0) AS total_recipients,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL
+            ), 0) AS delivered_count,
+            COALESCE((
+                SELECT COUNT(*)
+                FROM message_receipts mr
+                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL
+            ), 0) AS read_count,
+            COALESCE((
+                SELECT jsonb_agg(
+                    jsonb_build_object(
+                        'emoji', reaction_stats.emoji,
+                        'count', reaction_stats.count,
+                        'reacted_by_viewer', reaction_stats.reacted_by_viewer
+                    )
+                    ORDER BY reaction_stats.count DESC, reaction_stats.reacted_by_viewer DESC, reaction_stats.emoji ASC
+                )
+                FROM (
+                    SELECT
+                        mr.emoji,
+                        COUNT(*)::bigint AS count,
+                        BOOL_OR(mr.user_id = $4) AS reacted_by_viewer
+                    FROM message_reactions mr
+                    WHERE mr.message_id = m.id
+                    GROUP BY mr.emoji
+                ) reaction_stats
+            ), '[]'::jsonb) AS reactions
         FROM messages m
         INNER JOIN users u ON u.id = m.sender_id
         LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
@@ -963,29 +1005,12 @@ async fn fetch_message_context(
     .bind(anchor.0)
     .bind(anchor.1)
     .bind(after.clamp(0, MAX_PAGE_SIZE) + 1)
+    .bind(viewer_id)
     .fetch_all(&state.db)
     .await?;
 
-    let before_rows = before_rows.into_iter().rev().collect::<Vec<_>>();
-    let mut message_ids: Vec<Uuid> = before_rows.iter().map(|row| row.id).collect();
-    message_ids.extend(anchor_and_after_rows.iter().map(|row| row.id));
-    let receipts = fetch_receipt_summaries(state, &message_ids).await?;
-    let reactions = fetch_reaction_summaries(state, &message_ids, viewer_id).await?;
-
-    let mut items = before_rows;
-    items.extend(anchor_and_after_rows.into_iter().map(|row| {
-        let receipt = receipts
-            .get(&row.id)
-            .cloned()
-            .unwrap_or(MessageReceiptSummary {
-                message_id: row.id,
-                total_recipients: 0,
-                delivered_count: 0,
-                read_count: 0,
-            });
-        let reaction_rows = reactions.get(&row.id).cloned().unwrap_or_default();
-        map_message(row, receipt, reaction_rows)
-    }));
+    let mut items = before_rows.into_iter().rev().collect::<Vec<_>>();
+    items.extend(anchor_and_after_rows.into_iter().map(map_message));
 
     Ok(MessageContext {
         items,
@@ -1025,52 +1050,45 @@ async fn broadcast_receipt_updates(
     Ok(())
 }
 
-async fn fetch_reaction_summaries(
+async fn fetch_receipt_summaries(
     state: &AppState,
     message_ids: &[Uuid],
-    viewer_id: Uuid,
-) -> Result<HashMap<Uuid, Vec<MessageReactionSummary>>> {
+) -> Result<HashMap<Uuid, MessageReceiptSummary>> {
     if message_ids.is_empty() {
         return Ok(HashMap::new());
     }
 
-    #[derive(sqlx::FromRow)]
-    struct ReactionRow {
-        message_id: Uuid,
-        emoji: String,
-        count: i64,
-        reacted_by_viewer: bool,
-    }
-
-    let rows = sqlx::query_as::<_, ReactionRow>(
+    let rows = sqlx::query_as::<_, ReceiptRow>(
         r#"
         SELECT
-            message_id,
-            emoji,
-            COUNT(*)::bigint AS count,
-            BOOL_OR(user_id = $2) AS reacted_by_viewer
-        FROM message_reactions
-        WHERE message_id = ANY($1)
-        GROUP BY message_id, emoji
-        ORDER BY message_id ASC, COUNT(*) DESC, emoji ASC
+            mr.message_id,
+            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id) AS total_recipients,
+            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL) AS delivered_count,
+            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL) AS read_count
+        FROM message_receipts mr
+        INNER JOIN messages m ON m.id = mr.message_id
+        WHERE mr.message_id = ANY($1)
+        GROUP BY mr.message_id
         "#,
     )
     .bind(message_ids)
-    .bind(viewer_id)
     .fetch_all(&state.db)
     .await?;
 
-    let mut map: HashMap<Uuid, Vec<MessageReactionSummary>> = HashMap::new();
-    for row in rows {
-        map.entry(row.message_id)
-            .or_default()
-            .push(MessageReactionSummary {
-                emoji: row.emoji,
-                count: row.count,
-                reacted_by_viewer: row.reacted_by_viewer,
-            });
-    }
-    Ok(map)
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.message_id,
+                MessageReceiptSummary {
+                    message_id: row.message_id,
+                    total_recipients: row.total_recipients,
+                    delivered_count: row.delivered_count,
+                    read_count: row.read_count,
+                },
+            )
+        })
+        .collect())
 }
 
 async fn send_message(
