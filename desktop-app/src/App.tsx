@@ -2,8 +2,8 @@ import { motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { UserProfileAttachmentItem, UserProfileMediaResponse } from "@cotton/chat-core/types";
-import { AuthScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
+import { GlassShowcase } from "./components/GlassShowcase";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { Sidebar } from "./components/Sidebar";
@@ -64,7 +64,6 @@ export default function App() {
     openSettings,
     closeSettings,
     initialize,
-    isAuthLoading,
     isProfileOpen,
     isProfileSaving,
     isReady,
@@ -82,7 +81,6 @@ export default function App() {
     activeCall,
     networkStatus,
     language,
-    login,
     logout,
     loadSessions,
     revokeSession,
@@ -90,7 +88,6 @@ export default function App() {
     messagesByChatId,
     presenceByUserId,
     roomsById,
-    register,
     searchQuery,
     selectedChatId,
     selectChat,
@@ -472,37 +469,7 @@ export default function App() {
   }, [isProfileOpen, profileMode, selectedProfile?.id, token]);
 
   if (!currentUser) {
-    return (
-      <motion.main
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.3 }}
-        className="flex h-screen flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--text-base)]"
-      >
-        <TitleBar
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          connectionLabel={null}
-        />
-        <NotificationCenter
-          isOpen={notificationCenterOpen}
-          notifications={notifications}
-          onClose={closeNotificationCenter}
-          onClear={clearNotifications}
-          onMarkAllMentionsRead={markAllMentionsRead}
-          onAction={handleNotificationAction}
-          onDismiss={dismissNotification}
-        />
-        <div className="flex-1 overflow-auto">
-          <AuthScreen
-            onLogin={(form) => void login(form)}
-            onRegister={(form) => void register(form)}
-            isBusy={isAuthLoading}
-            error={authError}
-          />
-        </div>
-      </motion.main>
-    );
+    return <GlassShowcase />;
   }
 
   const shouldShowSplash = !isReady && chats.length === 0 && !currentUser;
