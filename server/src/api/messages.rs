@@ -1,6 +1,3 @@
-use std::collections::HashMap;
-use std::path::Path as FsPath;
-
 use axum::{
     extract::{Multipart, Path, Query, State},
     http::HeaderMap,
@@ -19,12 +16,35 @@ use crate::{
     idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
         DeleteMessageResponse, Message, MessageAttachment, MessageContext, MessagePage,
-        MessagePageCursor, MessageReactionEvent, MessageReactionSummary, MessageReceiptSummary,
-        MessageSender, MessageWithSender, ReactionAction, SendMessageRequest, UpdateMessageRequest,
-        UpdateReceiptsRequest,
-        UploadedAttachmentResponse, WsEvent, WsEventKind,
+        MessagePageCursor, MessageReactionEvent, MessageWithSender, ReactionAction,
+        SendMessageRequest, UpdateMessageRequest,
+        UpdateReceiptsRequest, UploadedAttachmentResponse, WsEvent, WsEventKind,
     },
     AppState,
+};
+
+#[path = "messages_events.rs"]
+mod messages_events;
+#[path = "messages_queries.rs"]
+mod messages_queries;
+#[path = "messages_validation.rs"]
+mod messages_validation;
+
+use self::messages_events::{
+    audit_upload_failure, broadcast_receipt_updates_in_tx,
+    log_message_event_publish_failure, publish_room_updated_for_user,
+    publish_room_updates_for_message_activity, room_member_ids_in_tx,
+};
+use self::messages_queries::{
+    ensure_room_member, fetch_message_context, fetch_messages_by_ids_with_executor,
+    fetch_room_messages, fetch_room_parent_server_id, message_permissions, room_member_ids,
+    search_room_messages, validate_thread_root_message, MAX_PAGE_SIZE,
+};
+use self::messages_validation::{
+    attachment_bucket, extension_from_filename, is_allowed_upload, matches_file_signature,
+    normalize_message_content, normalize_message_type, normalize_reaction_emoji,
+    normalize_search_query, normalize_upload_kind, validate_attachment,
+    validate_message_content,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -84,12 +104,6 @@ struct MessageContextQuery {
     after: i64,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct MessagePermissions {
-    can_edit: bool,
-    can_delete_for_all: bool,
-}
-
 fn default_limit() -> i64 {
     100
 }
@@ -105,8 +119,6 @@ fn default_context_before() -> i64 {
 fn default_context_after() -> i64 {
     18
 }
-
-const MAX_PAGE_SIZE: i64 = 200;
 
 fn build_message_page(
     limit: i64,
@@ -126,969 +138,9 @@ fn build_message_page(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MessageRow {
-    id: Uuid,
-    room_id: Uuid,
-    sender_id: Uuid,
-    content: String,
-    message_type: String,
-    attachments: serde_json::Value,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-    deleted_at: Option<DateTime<Utc>>,
-    sender_username: String,
-    sender_display_name: Option<String>,
-    sender_avatar_url: Option<String>,
-    reply_to_message_id: Option<Uuid>,
-    reply_to_content: Option<String>,
-    reply_to_created_at: Option<DateTime<Utc>>,
-    reply_to_sender_id: Option<Uuid>,
-    reply_to_sender_display_name: Option<String>,
-    thread_root_message_id: Option<Uuid>,
-    total_recipients: i64,
-    delivered_count: i64,
-    read_count: i64,
-    reactions: serde_json::Value,
-}
-
-#[derive(sqlx::FromRow)]
-struct ReceiptRow {
-    message_id: Uuid,
-    total_recipients: i64,
-    delivered_count: i64,
-    read_count: i64,
-}
-
-#[derive(sqlx::FromRow)]
-struct MessagePermissionRow {
-    sender_id: Uuid,
-    room_creator_id: Uuid,
-    is_direct: bool,
-    server_id: Option<Uuid>,
-}
-
 #[derive(Deserialize)]
 struct ReactionRequest {
     emoji: String,
-}
-
-fn parse_attachments(value: serde_json::Value) -> Vec<MessageAttachment> {
-    serde_json::from_value(value).unwrap_or_default()
-}
-
-fn normalize_reaction_emoji(value: &str) -> Result<String> {
-    let emoji = value.trim();
-    if emoji.is_empty() || emoji.chars().count() > 16 {
-        return Err(AppError::BadRequest("Invalid reaction emoji".to_string()));
-    }
-    Ok(emoji.to_string())
-}
-
-fn normalize_message_type(value: Option<&str>) -> Result<String> {
-    let normalized = value.unwrap_or("text").trim().to_lowercase();
-    match normalized.as_str() {
-        "text" | "image" | "video" | "audio" | "voice_note" | "file" => Ok(normalized),
-        _ => Err(AppError::BadRequest("Unsupported message type".to_string())),
-    }
-}
-
-fn infer_kind_from_mime(mime: &str) -> &'static str {
-    if mime.starts_with("image/") {
-        "image"
-    } else if mime.starts_with("video/") {
-        "video"
-    } else if mime.starts_with("audio/") {
-        "audio"
-    } else {
-        "file"
-    }
-}
-
-fn is_supported_media_kind(kind: &str) -> bool {
-    matches!(kind, "image" | "video" | "audio" | "voice_note" | "file")
-}
-
-fn normalize_upload_kind(kind: Option<&str>, file_name: &str, mime_type: &str) -> Result<String> {
-    let normalized = kind
-        .map(|value| value.trim().to_lowercase())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| {
-            if file_name.to_lowercase().starts_with("voice-note-") {
-                "voice_note".to_string()
-            } else {
-                infer_kind_from_mime(mime_type).to_string()
-            }
-        });
-
-    if !is_supported_media_kind(&normalized) {
-        return Err(AppError::BadRequest("Unsupported upload type".to_string()));
-    }
-
-    if normalized == "voice_note" && !mime_type.starts_with("audio/") {
-        return Err(AppError::BadRequest(
-            "Voice notes must be uploaded with an audio mime type".to_string(),
-        ));
-    }
-
-    Ok(normalized)
-}
-
-fn attachment_bucket(kind: &str) -> &'static str {
-    match kind {
-        "image" => "images",
-        "video" => "videos",
-        "audio" | "voice_note" => "audio",
-        _ => "files",
-    }
-}
-
-fn is_allowed_upload(kind: &str, mime_type: &str, extension: &str) -> bool {
-    let extension = extension.trim().to_lowercase();
-    match kind {
-        "image" => matches!(
-            (mime_type, extension.as_str()),
-            ("image/jpeg", "jpg" | "jpeg")
-                | ("image/png", "png")
-                | ("image/webp", "webp")
-                | ("image/gif", "gif")
-                | ("image/avif", "avif")
-        ),
-        "video" => matches!(
-            (mime_type, extension.as_str()),
-            ("video/mp4", "mp4")
-                | ("video/webm", "webm")
-                | ("video/quicktime", "mov")
-                | ("video/ogg", "ogv")
-        ),
-        "audio" | "voice_note" => matches!(
-            (mime_type, extension.as_str()),
-            ("audio/mpeg", "mp3")
-                | ("audio/mp4", "m4a")
-                | ("audio/aac", "aac")
-                | ("audio/wav", "wav")
-                | ("audio/x-wav", "wav")
-                | ("audio/webm", "webm")
-                | ("audio/ogg", "ogg" | "opus")
-                | ("audio/opus", "opus")
-                | ("audio/flac", "flac")
-        ),
-        "file" => matches!(
-            extension.as_str(),
-            "pdf"
-                | "txt"
-                | "md"
-                | "csv"
-                | "json"
-                | "zip"
-                | "rar"
-                | "7z"
-                | "doc"
-                | "docx"
-                | "xls"
-                | "xlsx"
-                | "ppt"
-                | "pptx"
-        ),
-        _ => false,
-    }
-}
-
-fn matches_file_signature(kind: &str, mime_type: &str, data: &[u8]) -> bool {
-    match kind {
-        "image" => match mime_type {
-            "image/jpeg" => data.starts_with(&[0xFF, 0xD8, 0xFF]),
-            "image/png" => data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
-            "image/webp" => data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP",
-            "image/gif" => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
-            "image/avif" => data.len() >= 12 && &data[4..8] == b"ftyp",
-            _ => false,
-        },
-        "video" => match mime_type {
-            "video/mp4" | "video/quicktime" => data.len() >= 12 && &data[4..8] == b"ftyp",
-            "video/webm" => data.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
-            "video/ogg" => data.starts_with(b"OggS"),
-            _ => false,
-        },
-        "audio" | "voice_note" => match mime_type {
-            "audio/mpeg" => (data.len() >= 3 && &data[0..3] == b"ID3") || data.first() == Some(&0xFF),
-            "audio/mp4" | "audio/aac" => data.len() >= 8 && &data[4..8] == b"ftyp",
-            "audio/wav" | "audio/x-wav" => data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WAVE",
-            "audio/webm" => data.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
-            "audio/ogg" | "audio/opus" => data.starts_with(b"OggS"),
-            "audio/flac" => data.starts_with(b"fLaC"),
-            _ => false,
-        },
-        "file" => match mime_type {
-            "application/pdf" => data.starts_with(b"%PDF-"),
-            "application/zip" => data.starts_with(&[0x50, 0x4B, 0x03, 0x04]),
-            "application/x-7z-compressed" => data.starts_with(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]),
-            "application/vnd.rar" => data.starts_with(b"Rar!"),
-            "text/plain" | "text/markdown" | "text/csv" | "application/json" => true,
-            "application/msword"
-            | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            | "application/vnd.ms-excel"
-            | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            | "application/vnd.ms-powerpoint"
-            | "application/vnd.openxmlformats-officedocument.presentationml.presentation" => true,
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
-async fn audit_upload_failure(
-    state: &AppState,
-    user_id: Uuid,
-    room_id: Uuid,
-    headers: &HeaderMap,
-    file_name: Option<&str>,
-    mime_type: Option<&str>,
-    reason: &str,
-) {
-    let ip_address = headers
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .or_else(|| headers.get("x-real-ip").and_then(|value| value.to_str().ok()))
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let user_agent = headers
-        .get(axum::http::header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-
-    let _ = crate::db::insert_audit_log(
-        &state.db,
-        Some(user_id),
-        None,
-        "messages.upload_failed",
-        ip_address,
-        user_agent,
-        json!({
-            "room_id": room_id,
-            "file_name": file_name,
-            "mime_type": mime_type,
-            "reason": reason,
-        }),
-    )
-    .await;
-}
-
-async fn publish_room_updated_for_members(state: &AppState, room_id: Uuid) -> Result<()> {
-    let member_ids = room_member_ids(state, room_id).await?;
-    if member_ids.is_empty() {
-        return Ok(());
-    }
-    crate::api::rooms::publish_room_updated_event(state, room_id, &member_ids).await
-}
-
-fn validate_attachment(attachment: &MessageAttachment) -> Result<()> {
-    let kind = attachment.kind.as_str();
-    let mime = attachment.mime_type.trim().to_lowercase();
-    let file_name = attachment.file_name.trim();
-
-    if attachment.url.trim().is_empty() || file_name.is_empty() {
-        return Err(AppError::BadRequest(
-            "Attachment metadata is incomplete".to_string(),
-        ));
-    }
-    if file_name.len() > 180
-        || file_name.contains('/')
-        || file_name.contains('\\')
-        || file_name.contains('\0')
-    {
-        return Err(AppError::BadRequest(
-            "Attachment file name is invalid".to_string(),
-        ));
-    }
-    if attachment.size_bytes <= 0 {
-        return Err(AppError::BadRequest(
-            "Attachment size must be positive".to_string(),
-        ));
-    }
-    if kind != "image"
-        && kind != "video"
-        && kind != "audio"
-        && kind != "voice_note"
-        && kind != "file"
-    {
-        return Err(AppError::BadRequest(
-            "Unsupported attachment type".to_string(),
-        ));
-    }
-    if kind == "voice_note" && !mime.starts_with("audio/") {
-        return Err(AppError::BadRequest(
-            "Voice notes must use an audio mime type".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn normalize_message_content(content: &str) -> String {
-    content
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .trim()
-        .to_string()
-}
-
-fn validate_message_content(content: &str, max_len: usize) -> Result<()> {
-    if content.is_empty() {
-        return Err(AppError::BadRequest("Message cannot be empty".to_string()));
-    }
-    if content.chars().count() > max_len {
-        return Err(AppError::BadRequest("Message is too large".to_string()));
-    }
-    Ok(())
-}
-
-fn normalize_search_query(query: &str, max_len: usize) -> Result<String> {
-    let normalized = query.trim();
-    if normalized.is_empty() {
-        return Ok(String::new());
-    }
-    if normalized.chars().count() > max_len {
-        return Err(AppError::BadRequest("Search query is too large".to_string()));
-    }
-    Ok(normalized.to_lowercase())
-}
-
-fn extension_from_filename(filename: &str) -> Option<String> {
-    FsPath::new(filename)
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.trim().to_lowercase())
-        .filter(|value| !value.is_empty() && value.len() <= 10)
-}
-
-fn map_message(row: MessageRow) -> MessageWithSender {
-    let reply_to = row.reply_to_message_id.and_then(|id| {
-        let created_at = row.reply_to_created_at?;
-        let sender_id = row.reply_to_sender_id?;
-        Some(crate::models::MessageSummary {
-            id,
-            content: row.reply_to_content.unwrap_or_default(),
-            message_type: None,
-            attachments: Vec::new(),
-            created_at,
-            sender_id,
-            sender_display_name: row.reply_to_sender_display_name,
-        })
-    });
-
-    let reactions = serde_json::from_value::<Vec<MessageReactionSummary>>(row.reactions).unwrap_or_default();
-
-    MessageWithSender {
-        id: row.id,
-        room_id: row.room_id,
-        sender_id: row.sender_id,
-        content: row.content,
-        message_type: row.message_type,
-        attachments: parse_attachments(row.attachments),
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        deleted_at: row.deleted_at,
-        sender: MessageSender {
-            id: row.sender_id,
-            username: row.sender_username,
-            display_name: row.sender_display_name,
-            avatar_url: row.sender_avatar_url,
-        },
-        receipts: MessageReceiptSummary {
-            message_id: row.id,
-            total_recipients: row.total_recipients,
-            delivered_count: row.delivered_count,
-            read_count: row.read_count,
-        },
-        reply_to,
-        thread_root_message_id: row.thread_root_message_id,
-        reactions,
-    }
-}
-
-async fn room_member_ids(state: &AppState, room_id: Uuid) -> Result<Vec<Uuid>> {
-    Ok(
-        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
-            .bind(room_id)
-            .fetch_all(&state.db)
-            .await?,
-    )
-}
-
-async fn fetch_room_parent_server_id(state: &AppState, room_id: Uuid) -> Result<Option<Uuid>> {
-    Ok(
-        sqlx::query_scalar::<_, Option<Uuid>>("SELECT server_id FROM rooms WHERE id = $1")
-            .bind(room_id)
-            .fetch_optional(&state.db)
-            .await?
-            .flatten(),
-    )
-}
-
-async fn publish_room_updates_for_message_activity(state: &AppState, room_id: Uuid) -> Result<()> {
-    publish_room_updated_for_members(state, room_id).await?;
-    if let Some(server_id) = fetch_room_parent_server_id(state, room_id).await? {
-        publish_room_updated_for_members(state, server_id).await?;
-    }
-    Ok(())
-}
-
-fn log_message_event_publish_failure(action: &str, room_id: Uuid, err: &AppError) {
-    tracing::warn!(
-        action = action,
-        room_id = %room_id,
-        error = ?err,
-        "message event publish failed after database commit"
-    );
-}
-
-async fn publish_room_updated_for_user(
-    state: &AppState,
-    room_id: Uuid,
-    user_id: Uuid,
-) -> Result<()> {
-    crate::api::rooms::publish_room_updated_event(state, room_id, &[user_id]).await
-}
-
-async fn validate_thread_root_message(
-    state: &AppState,
-    room_id: Uuid,
-    thread_root_message_id: Uuid,
-) -> Result<()> {
-    let exists = sqlx::query_scalar::<_, bool>(
-        r#"
-        SELECT EXISTS(
-            SELECT 1
-            FROM messages
-            WHERE id = $1
-              AND room_id = $2
-              AND COALESCE(thread_root_message_id, id) = id
-        )
-        "#,
-    )
-    .bind(thread_root_message_id)
-    .bind(room_id)
-    .fetch_one(&state.db)
-    .await?;
-
-    if !exists {
-        return Err(AppError::NotFound("Thread root not found".to_string()));
-    }
-
-    Ok(())
-}
-
-async fn message_permissions(
-    state: &AppState,
-    room_id: Uuid,
-    message_id: Uuid,
-    user_id: Uuid,
-) -> Result<MessagePermissions> {
-    let row = sqlx::query_as::<_, MessagePermissionRow>(
-        r#"
-        SELECT
-            m.sender_id,
-            r.creator_id AS room_creator_id,
-            r.is_direct,
-            r.server_id
-        FROM messages m
-        INNER JOIN rooms r ON r.id = m.room_id
-        WHERE m.id = $1 AND m.room_id = $2
-        "#,
-    )
-    .bind(message_id)
-    .bind(room_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Message not found".to_string()))?;
-
-    let server_creator_id = if let Some(server_id) = row.server_id {
-        sqlx::query_scalar::<_, Uuid>("SELECT creator_id FROM rooms WHERE id = $1")
-            .bind(server_id)
-            .fetch_optional(&state.db)
-            .await?
-    } else {
-        None
-    };
-
-    let is_sender = row.sender_id == user_id;
-    let can_moderate =
-        !row.is_direct && (row.room_creator_id == user_id || server_creator_id == Some(user_id));
-
-    Ok(MessagePermissions {
-        can_edit: is_sender,
-        can_delete_for_all: is_sender || can_moderate,
-    })
-}
-
-async fn ensure_room_member(state: &AppState, room_id: Uuid, user_id: Uuid) -> Result<()> {
-    let is_member = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2)",
-    )
-    .bind(room_id)
-    .bind(user_id)
-    .fetch_one(&state.db)
-    .await?;
-
-    if !is_member {
-        return Err(AppError::Auth("Not a member of this chat".to_string()));
-    }
-
-    Ok(())
-}
-
-async fn fetch_messages_by_ids(
-    state: &AppState,
-    message_ids: &[Uuid],
-) -> Result<Vec<MessageWithSender>> {
-    if message_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let rows = sqlx::query_as::<_, MessageRow>(
-        r#"
-        SELECT
-            m.id,
-            m.room_id,
-            m.sender_id,
-            m.content,
-            m.message_type,
-            m.attachments,
-            m.created_at,
-            m.updated_at,
-            m.deleted_at,
-            u.username AS sender_username,
-            u.display_name AS sender_display_name,
-            u.avatar_url AS sender_avatar_url,
-            parent.id AS reply_to_message_id,
-            parent.content AS reply_to_content,
-            parent.created_at AS reply_to_created_at,
-            parent.sender_id AS reply_to_sender_id,
-            parent_sender.display_name AS reply_to_sender_display_name,
-            m.thread_root_message_id,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id
-            ), 0) AS total_recipients,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL
-            ), 0) AS delivered_count,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL
-            ), 0) AS read_count,
-            COALESCE((
-                SELECT jsonb_agg(
-                    jsonb_build_object(
-                        'emoji', reaction_stats.emoji,
-                        'count', reaction_stats.count,
-                        'reacted_by_viewer', FALSE
-                    )
-                    ORDER BY reaction_stats.count DESC, reaction_stats.emoji ASC
-                )
-                FROM (
-                    SELECT emoji, COUNT(*)::bigint AS count
-                    FROM message_reactions
-                    WHERE message_id = m.id
-                    GROUP BY emoji
-                ) reaction_stats
-            ), '[]'::jsonb) AS reactions
-        FROM messages m
-        INNER JOIN users u ON u.id = m.sender_id
-        LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
-        LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
-        WHERE m.id = ANY($1)
-        ORDER BY m.created_at ASC, m.id ASC
-        "#,
-    )
-    .bind(message_ids)
-    .fetch_all(&state.db)
-    .await?;
-
-    Ok(rows.into_iter().map(map_message).collect())
-}
-
-async fn fetch_room_messages(
-    state: &AppState,
-    room_id: Uuid,
-    viewer_id: Uuid,
-    limit: i64,
-    before_created_at: Option<DateTime<Utc>>,
-    before_id: Option<Uuid>,
-    thread_root_message_id: Option<Uuid>,
-) -> Result<Vec<MessageWithSender>> {
-    let rows = sqlx::query_as::<_, MessageRow>(
-        r#"
-        SELECT
-            m.id,
-            m.room_id,
-            m.sender_id,
-            m.content,
-            m.message_type,
-            m.attachments,
-            m.created_at,
-            m.updated_at,
-            m.deleted_at,
-            u.username AS sender_username,
-            u.display_name AS sender_display_name,
-            u.avatar_url AS sender_avatar_url,
-            parent.id AS reply_to_message_id,
-            parent.content AS reply_to_content,
-            parent.created_at AS reply_to_created_at,
-            parent.sender_id AS reply_to_sender_id,
-            parent_sender.display_name AS reply_to_sender_display_name,
-            m.thread_root_message_id,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id
-            ), 0) AS total_recipients,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL
-            ), 0) AS delivered_count,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL
-            ), 0) AS read_count,
-            COALESCE((
-                SELECT jsonb_agg(
-                    jsonb_build_object(
-                        'emoji', reaction_stats.emoji,
-                        'count', reaction_stats.count,
-                        'reacted_by_viewer', reaction_stats.reacted_by_viewer
-                    )
-                    ORDER BY reaction_stats.count DESC, reaction_stats.reacted_by_viewer DESC, reaction_stats.emoji ASC
-                )
-                FROM (
-                    SELECT
-                        mr.emoji,
-                        COUNT(*)::bigint AS count,
-                        BOOL_OR(mr.user_id = $6) AS reacted_by_viewer
-                    FROM message_reactions mr
-                    WHERE mr.message_id = m.id
-                    GROUP BY mr.emoji
-                ) reaction_stats
-            ), '[]'::jsonb) AS reactions
-        FROM messages m
-        INNER JOIN users u ON u.id = m.sender_id
-        LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
-        LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
-        WHERE m.room_id = $1
-          AND (
-            $5::uuid IS NULL
-            OR m.id = $5
-            OR m.thread_root_message_id = $5
-          )
-          AND (
-            $2::timestamptz IS NULL
-            OR (m.created_at, m.id) < ($2, COALESCE($3, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
-          )
-        ORDER BY m.created_at DESC, m.id DESC
-        LIMIT $4
-        "#,
-    )
-    .bind(room_id)
-    .bind(before_created_at)
-    .bind(before_id)
-    .bind(limit.clamp(1, MAX_PAGE_SIZE))
-    .bind(thread_root_message_id)
-    .bind(viewer_id)
-    .fetch_all(&state.db)
-    .await?;
-
-    Ok(rows.into_iter().map(map_message).collect())
-}
-
-async fn search_room_messages(
-    state: &AppState,
-    room_id: Uuid,
-    _viewer_id: Uuid,
-    query: &str,
-    limit: i64,
-) -> Result<Vec<MessageWithSender>> {
-    let pattern = format!("%{}%", query);
-    let rows = sqlx::query_as::<_, MessageRow>(
-        r#"
-        SELECT
-            m.id,
-            m.room_id,
-            m.sender_id,
-            m.content,
-            m.message_type,
-            m.attachments,
-            m.created_at,
-            m.updated_at,
-            m.deleted_at,
-            u.username AS sender_username,
-            u.display_name AS sender_display_name,
-            u.avatar_url AS sender_avatar_url,
-            parent.id AS reply_to_message_id,
-            parent.content AS reply_to_content,
-            parent.created_at AS reply_to_created_at,
-            parent.sender_id AS reply_to_sender_id,
-            parent_sender.display_name AS reply_to_sender_display_name,
-            m.thread_root_message_id,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id
-            ), 0) AS total_recipients,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL
-            ), 0) AS delivered_count,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL
-            ), 0) AS read_count,
-            COALESCE((
-                SELECT jsonb_agg(
-                    jsonb_build_object(
-                        'emoji', reaction_stats.emoji,
-                        'count', reaction_stats.count,
-                        'reacted_by_viewer', reaction_stats.reacted_by_viewer
-                    )
-                    ORDER BY reaction_stats.count DESC, reaction_stats.reacted_by_viewer DESC, reaction_stats.emoji ASC
-                )
-                FROM (
-                    SELECT
-                        mr.emoji,
-                        COUNT(*)::bigint AS count,
-                        BOOL_OR(mr.user_id = $4) AS reacted_by_viewer
-                    FROM message_reactions mr
-                    WHERE mr.message_id = m.id
-                    GROUP BY mr.emoji
-                ) reaction_stats
-            ), '[]'::jsonb) AS reactions
-        FROM messages m
-        INNER JOIN users u ON u.id = m.sender_id
-        LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
-        LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
-        WHERE m.room_id = $1
-          AND (
-            LOWER(m.content) LIKE $2
-            OR EXISTS (
-                SELECT 1
-                FROM jsonb_array_elements(COALESCE(m.attachments, '[]'::jsonb)) AS attachment
-                WHERE LOWER(COALESCE(attachment->>'file_name', '')) LIKE $2
-            )
-            OR EXISTS (
-                SELECT 1
-                FROM messages reply_source
-                WHERE reply_source.id = m.reply_to_message_id
-                  AND LOWER(reply_source.content) LIKE $2
-            )
-          )
-        ORDER BY m.created_at DESC, m.id DESC
-        LIMIT $3
-        "#,
-    )
-    .bind(room_id)
-    .bind(pattern)
-    .bind(limit.clamp(1, MAX_PAGE_SIZE))
-    .bind(Uuid::nil())
-    .fetch_all(&state.db)
-    .await?;
-
-    Ok(rows.into_iter().map(map_message).collect())
-}
-
-async fn fetch_message_context(
-    state: &AppState,
-    room_id: Uuid,
-    viewer_id: Uuid,
-    message_id: Uuid,
-    before: i64,
-    after: i64,
-) -> Result<MessageContext<MessageWithSender>> {
-    let anchor = sqlx::query_as::<_, (DateTime<Utc>, Uuid)>(
-        r#"
-        SELECT created_at, id
-        FROM messages
-        WHERE id = $1 AND room_id = $2
-        "#,
-    )
-    .bind(message_id)
-    .bind(room_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Message not found".to_string()))?;
-
-    let before_rows = fetch_room_messages(
-        state,
-        room_id,
-        viewer_id,
-        before.clamp(0, MAX_PAGE_SIZE),
-        Some(anchor.0),
-        Some(anchor.1),
-        None,
-    )
-    .await?;
-
-    let anchor_and_after_rows = sqlx::query_as::<_, MessageRow>(
-        r#"
-        SELECT
-            m.id,
-            m.room_id,
-            m.sender_id,
-            m.content,
-            m.message_type,
-            m.attachments,
-            m.created_at,
-            m.updated_at,
-            m.deleted_at,
-            u.username AS sender_username,
-            u.display_name AS sender_display_name,
-            u.avatar_url AS sender_avatar_url,
-            parent.id AS reply_to_message_id,
-            parent.content AS reply_to_content,
-            parent.created_at AS reply_to_created_at,
-            parent.sender_id AS reply_to_sender_id,
-            parent_sender.display_name AS reply_to_sender_display_name,
-            m.thread_root_message_id,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id
-            ), 0) AS total_recipients,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL
-            ), 0) AS delivered_count,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr
-                WHERE mr.message_id = m.id AND mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL
-            ), 0) AS read_count,
-            COALESCE((
-                SELECT jsonb_agg(
-                    jsonb_build_object(
-                        'emoji', reaction_stats.emoji,
-                        'count', reaction_stats.count,
-                        'reacted_by_viewer', reaction_stats.reacted_by_viewer
-                    )
-                    ORDER BY reaction_stats.count DESC, reaction_stats.reacted_by_viewer DESC, reaction_stats.emoji ASC
-                )
-                FROM (
-                    SELECT
-                        mr.emoji,
-                        COUNT(*)::bigint AS count,
-                        BOOL_OR(mr.user_id = $4) AS reacted_by_viewer
-                    FROM message_reactions mr
-                    WHERE mr.message_id = m.id
-                    GROUP BY mr.emoji
-                ) reaction_stats
-            ), '[]'::jsonb) AS reactions
-        FROM messages m
-        INNER JOIN users u ON u.id = m.sender_id
-        LEFT JOIN messages parent ON parent.id = m.reply_to_message_id
-        LEFT JOIN users parent_sender ON parent_sender.id = parent.sender_id
-        WHERE m.room_id = $1
-          AND (m.created_at, m.id) >= ($2, $3)
-        ORDER BY m.created_at ASC, m.id ASC
-        LIMIT $4
-        "#,
-    )
-    .bind(room_id)
-    .bind(anchor.0)
-    .bind(anchor.1)
-    .bind(after.clamp(0, MAX_PAGE_SIZE) + 1)
-    .bind(viewer_id)
-    .fetch_all(&state.db)
-    .await?;
-
-    let mut items = before_rows.into_iter().rev().collect::<Vec<_>>();
-    items.extend(anchor_and_after_rows.into_iter().map(map_message));
-
-    Ok(MessageContext {
-        items,
-        anchor_message_id: message_id,
-    })
-}
-
-async fn broadcast_receipt_updates(
-    state: &AppState,
-    room_id: Uuid,
-    member_ids: &[Uuid],
-    message_ids: &[Uuid],
-) -> Result<()> {
-    let summaries = fetch_receipt_summaries(state, message_ids).await?;
-
-    for summary in summaries.into_values() {
-        state
-            .realtime_bus
-            .publish_durable(&WsEvent {
-                kind: WsEventKind::MessageReceipt,
-            room_id: Some(room_id),
-            message_id: Some(summary.message_id),
-            user_ids: member_ids.to_vec(),
-            room: None,
-            message: None,
-            reaction: None,
-            receipt: Some(summary),
-            typing: None,
-                presence: None,
-                call: None,
-                voice: None,
-            })
-            .await
-            .map_err(|_| AppError::Internal)?;
-    }
-
-    Ok(())
-}
-
-async fn fetch_receipt_summaries(
-    state: &AppState,
-    message_ids: &[Uuid],
-) -> Result<HashMap<Uuid, MessageReceiptSummary>> {
-    if message_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let rows = sqlx::query_as::<_, ReceiptRow>(
-        r#"
-        SELECT
-            mr.message_id,
-            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id) AS total_recipients,
-            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id AND mr.delivered_at IS NOT NULL) AS delivered_count,
-            COUNT(*) FILTER (WHERE mr.user_id <> m.sender_id AND mr.read_at IS NOT NULL) AS read_count
-        FROM message_receipts mr
-        INNER JOIN messages m ON m.id = mr.message_id
-        WHERE mr.message_id = ANY($1)
-        GROUP BY mr.message_id
-        "#,
-    )
-    .bind(message_ids)
-    .fetch_all(&state.db)
-    .await?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            (
-                row.message_id,
-                MessageReceiptSummary {
-                    message_id: row.message_id,
-                    total_recipients: row.total_recipients,
-                    delivered_count: row.delivered_count,
-                    read_count: row.read_count,
-                },
-            )
-        })
-        .collect())
 }
 
 async fn send_message(
@@ -1212,15 +264,13 @@ async fn send_message(
         .execute(&mut *tx)
         .await?;
 
-    tx.commit().await?;
-
-    let mut messages = fetch_messages_by_ids(&state, &[message_id]).await?;
+    let mut messages = fetch_messages_by_ids_with_executor(&mut *tx, &[message_id]).await?;
     let message = messages.pop().ok_or(AppError::Internal)?;
-    let member_ids = room_member_ids(&state, room_id).await?;
+    let member_ids = room_member_ids_in_tx(&mut tx, room_id).await?;
 
-    if let Err(err) = state
-        .realtime_bus
-        .publish_durable(&WsEvent {
+    if let Err(err) = crate::outbox::enqueue_event(
+        &mut *tx,
+        &WsEvent {
             kind: WsEventKind::MessageCreated,
             room_id: Some(room_id),
             message_id: Some(message.id),
@@ -1233,12 +283,14 @@ async fn send_message(
             presence: None,
             call: None,
             voice: None,
-        })
-        .await
-    {
+        },
+    )
+    .await {
         log_message_event_publish_failure("send_message", room_id, &AppError::Internal);
         tracing::warn!(error = ?err, "message created event publish failed");
     }
+
+    tx.commit().await?;
 
     tracing::info!(
         audit_event = "send_message",
@@ -1281,6 +333,7 @@ async fn update_message(
     let content = normalize_message_content(&req.content);
     validate_message_content(&content, state.config.max_message_length)?;
 
+    let mut tx = state.db.begin().await?;
     let updated = sqlx::query_as::<_, Message>(
         r#"
         UPDATE messages
@@ -1297,7 +350,7 @@ async fn update_message(
     .bind(room_id)
     .bind(content)
     .bind(user_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
 
     if updated.is_none() {
@@ -1306,16 +359,16 @@ async fn update_message(
 
     sqlx::query("UPDATE rooms SET updated_at = NOW() WHERE id = $1")
         .bind(room_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
 
-    let mut messages = fetch_messages_by_ids(&state, &[message_id]).await?;
+    let mut messages = fetch_messages_by_ids_with_executor(&mut *tx, &[message_id]).await?;
     let message = messages.pop().ok_or(AppError::Internal)?;
-    let member_ids = room_member_ids(&state, room_id).await?;
+    let member_ids = room_member_ids_in_tx(&mut tx, room_id).await?;
 
-    if let Err(err) = state
-        .realtime_bus
-        .publish_durable(&WsEvent {
+    if let Err(err) = crate::outbox::enqueue_event(
+        &mut *tx,
+        &WsEvent {
             kind: WsEventKind::MessageUpdated,
             room_id: Some(room_id),
             message_id: Some(message_id),
@@ -1328,12 +381,14 @@ async fn update_message(
             presence: None,
             call: None,
             voice: None,
-        })
-        .await
-    {
+        },
+    )
+    .await {
         log_message_event_publish_failure("update_message", room_id, &AppError::Internal);
         tracing::warn!(error = ?err, "message updated event publish failed");
     }
+
+    tx.commit().await?;
 
     if let Err(err) = publish_room_updates_for_message_activity(&state, room_id).await {
         tracing::warn!(room_id = %room_id, error = ?err, "message room update publish failed");
@@ -1355,6 +410,7 @@ async fn delete_message(
         ));
     }
 
+    let mut tx = state.db.begin().await?;
     let deleted = sqlx::query_as::<_, Message>(
         r#"
         UPDATE messages
@@ -1371,7 +427,7 @@ async fn delete_message(
     )
     .bind(message_id)
     .bind(room_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
 
     if deleted.is_none() {
@@ -1380,13 +436,13 @@ async fn delete_message(
 
     sqlx::query("UPDATE rooms SET updated_at = NOW() WHERE id = $1")
         .bind(room_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
 
-    let member_ids = room_member_ids(&state, room_id).await?;
-    if let Err(err) = state
-        .realtime_bus
-        .publish_durable(&WsEvent {
+    let member_ids = room_member_ids_in_tx(&mut tx, room_id).await?;
+    if let Err(err) = crate::outbox::enqueue_event(
+        &mut *tx,
+        &WsEvent {
             kind: WsEventKind::MessageDeleted,
             room_id: Some(room_id),
             message_id: Some(message_id),
@@ -1399,12 +455,14 @@ async fn delete_message(
             presence: None,
             call: None,
             voice: None,
-        })
-        .await
-    {
+        },
+    )
+    .await {
         log_message_event_publish_failure("delete_message", room_id, &AppError::Internal);
         tracing::warn!(error = ?err, "message deleted event publish failed");
     }
+
+    tx.commit().await?;
 
     if let Err(err) = publish_room_updates_for_message_activity(&state, room_id).await {
         tracing::warn!(room_id = %room_id, error = ?err, "message room update publish failed");
@@ -1424,9 +482,9 @@ async fn publish_reaction_event(
     member_ids: Vec<Uuid>,
     event: MessageReactionEvent,
 ) -> Result<()> {
-    state
-        .realtime_bus
-        .publish_durable(&WsEvent {
+    crate::outbox::enqueue_event(
+        &state.db,
+        &WsEvent {
             kind: WsEventKind::MessageReaction,
             room_id: Some(room_id),
             message_id: Some(event.message_id),
@@ -1439,9 +497,9 @@ async fn publish_reaction_event(
             presence: None,
             call: None,
             voice: None,
-        })
-        .await
-        .map_err(|_| AppError::Internal)
+        },
+    )
+    .await
 }
 
 async fn add_reaction(
@@ -1617,7 +675,7 @@ async fn upload_attachment(
 
         let folder = attachment_bucket(&kind);
 
-        let uploads_dir = FsPath::new(&state.config.upload_dir)
+        let uploads_dir = std::path::Path::new(&state.config.upload_dir)
             .join("messages")
             .join(folder);
         tokio::fs::create_dir_all(&uploads_dir)
@@ -1777,10 +835,11 @@ async fn mark_messages_delivered(
     .bind(user_id)
     .execute(&mut *tx)
     .await?;
+
+    let member_ids = room_member_ids_in_tx(&mut tx, room_id).await?;
+    broadcast_receipt_updates_in_tx(&mut tx, room_id, &member_ids, &message_ids).await?;
     tx.commit().await?;
 
-    let member_ids = room_member_ids(&state, room_id).await?;
-    broadcast_receipt_updates(&state, room_id, &member_ids, &message_ids).await?;
     let response = serde_json::json!({ "ok": true });
     store_idempotent_response(
         &state,
@@ -1920,6 +979,7 @@ async fn mark_messages_read(
     .execute(&mut *tx)
     .await?;
 
+    let member_ids = room_member_ids_in_tx(&mut tx, room_id).await?;
     if let Some(server_id) =
         sqlx::query_scalar::<_, Option<Uuid>>("SELECT server_id FROM rooms WHERE id = $1")
             .bind(room_id)
@@ -1939,10 +999,9 @@ async fn mark_messages_read(
         .execute(&mut *tx)
         .await?;
     }
+    broadcast_receipt_updates_in_tx(&mut tx, room_id, &member_ids, &message_ids).await?;
     tx.commit().await?;
 
-    let member_ids = room_member_ids(&state, room_id).await?;
-    broadcast_receipt_updates(&state, room_id, &member_ids, &message_ids).await?;
     publish_room_updated_for_user(&state, room_id, user_id).await?;
     if let Some(server_id) = fetch_room_parent_server_id(&state, room_id).await? {
         publish_room_updated_for_user(&state, server_id, user_id).await?;

@@ -26,6 +26,7 @@ pub mod db;
 pub mod error;
 pub mod idempotency;
 pub mod models;
+pub mod outbox;
 pub mod rate_limit;
 pub mod realtime;
 pub mod telemetry;
@@ -64,6 +65,7 @@ pub async fn build_app(config: config::Config) -> anyhow::Result<Router> {
     rate_limiter.spawn_cleanup();
 
     tokio::spawn(realtime_bus.clone().subscribe(session_registry.clone()));
+    outbox::spawn_dispatcher(db_pool.clone(), realtime_bus.clone());
 
     let state = AppState {
         db: db_pool,

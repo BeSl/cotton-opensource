@@ -4,7 +4,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use std::{collections::HashMap, sync::OnceLock, time::{Duration, Instant}};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -13,20 +12,26 @@ use crate::{
     error::{AppError, Result},
     idempotency::{extract_idempotency_key, load_idempotent_response, store_idempotent_response},
     models::{
-        AddRoomMembersRequest, CreateDirectRoomRequest, CreateRoomRequest, MessageSummary, Room,
-        RoomMemberProfile, RoomSummary, SetRoomPinnedRequest, UpdateRoomRequest, WsEvent,
-        WsEventKind,
+        AddRoomMembersRequest, CreateDirectRoomRequest, CreateRoomRequest, Room, RoomSummary,
+        SetRoomPinnedRequest, UpdateRoomRequest, WsEvent, WsEventKind,
     },
     AppState,
 };
 
-#[derive(sqlx::FromRow)]
-struct RoomMemberEventRow {
-    user_id: Uuid,
-    unread_count: i64,
-    pinned_at: Option<chrono::DateTime<chrono::Utc>>,
-    last_read_at: Option<chrono::DateTime<chrono::Utc>>,
-}
+#[path = "rooms_events.rs"]
+mod rooms_events;
+#[path = "rooms_queries.rs"]
+mod rooms_queries;
+
+use self::rooms_events::{
+    enqueue_room_event_in_tx, enqueue_room_event_with_participants_in_tx,
+    log_room_event_publish_failure, publish_room_event,
+};
+use self::rooms_queries::{
+    fetch_room_participants_for_rooms_with_executor, fetch_room_summaries,
+    fetch_room_summary_for_user, fetch_server_channel_ids, invalidate_room_summary_cache,
+};
+pub(crate) use self::rooms_events::publish_room_updated_event;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -48,601 +53,6 @@ pub fn routes() -> Router<AppState> {
 struct RoomQuery {
     #[serde(default)]
     q: Option<String>,
-}
-
-#[derive(sqlx::FromRow)]
-struct RoomRow {
-    id: Uuid,
-    name: String,
-    topic: Option<String>,
-    creator_id: Uuid,
-    is_direct: bool,
-    room_kind: String,
-    server_id: Option<Uuid>,
-    position: i32,
-    icon_url: Option<String>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-    unread_count: i64,
-    pinned_at: Option<chrono::DateTime<chrono::Utc>>,
-    last_read_at: Option<chrono::DateTime<chrono::Utc>>,
-    last_message_id: Option<Uuid>,
-    last_message_content: Option<String>,
-    last_message_type: Option<String>,
-    last_message_attachments: Option<serde_json::Value>,
-    last_message_created_at: Option<chrono::DateTime<chrono::Utc>>,
-    last_message_sender_id: Option<Uuid>,
-    direct_user_id: Option<Uuid>,
-    direct_username: Option<String>,
-    direct_display_name: Option<String>,
-    direct_avatar_url: Option<String>,
-}
-
-fn map_room_summary(row: RoomRow) -> RoomSummary {
-    RoomSummary {
-        id: row.id,
-        name: row
-            .direct_display_name
-            .clone()
-            .or(row.direct_username.clone())
-            .unwrap_or(row.name),
-        topic: row.topic,
-        creator_id: row.creator_id,
-        is_direct: row.is_direct,
-        room_kind: row.room_kind,
-        server_id: row.server_id,
-        position: row.position,
-        icon_url: row.icon_url,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        direct_user: row.direct_user_id.map(|id| RoomMemberProfile {
-            id,
-            username: row.direct_username.unwrap_or_default(),
-            display_name: row.direct_display_name,
-            avatar_url: row.direct_avatar_url,
-        }),
-        participants: Vec::new(),
-        unread_count: row.unread_count,
-        is_pinned: row.pinned_at.is_some(),
-        pinned_at: row.pinned_at,
-        last_read_at: row.last_read_at,
-        last_message: row.last_message_id.map(|id| MessageSummary {
-            id,
-            content: row.last_message_content.unwrap_or_default(),
-            message_type: row.last_message_type,
-            attachments: row
-                .last_message_attachments
-                .and_then(|value| serde_json::from_value(value).ok())
-                .unwrap_or_default(),
-            created_at: row.last_message_created_at.unwrap_or(row.updated_at),
-            sender_id: row.last_message_sender_id.unwrap_or(row.creator_id),
-            sender_display_name: None,
-        }),
-    }
-}
-
-async fn fetch_server_channel_ids(state: &AppState, server_id: Uuid) -> Result<Vec<Uuid>> {
-    Ok(sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM rooms WHERE server_id = $1 ORDER BY position ASC, created_at ASC",
-    )
-    .bind(server_id)
-    .fetch_all(&state.db)
-    .await?)
-}
-
-async fn fetch_room_participants(
-    state: &AppState,
-    room_id: Uuid,
-) -> Result<Vec<RoomMemberProfile>> {
-    Ok(sqlx::query_as::<_, RoomMemberProfile>(
-        r#"
-        SELECT u.id, u.username, u.display_name, u.avatar_url
-        FROM room_members rm
-        INNER JOIN users u ON u.id = rm.user_id
-        WHERE rm.room_id = $1
-        ORDER BY COALESCE(u.display_name, u.username), u.username
-        "#,
-    )
-    .bind(room_id)
-    .fetch_all(&state.db)
-    .await?)
-}
-
-#[derive(sqlx::FromRow)]
-struct RoomParticipantRow {
-    room_id: Uuid,
-    id: Uuid,
-    username: String,
-    display_name: Option<String>,
-    avatar_url: Option<String>,
-}
-
-async fn fetch_room_participants_for_rooms(
-    state: &AppState,
-    room_ids: &[Uuid],
-) -> Result<HashMap<Uuid, Vec<RoomMemberProfile>>> {
-    if room_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let rows = sqlx::query_as::<_, RoomParticipantRow>(
-        r#"
-        SELECT
-            rm.room_id,
-            u.id,
-            u.username,
-            u.display_name,
-            u.avatar_url
-        FROM room_members rm
-        INNER JOIN users u ON u.id = rm.user_id
-        WHERE rm.room_id = ANY($1)
-        ORDER BY rm.room_id, COALESCE(u.display_name, u.username), u.username
-        "#,
-    )
-    .bind(room_ids)
-    .fetch_all(&state.db)
-    .await?;
-
-    let mut participants = HashMap::new();
-    for row in rows {
-        participants
-            .entry(row.room_id)
-            .or_insert_with(Vec::new)
-            .push(RoomMemberProfile {
-                id: row.id,
-                username: row.username,
-                display_name: row.display_name,
-                avatar_url: row.avatar_url,
-            });
-    }
-
-    Ok(participants)
-}
-
-#[derive(sqlx::FromRow)]
-struct RoomEventRow {
-    id: Uuid,
-    name: String,
-    topic: Option<String>,
-    creator_id: Uuid,
-    is_direct: bool,
-    room_kind: String,
-    server_id: Option<Uuid>,
-    position: i32,
-    icon_url: Option<String>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-    unread_count: i64,
-    pinned_at: Option<chrono::DateTime<chrono::Utc>>,
-    last_read_at: Option<chrono::DateTime<chrono::Utc>>,
-    last_message_id: Option<Uuid>,
-    last_message_content: Option<String>,
-    last_message_type: Option<String>,
-    last_message_attachments: Option<serde_json::Value>,
-    last_message_created_at: Option<chrono::DateTime<chrono::Utc>>,
-    last_message_sender_id: Option<Uuid>,
-    direct_user_id: Option<Uuid>,
-    direct_username: Option<String>,
-    direct_display_name: Option<String>,
-    direct_avatar_url: Option<String>,
-}
-
-async fn fetch_room_summary_for_user(
-    state: &AppState,
-    user_id: Uuid,
-    room_id: Uuid,
-) -> Result<RoomSummary> {
-    let row = sqlx::query_as::<_, RoomEventRow>(
-        r#"
-        SELECT
-            r.id,
-            r.name,
-            r.topic,
-            r.creator_id,
-            r.is_direct,
-            r.room_kind,
-            r.server_id,
-            r.position,
-            r.icon_url,
-            r.created_at,
-            r.updated_at,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr_unread
-                INNER JOIN messages unread ON unread.id = mr_unread.message_id
-                WHERE (
-                    unread.room_id = r.id
-                    OR (r.room_kind = 'server' AND unread.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
-                )
-                  AND mr_unread.user_id = rm.user_id
-                  AND unread.sender_id <> rm.user_id
-                  AND mr_unread.read_at IS NULL
-            ), 0) AS unread_count,
-            rm.pinned_at,
-            rm.last_read_at,
-            lm.id AS last_message_id,
-            lm.content AS last_message_content,
-            lm.message_type AS last_message_type,
-            lm.attachments AS last_message_attachments,
-            lm.created_at AS last_message_created_at,
-            lm.sender_id AS last_message_sender_id,
-            du.id AS direct_user_id,
-            du.username AS direct_username,
-            du.display_name AS direct_display_name,
-            du.avatar_url AS direct_avatar_url
-        FROM rooms r
-        INNER JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = $1
-        LEFT JOIN LATERAL (
-            SELECT
-                m.id,
-                m.content,
-                m.message_type,
-                m.attachments,
-                m.created_at,
-                m.sender_id
-            FROM messages m
-            WHERE
-                m.room_id = r.id
-                OR (r.room_kind = 'server' AND m.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
-            ORDER BY m.created_at DESC, m.id DESC
-            LIMIT 1
-        ) lm ON TRUE
-        LEFT JOIN room_members rm_other ON rm_other.room_id = r.id AND rm_other.user_id <> $1 AND r.is_direct = TRUE
-        LEFT JOIN users du ON du.id = rm_other.user_id
-        WHERE r.id = $2
-        "#,
-    )
-    .bind(user_id)
-    .bind(room_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Room not found".to_string()))?;
-
-    let mut room = RoomSummary {
-        id: row.id,
-        name: row
-            .direct_display_name
-            .clone()
-            .or(row.direct_username.clone())
-            .unwrap_or(row.name),
-        topic: row.topic,
-        creator_id: row.creator_id,
-        is_direct: row.is_direct,
-        room_kind: row.room_kind,
-        server_id: row.server_id,
-        position: row.position,
-        icon_url: row.icon_url,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        direct_user: row.direct_user_id.map(|id| RoomMemberProfile {
-            id,
-            username: row.direct_username.unwrap_or_default(),
-            display_name: row.direct_display_name,
-            avatar_url: row.direct_avatar_url,
-        }),
-        participants: Vec::new(),
-        unread_count: row.unread_count,
-        is_pinned: row.pinned_at.is_some(),
-        pinned_at: row.pinned_at,
-        last_read_at: row.last_read_at,
-        last_message: row.last_message_id.map(|id| MessageSummary {
-            id,
-            content: row.last_message_content.unwrap_or_default(),
-            message_type: row.last_message_type,
-            attachments: row
-                .last_message_attachments
-                .and_then(|value| serde_json::from_value(value).ok())
-                .unwrap_or_default(),
-            created_at: row.last_message_created_at.unwrap_or(row.updated_at),
-            sender_id: row.last_message_sender_id.unwrap_or(row.creator_id),
-            sender_display_name: None,
-        }),
-    };
-    room.participants = fetch_room_participants(state, room_id).await?;
-    Ok(room)
-}
-
-async fn fetch_room_event_participants(
-    state: &AppState,
-    room_id: Uuid,
-) -> Result<Vec<RoomMemberProfile>> {
-    fetch_room_participants(state, room_id).await
-}
-
-async fn fetch_room_summary_overrides(
-    state: &AppState,
-    room_id: Uuid,
-    user_ids: &[Uuid],
-) -> Result<HashMap<Uuid, RoomMemberEventRow>> {
-    if user_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let rows = sqlx::query_as::<_, RoomMemberEventRow>(
-        r#"
-        SELECT
-            rm.user_id,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr_unread
-                INNER JOIN messages unread ON unread.id = mr_unread.message_id
-                WHERE (
-                    unread.room_id = r.id
-                    OR (r.room_kind = 'server' AND unread.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
-                )
-                  AND mr_unread.user_id = rm.user_id
-                  AND unread.sender_id <> rm.user_id
-                  AND mr_unread.read_at IS NULL
-            ), 0) AS unread_count,
-            rm.pinned_at,
-            rm.last_read_at
-        FROM room_members rm
-        INNER JOIN rooms r ON r.id = rm.room_id
-        WHERE rm.room_id = $1
-          AND rm.user_id = ANY($2)
-        "#,
-    )
-    .bind(room_id)
-    .bind(user_ids)
-    .fetch_all(&state.db)
-    .await?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| (row.user_id, row))
-        .collect::<HashMap<_, _>>())
-}
-
-pub(crate) async fn publish_room_event(
-    state: &AppState,
-    kind: &str,
-    room_id: Uuid,
-    user_ids: &[Uuid],
-) -> Result<()> {
-    if user_ids.is_empty() {
-        return Ok(());
-    }
-
-    let room = fetch_room_summary_for_user(state, user_ids[0], room_id).await?;
-    let participants = fetch_room_event_participants(state, room_id).await?;
-    let overrides = fetch_room_summary_overrides(state, room_id, user_ids).await?;
-
-    for user_id in user_ids {
-        let mut room = room.clone();
-        room.participants = participants.clone();
-        if let Some(override_row) = overrides.get(user_id) {
-            room.unread_count = override_row.unread_count;
-            room.is_pinned = override_row.pinned_at.is_some();
-            room.pinned_at = override_row.pinned_at;
-            room.last_read_at = override_row.last_read_at;
-        }
-        state
-            .realtime_bus
-            .publish_durable(&WsEvent {
-                kind: match kind {
-                    "chat.created" => WsEventKind::ChatCreated,
-                    "chat.updated" => WsEventKind::ChatUpdated,
-                    _ => return Err(AppError::Internal),
-                },
-                room_id: Some(room_id),
-                message_id: None,
-                user_ids: vec![*user_id],
-                room: Some(room),
-                message: None,
-                reaction: None,
-                receipt: None,
-                typing: None,
-                presence: None,
-                call: None,
-                voice: None,
-            })
-            .await
-            .map_err(|_| AppError::Internal)?;
-    }
-
-    Ok(())
-}
-
-async fn publish_room_event_with_participants(
-    state: &AppState,
-    kind: &str,
-    room_id: Uuid,
-    user_ids: &[Uuid],
-    participants: Vec<RoomMemberProfile>,
-) -> Result<()> {
-    if user_ids.is_empty() {
-        return Ok(());
-    }
-
-    let room = fetch_room_summary_for_user(state, user_ids[0], room_id).await?;
-    let overrides = fetch_room_summary_overrides(state, room_id, user_ids).await?;
-
-    for user_id in user_ids {
-        let mut room = room.clone();
-        room.participants = participants.clone();
-        if let Some(override_row) = overrides.get(user_id) {
-            room.unread_count = override_row.unread_count;
-            room.is_pinned = override_row.pinned_at.is_some();
-            room.pinned_at = override_row.pinned_at;
-            room.last_read_at = override_row.last_read_at;
-        }
-        state
-            .realtime_bus
-            .publish_durable(&WsEvent {
-                kind: match kind {
-                    "chat.created" => WsEventKind::ChatCreated,
-                    "chat.updated" => WsEventKind::ChatUpdated,
-                    _ => return Err(AppError::Internal),
-                },
-                room_id: Some(room_id),
-                message_id: None,
-                user_ids: vec![*user_id],
-                room: Some(room),
-                message: None,
-                reaction: None,
-                receipt: None,
-                typing: None,
-                presence: None,
-                call: None,
-                voice: None,
-            })
-            .await
-            .map_err(|_| AppError::Internal)?;
-    }
-
-    Ok(())
-}
-
-pub(crate) async fn publish_room_updated_event(
-    state: &AppState,
-    room_id: Uuid,
-    user_ids: &[Uuid],
-) -> Result<()> {
-    publish_room_event(state, "chat.updated", room_id, user_ids).await
-}
-
-fn log_room_event_publish_failure(action: &str, room_id: Uuid, err: &AppError) {
-    tracing::warn!(
-        action = action,
-        room_id = %room_id,
-        error = ?err,
-        "room event publish failed after database commit"
-    );
-}
-
-fn room_summary_cache() -> &'static tokio::sync::RwLock<HashMap<String, (Instant, Vec<RoomSummary>)>> {
-    static CACHE: OnceLock<tokio::sync::RwLock<HashMap<String, (Instant, Vec<RoomSummary>)>>> = OnceLock::new();
-    CACHE.get_or_init(|| tokio::sync::RwLock::new(HashMap::new()))
-}
-
-const ROOM_SUMMARY_CACHE_TTL: Duration = Duration::from_secs(3);
-
-fn room_summary_cache_key(user_id: Uuid, search: Option<&str>) -> String {
-    format!(
-        "{}:{}",
-        user_id,
-        search
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or_default()
-    )
-}
-
-async fn read_room_summary_cache(key: &str) -> Option<Vec<RoomSummary>> {
-    let cache = room_summary_cache().read().await;
-    cache.get(key).and_then(|(created_at, value)| {
-        if created_at.elapsed() <= ROOM_SUMMARY_CACHE_TTL {
-            Some(value.clone())
-        } else {
-            None
-        }
-    })
-}
-
-async fn write_room_summary_cache(key: String, value: Vec<RoomSummary>) {
-    let mut cache = room_summary_cache().write().await;
-    cache.insert(key, (Instant::now(), value));
-}
-
-async fn invalidate_room_summary_cache() {
-    room_summary_cache().write().await.clear();
-}
-
-async fn fetch_room_summaries(
-    state: &AppState,
-    user_id: Uuid,
-    search: Option<&str>,
-) -> Result<Vec<RoomSummary>> {
-    let cache_key = room_summary_cache_key(user_id, search);
-    if let Some(cached) = read_room_summary_cache(&cache_key).await {
-        return Ok(cached);
-    }
-
-    let pattern = search
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(|value| format!("%{}%", value.to_lowercase()));
-
-    let rows = sqlx::query_as::<_, RoomRow>(
-        r#"
-        SELECT
-            r.id,
-            r.name,
-            r.topic,
-            r.creator_id,
-            r.is_direct,
-            r.room_kind,
-            r.server_id,
-            r.position,
-            r.icon_url,
-            r.created_at,
-            r.updated_at,
-            COALESCE((
-                SELECT COUNT(*)
-                FROM message_receipts mr_unread
-                INNER JOIN messages unread ON unread.id = mr_unread.message_id
-                WHERE (
-                    unread.room_id = r.id
-                    OR (r.room_kind = 'server' AND unread.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
-                )
-                  AND mr_unread.user_id = $1
-                  AND unread.sender_id <> $1
-                  AND mr_unread.read_at IS NULL
-            ), 0) AS unread_count,
-            rm.pinned_at,
-            rm.last_read_at,
-            lm.id AS last_message_id,
-            lm.content AS last_message_content,
-            lm.message_type AS last_message_type,
-            lm.attachments AS last_message_attachments,
-            lm.created_at AS last_message_created_at,
-            lm.sender_id AS last_message_sender_id,
-            du.id AS direct_user_id,
-            du.username AS direct_username,
-            du.display_name AS direct_display_name,
-            du.avatar_url AS direct_avatar_url
-        FROM rooms r
-        INNER JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = $1
-        LEFT JOIN LATERAL (
-            SELECT
-                m.id,
-                m.content,
-                m.message_type,
-                m.attachments,
-                m.created_at,
-                m.sender_id
-            FROM messages m
-            WHERE
-                m.room_id = r.id
-                OR (r.room_kind = 'server' AND m.room_id IN (SELECT id FROM rooms WHERE server_id = r.id))
-            ORDER BY m.created_at DESC, m.id DESC
-            LIMIT 1
-        ) lm ON TRUE
-        LEFT JOIN room_members rm_other ON rm_other.room_id = r.id AND rm_other.user_id <> $1 AND r.is_direct = TRUE
-        LEFT JOIN users du ON du.id = rm_other.user_id
-        WHERE (
-            $2::TEXT IS NULL
-            OR LOWER(COALESCE(du.display_name, du.username, r.name)) LIKE $2
-            OR LOWER(COALESCE(r.topic, '')) LIKE $2
-        )
-        ORDER BY
-            CASE WHEN rm.pinned_at IS NULL THEN 1 ELSE 0 END,
-            rm.pinned_at DESC NULLS LAST,
-            CASE WHEN r.room_kind = 'server' THEN 0 ELSE 1 END,
-            COALESCE(r.server_id, r.id),
-            r.position ASC,
-            COALESCE(lm.created_at, r.updated_at) DESC,
-            r.created_at DESC
-        "#,
-    )
-    .bind(user_id)
-    .bind(pattern)
-    .fetch_all(&state.db)
-    .await?;
-
-    let summaries: Vec<RoomSummary> = rows.into_iter().map(map_room_summary).collect();
-    write_room_summary_cache(cache_key, summaries.clone()).await;
-    Ok(summaries)
 }
 
 async fn create_room(
@@ -817,9 +227,11 @@ async fn create_room(
     broadcast_user_ids.sort_unstable();
     broadcast_user_ids.dedup();
 
+    let mut created_child_room_ids = Vec::new();
     if room_kind == "server" {
         let general_channel_id = Uuid::new_v4();
         let voice_channel_id = Uuid::new_v4();
+        created_child_room_ids.extend([general_channel_id, voice_channel_id]);
 
         sqlx::query(
             r#"
@@ -850,21 +262,19 @@ async fn create_room(
         }
     }
 
-    tx.commit().await?;
-    invalidate_room_summary_cache().await;
-    if let Err(err) = publish_room_event(&state, "chat.created", room_id, &broadcast_user_ids).await {
+    if let Err(err) = enqueue_room_event_in_tx(&mut tx, "chat.created", room_id, &broadcast_user_ids).await {
         log_room_event_publish_failure("create_room", room_id, &err);
     }
     if room_kind == "server" {
-        let child_room_ids = fetch_server_channel_ids(&state, room_id).await?;
-        let child_participants = fetch_room_participants_for_rooms(&state, &child_room_ids).await?;
-        for child_room_id in child_room_ids {
+        let child_participants =
+            fetch_room_participants_for_rooms_with_executor(&mut *tx, &created_child_room_ids).await?;
+        for child_room_id in created_child_room_ids {
             let participants = child_participants
                 .get(&child_room_id)
                 .cloned()
                 .unwrap_or_default();
-            if let Err(err) = publish_room_event_with_participants(
-                &state,
+            if let Err(err) = enqueue_room_event_with_participants_in_tx(
+                &mut tx,
                 "chat.created",
                 child_room_id,
                 &broadcast_user_ids,
@@ -876,6 +286,8 @@ async fn create_room(
             }
         }
     }
+    tx.commit().await?;
+    invalidate_room_summary_cache().await;
     let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;
     store_idempotent_response(
         &state,
@@ -991,14 +403,14 @@ async fn create_direct_room(
         .execute(&mut *tx)
         .await?;
 
+        if let Err(err) = enqueue_room_event_in_tx(&mut tx, "chat.created", room_id, &[user_id, req.user_id]).await {
+            log_room_event_publish_failure("create_direct_room", room_id, &err);
+        }
         tx.commit().await?;
         room_id
     };
 
     invalidate_room_summary_cache().await;
-    if let Err(err) = publish_room_event(&state, "chat.created", room_id, &[user_id, req.user_id]).await {
-        log_room_event_publish_failure("create_direct_room", room_id, &err);
-    }
     let room = fetch_room_summary_for_user(&state, user_id, room_id).await?;
     store_idempotent_response(
         &state,
@@ -1142,18 +554,18 @@ async fn update_room(
     .bind(icon_url)
     .execute(&mut *tx)
     .await?;
+    let member_ids =
+        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
+            .bind(room_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    if let Err(err) = enqueue_room_event_in_tx(&mut tx, "chat.updated", room_id, &member_ids).await {
+        log_room_event_publish_failure("update_room", room_id, &err);
+    }
     tx.commit().await?;
 
     invalidate_room_summary_cache().await;
     let summary = fetch_room_summary_for_user(&state, user_id, room_id).await?;
-    let member_ids =
-        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
-            .bind(room_id)
-            .fetch_all(&state.db)
-            .await?;
-    if let Err(err) = publish_room_event(&state, "chat.updated", room_id, &member_ids).await {
-        log_room_event_publish_failure("update_room", room_id, &err);
-    }
     store_idempotent_response(
         &state,
         user_id,
@@ -1269,9 +681,9 @@ async fn delete_room(
         }
 
         for affected_room_id in affected_room_ids {
-            state
-                .realtime_bus
-                .publish_durable(&WsEvent {
+            crate::outbox::enqueue_event(
+                &state.db,
+                &WsEvent {
                     kind: WsEventKind::ChatDeleted,
                     room_id: Some(affected_room_id),
                     message_id: None,
@@ -1284,9 +696,9 @@ async fn delete_room(
                     presence: None,
                     call: None,
                     voice: None,
-                })
-                .await
-                .map_err(|_| AppError::Internal)?;
+                },
+            )
+            .await?;
         }
     } else if room.room_kind == "server" {
         let mut tx = state.db.begin().await?;
@@ -1313,9 +725,9 @@ async fn delete_room(
         tx.commit().await?;
 
         for affected_room_id in rooms_to_delete {
-            if let Err(err) = state
-                .realtime_bus
-                .publish_durable(&WsEvent {
+            if let Err(err) = crate::outbox::enqueue_event(
+                &state.db,
+                &WsEvent {
                     kind: WsEventKind::ChatDeleted,
                     room_id: Some(affected_room_id),
                     message_id: None,
@@ -1328,9 +740,9 @@ async fn delete_room(
                     presence: None,
                     call: None,
                     voice: None,
-                })
-                .await
-            {
+                },
+            )
+            .await {
                 log_room_event_publish_failure("delete_room_server", affected_room_id, &AppError::Internal);
                 tracing::warn!(error = ?err, "room delete event publish failed");
             }
@@ -1342,9 +754,9 @@ async fn delete_room(
             .await?;
 
         for affected_room_id in affected_room_ids {
-            if let Err(err) = state
-                .realtime_bus
-                .publish_durable(&WsEvent {
+            if let Err(err) = crate::outbox::enqueue_event(
+                &state.db,
+                &WsEvent {
                     kind: WsEventKind::ChatDeleted,
                     room_id: Some(affected_room_id),
                     message_id: None,
@@ -1357,9 +769,9 @@ async fn delete_room(
                     presence: None,
                     call: None,
                     voice: None,
-                })
-                .await
-            {
+                },
+            )
+            .await {
                 log_room_event_publish_failure("delete_room", affected_room_id, &AppError::Internal);
                 tracing::warn!(error = ?err, "room delete event publish failed");
             }
@@ -1464,24 +876,24 @@ async fn add_room_members(
         .bind(room_id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-
-    invalidate_room_summary_cache().await;
     let member_ids =
         sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM room_members WHERE room_id = $1")
             .bind(room_id)
-            .fetch_all(&state.db)
+            .fetch_all(&mut *tx)
             .await?;
-    if let Err(err) = publish_room_event(&state, "chat.updated", room_id, &member_ids).await {
+    if let Err(err) = enqueue_room_event_in_tx(&mut tx, "chat.updated", room_id, &member_ids).await {
         log_room_event_publish_failure("add_room_members", room_id, &err);
     }
     if room.room_kind == "server" {
         for child_room_id in fetch_server_channel_ids(&state, room_id).await? {
-            if let Err(err) = publish_room_event(&state, "chat.updated", child_room_id, &member_ids).await {
+            if let Err(err) = enqueue_room_event_in_tx(&mut tx, "chat.updated", child_room_id, &member_ids).await {
                 log_room_event_publish_failure("add_room_members_child", child_room_id, &err);
             }
         }
     }
+    tx.commit().await?;
+
+    invalidate_room_summary_cache().await;
     let response = fetch_room_summary_for_user(&state, user_id, room_id).await?;
     store_idempotent_response(
         &state,
