@@ -1,4 +1,4 @@
 packages:
-  - "frontend-simple"
-  - "Cotton-Desktop"
+  - "web-client"
+  - "desktop-app"
   - "packages/*"

@@ -6,10 +6,17 @@ export function upsertById<T extends { id: string }>(current: T[], nextItem: T) 
     : [nextItem, ...current];
 }
 
-export function sortRooms<T extends Pick<Room, "id" | "room_kind" | "server_id" | "position" | "updated_at" | "last_message">>(
+export function sortRooms<T extends Pick<Room, "id" | "room_kind" | "server_id" | "position" | "updated_at" | "last_message" | "is_pinned" | "pinned_at">>(
   items: T[],
 ) {
   return [...items].sort((a, b) => {
+    if ((a.is_pinned ?? false) !== (b.is_pinned ?? false)) {
+      return a.is_pinned ? -1 : 1;
+    }
+    if (a.is_pinned && b.is_pinned) {
+      const pinnedDelta = new Date(b.pinned_at || 0).getTime() - new Date(a.pinned_at || 0).getTime();
+      if (pinnedDelta !== 0) return pinnedDelta;
+    }
     if (a.room_kind === "server" && b.room_kind !== "server") return -1;
     if (b.room_kind === "server" && a.room_kind !== "server") return 1;
     if ((a.server_id || a.id) === (b.server_id || b.id)) return (a.position ?? 0) - (b.position ?? 0);
@@ -29,7 +36,7 @@ export function mergeMessages<T extends Pick<Message, "id" | "created_at">>(curr
   return [...map.values()].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 }
 
-export function upsertRoom<T extends Pick<Room, "id" | "room_kind" | "server_id" | "position" | "updated_at" | "last_message">>(
+export function upsertRoom<T extends Pick<Room, "id" | "room_kind" | "server_id" | "position" | "updated_at" | "last_message" | "is_pinned" | "pinned_at">>(
   current: T[],
   nextRoom: T,
 ) {

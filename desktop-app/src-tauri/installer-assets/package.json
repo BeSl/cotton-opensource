@@ -1,0 +1,14 @@
+{
+  "name": "installer-assets-generator",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "generate": "node generate-images.js",
+    "generate:custom": "node generate-custom-images.js"
+  },
+  "dependencies": {
+    "sharp": "^0.34.5",
+    "bmp-js": "^0.1.0"
+  }
+}

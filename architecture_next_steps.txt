@@ -1,0 +1,17 @@
+Remaining next steps
+
+1. A full job queue for every side effect.
+- Good long term, but not the highest ROI until profiling shows specific slow side effects.
+
+2. Linux/macOS profiling CI jobs.
+- Valuable for evidence, but not the first thing to build if the bottleneck is already obvious in code.
+
+3. More micro-optimizations in fanout helpers.
+- The current code already removed a lot of repeated work.
+- Further tiny wins are less important than bigger structural changes.
+
+Practical summary
+
+- First: job queue if side effects become a real bottleneck.
+- Second: profiling CI when you want evidence across platforms.
+- Third: tiny fanout tweaks only if they show up in measurements.

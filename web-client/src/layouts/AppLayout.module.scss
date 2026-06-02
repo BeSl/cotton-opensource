@@ -1,0 +1,331 @@
+.shell {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.workspace {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.chatHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.chatIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chatHeroAvatar {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.chatTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.chatStatus {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.chatActions {
+  display: flex;
+  gap: 6px;
+}
+
+.iconButton {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.iconButton:hover {
+  background: var(--elevated);
+  color: var(--text);
+}
+
+.timelineWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.timeline {
+  padding: 12px;
+}
+
+.timelineEmpty {
+  display: grid;
+  place-items: center;
+  min-height: 150px;
+  color: var(--text-muted);
+}
+
+.dateDivider {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+
+.dateDivider span {
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.unreadDivider {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+
+.unreadDivider span {
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: white;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.jumpToLatest {
+  position: fixed;
+  right: 20px;
+  bottom: 80px;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 16px;
+  background: var(--accent);
+  color: white;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.composerError {
+  margin: 0 16px 10px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.emptyState {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--text-muted);
+}
+
+.emptyCard {
+  text-align: center;
+  padding: 24px;
+}
+
+.emptyTitle {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.emptyText {
+  font-size: 12px;
+}
+
+.voiceBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(52, 211, 153, 0.1);
+}
+
+.voiceBannerText {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.voiceBannerMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.voiceStage {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  padding: 20px;
+}
+
+.voiceCard {
+  text-align: center;
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.voiceCardTitle {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.voiceCardText {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.voiceAudience {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.voiceUser {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.voiceControls {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.primaryAction, .secondaryAction {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.primaryAction {
+  border: none;
+  background: var(--accent);
+  color: white;
+}
+
+.secondaryAction {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+}
+
+.threadPanel {
+  width: 280px;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+}
+
+.threadHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.threadTitle {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.threadMeta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.threadBody {
+  flex: 1;
+  overflow: auto;
+  padding: 10px;
+}
+
+.paginationHint {
+  text-align: center;
+  padding: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.highlightedMessage {
+  background: rgba(107, 95, 232, 0.1);
+  border-radius: 8px;
+}
+
+.hiddenAudioHost {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+@media (max-width: 768px) {
+  .threadPanel {
+    display: none;
+  }
+}

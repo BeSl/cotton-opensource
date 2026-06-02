@@ -41,6 +41,9 @@ export interface ChatPreviewModel {
   title: string;
   subtitle: string;
   unreadCount: number;
+  roomKind?: string;
+  serverId?: string | null;
+  isPinned?: boolean;
   hasActions?: boolean;
   contact: ChatPreviewContactModel;
 }
@@ -59,7 +62,28 @@ export interface UiMessageModel {
   imageVariant?: "beach" | "fruit";
   sentAt: string;
   status: "sent" | "delivered" | "read";
+  deliveryState?: "queued" | "sending" | "failed" | null;
+  isEdited?: boolean;
+  isDeleted?: boolean;
+  reactions?: Array<{
+    emoji: string;
+    count: number;
+    reactedByViewer: boolean;
+  }>;
+  replyTo?: {
+    id: string;
+    text: string;
+    senderName: string;
+  } | null;
 }
+
+const attachmentSubtitleByKind = {
+  image: "Photo",
+  video: "Video",
+  audio: "Audio",
+  voice_note: "Voice message",
+  file: "File",
+} as const;
 
 const avatarPalette = [
   ["#5d422f", "#d6a58e"],
@@ -76,6 +100,14 @@ export function createIdempotencyKey(prefix: string) {
   return `${prefix}:${crypto.randomUUID()}`;
 }
 
+function withVersionedUrl(path: string | null | undefined, version: string | null | undefined) {
+  if (!path) return null;
+  const resolved = path;
+  if (!version) return resolved;
+  const separator = resolved.includes("?") ? "&" : "?";
+  return `${resolved}${separator}v=${encodeURIComponent(version)}`;
+}
+
 export function mapUserToCurrentUser(
   user: User,
   resolveMediaUrl: (path: string | null | undefined) => string | null,
@@ -85,7 +117,7 @@ export function mapUserToCurrentUser(
     username: user.username,
     email: user.email,
     displayName: user.display_name,
-    avatarUrl: resolveMediaUrl(user.avatar_url),
+    avatarUrl: withVersionedUrl(resolveMediaUrl(user.avatar_url), user.updated_at ?? null),
     avatarPreviewUrl: null,
     bio: user.bio ?? null,
     accentColor: user.accent_color ?? null,
@@ -101,7 +133,7 @@ export function mapUserToProfileUser(
     username: user.username,
     email: user.email ?? null,
     displayName: user.display_name,
-    avatarUrl: resolveMediaUrl(user.avatar_url),
+    avatarUrl: withVersionedUrl(resolveMediaUrl(user.avatar_url), user.updated_at ?? null),
     avatarPreviewUrl: null,
     bio: user.bio ?? null,
     accentColor: user.accent_color ?? null,
@@ -120,21 +152,62 @@ export function mapRoomToChatPreview(
   return {
     id: room.id,
     title: contactName,
-    subtitle: room.last_message?.content || room.topic || options.emptySubtitle || "",
+    subtitle: getChatSubtitleFromSummary(room.last_message, room.topic || options.emptySubtitle || ""),
     unreadCount: room.unread_count,
+    roomKind: room.room_kind,
+    serverId: room.server_id ?? null,
+    isPinned: room.is_pinned ?? false,
     hasActions: true,
     contact: {
       id: room.direct_user?.id || room.id,
       name: contactName,
       username: room.direct_user?.username ?? null,
-      avatarUrl: resolveMediaUrl(room.direct_user?.avatar_url ?? null),
+      avatarUrl: withVersionedUrl(resolveMediaUrl(room.direct_user?.avatar_url ?? null), room.updated_at),
       bio: null,
-      accent: room.unread_count > 0 ? "online" : "away",
+      accent: "away",
       avatarFrom,
       avatarTo,
       verified: room.is_direct,
     },
   };
+}
+
+export function getChatSubtitleFromSummary(
+  summary:
+    | {
+        content: string;
+        attachments?: Message["attachments"];
+        message_type?: string;
+        deleted_at?: string | null;
+      }
+    | null
+    | undefined,
+  fallback = "",
+) {
+  if (!summary) return fallback;
+  if (summary.deleted_at) return "Message deleted";
+  return getChatSubtitleFromMessage(summary, fallback);
+}
+
+export function getChatSubtitleFromMessage(
+  message: {
+    content: string;
+    attachments?: Message["attachments"];
+    message_type?: string;
+  },
+  fallback = "",
+) {
+  const normalizedContent = message.content.trim();
+  if (normalizedContent) {
+    return normalizedContent;
+  }
+
+  const attachmentKind = message.attachments?.[0]?.kind ?? message.message_type;
+  if (attachmentKind && attachmentKind in attachmentSubtitleByKind) {
+    return attachmentSubtitleByKind[attachmentKind as keyof typeof attachmentSubtitleByKind];
+  }
+
+  return fallback;
 }
 
 export function mapMessageToUiMessage(
@@ -159,6 +232,19 @@ export function mapMessageToUiMessage(
         ? "image"
         : "text";
 
+  const reactions = (message.reactions ?? [])
+    .map((reaction) => ({
+      emoji: reaction.emoji,
+      count: reaction.count,
+      reactedByViewer: Boolean(reaction.reacted_by_viewer),
+    }))
+    .filter((reaction) => reaction.count > 0)
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      if (a.reactedByViewer !== b.reactedByViewer) return Number(b.reactedByViewer) - Number(a.reactedByViewer);
+      return a.emoji.localeCompare(b.emoji);
+    });
+
   return {
     id: message.id,
     chatId: message.room_id,
@@ -172,6 +258,17 @@ export function mapMessageToUiMessage(
     sizeBytes: attachment?.size_bytes ?? null,
     imageVariant,
     sentAt: formatTime(message.created_at),
+    isEdited: Boolean(message.updated_at && message.updated_at !== message.created_at),
+    isDeleted: Boolean(message.deleted_at),
+    deliveryState: null,
+    reactions,
+    replyTo: message.reply_to
+      ? {
+          id: message.reply_to.id,
+          text: message.reply_to.content,
+          senderName: message.reply_to.sender_display_name || "Reply",
+        }
+      : null,
     status:
       message.receipts.read_count > 0
         ? "read"

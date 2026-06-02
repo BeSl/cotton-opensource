@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="Cotton Desktop"
+    Language="1033"
+    Version="{{version}}"
+    Manufacturer="Cotton Team"
+    UpgradeCode="E5F5C5D0-8B3A-4E9C-9F2A-1D3E5F7A9B1C">
+    
+    <Package
+      InstallerVersion="450"
+      Compressed="yes"
+      InstallScope="perUser"
+      Description="Cotton Desktop Installer"
+      Comments="Modern desktop chat application with voice and video calling"
+      Manufacturer="Cotton Team" />
+
+    <MajorUpgrade
+      DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+      AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Custom UI with banner and dialog images -->
+    <WixVariable Id="WixUIBannerBmp" Value="installer-assets\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="installer-assets\dialog.bmp" />
+    
+    <!-- License file -->
+    <WixVariable Id="WixUILicenseRtf" Value="..\..\LICENSE" />
+
+    <!-- UI sequence -->
+    <UI>
+      <UIRef Id="WixUI_InstallDir" />
+      <Publish Dialog="ExitDialog"
+        Control="Finish"
+        Event="DoAction"
+        Value="LaunchApplication">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed</Publish>
+    </UI>
+
+    <!-- Launch application checkbox -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Cotton Desktop" />
+    <Property Id="WixShellExecTarget" Value="[#cotton_desktop.exe]" />
+    <CustomAction Id="LaunchApplication"
+      BinaryKey="WixCA"
+      DllEntry="WixShellExec"
+      Impersonate="yes" />
+
+    <!-- Feature definition -->
+    <Feature Id="ProductFeature" Title="Cotton Desktop" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+
+    <!-- Directory structure -->
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="APPLICATIONFOLDER" Name="Cotton Desktop">
+          <Component Id="ApplicationShortcut" Guid="*">
+            <Shortcut
+              Id="ApplicationStartMenuShortcut"
+              Name="Cotton Desktop"
+              Description="Modern desktop chat application"
+              Target="[APPLICATIONFOLDER]cotton_desktop.exe"
+              WorkingDirectory="APPLICATIONFOLDER" />
+            <RemoveFolder Id="APPLICATIONFOLDER" On="uninstall" />
+            <RegistryValue
+              Root="HKCU"
+              Key="Software\CottonTeam\CottonDesktop"
+              Name="installed"
+              Type="integer"
+              Value="1"
+              KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      
+      <!-- Desktop shortcut -->
+      <Directory Id="DesktopFolder" Name="Desktop">
+        <Component Id="DesktopShortcut" Guid="*">
+          <Shortcut
+            Id="DesktopShortcut"
+            Name="Cotton Desktop"
+            Description="Modern desktop chat application"
+            Target="[APPLICATIONFOLDER]cotton_desktop.exe"
+            WorkingDirectory="APPLICATIONFOLDER" />
+          <RemoveFolder Id="DesktopFolder" On="uninstall" />
+          <RegistryValue
+            Root="HKCU"
+            Key="Software\CottonTeam\CottonDesktop"
+            Name="desktop_shortcut"
+            Type="integer"
+            Value="1"
+            KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <!-- Component group for application files -->
+    <ComponentGroup Id="ProductComponents" Directory="APPLICATIONFOLDER">
+      <!-- Tauri will automatically populate this -->
+    </ComponentGroup>
+  </Product>
+</Wix>

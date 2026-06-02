@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="53%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F0F0F5"/>
+    </radialGradient>
+    <linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="112" x2="0" y2="258">
+      <stop offset="0%" stop-color="#E040FB"/>
+      <stop offset="35%" stop-color="#AB47BC"/>
+      <stop offset="70%" stop-color="#7B1FA2"/>
+      <stop offset="100%" stop-color="#4A148C"/>
+    </linearGradient>
+    <linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="112" x2="0" y2="258">
+      <stop offset="0%" stop-color="#4A148C"/>
+      <stop offset="30%" stop-color="#7B1FA2"/>
+      <stop offset="65%" stop-color="#AB47BC"/>
+      <stop offset="100%" stop-color="#E040FB"/>
+    </linearGradient>
+    <linearGradient id="g1h" gradientUnits="userSpaceOnUse" x1="0" y1="112" x2="0" y2="258">
+      <stop offset="0%" stop-color="#F3A8FF"/>
+      <stop offset="50%" stop-color="#CE93D8"/>
+      <stop offset="100%" stop-color="#9C27B0"/>
+    </linearGradient>
+    <linearGradient id="g2h" gradientUnits="userSpaceOnUse" x1="0" y1="112" x2="0" y2="258">
+      <stop offset="0%" stop-color="#9C27B0"/>
+      <stop offset="50%" stop-color="#CE93D8"/>
+      <stop offset="100%" stop-color="#F3A8FF"/>
+    </linearGradient>
+    <filter id="glow" x="-60%" y="-40%" width="220%" height="180%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="14"/>
+    </filter>
+    <filter id="innerGlow" x="-30%" y="-20%" width="160%" height="140%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="5"/>
+    </filter>
+    <filter id="textShadow">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="1.5"/>
+    </filter>
+  </defs>
+
+  <!-- Background circle -->
+  <circle cx="200" cy="200" r="190" fill="url(#bg)"/>
+
+  <!-- Subtle border ring -->
+  <circle cx="200" cy="200" r="189" fill="none" stroke="#DDDDEE" stroke-width="0.6"/>
+
+  <!-- Outer ambient glow — layer 1 (wide soft) -->
+  <g filter="url(#glow)" opacity="0.55">
+    <path d="M 162 112 C 162 150 238 150 238 185 C 238 220 162 220 162 258"
+          fill="none" stroke="#CE93D8" stroke-width="18" stroke-linecap="round"/>
+    <path d="M 238 112 C 238 150 162 150 162 185 C 162 220 238 220 238 258"
+          fill="none" stroke="#CE93D8" stroke-width="18" stroke-linecap="round"/>
+  </g>
+  <!-- Outer ambient glow — layer 2 (tighter, more vivid) -->
+  <g filter="url(#glow)" opacity="0.35">
+    <path d="M 162 112 C 162 150 238 150 238 185 C 238 220 162 220 162 258"
+          fill="none" stroke="#E040FB" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 238 112 C 238 150 162 150 162 185 C 162 220 238 220 238 258"
+          fill="none" stroke="#E040FB" stroke-width="10" stroke-linecap="round"/>
+  </g>
+
+  <!-- Intertwined ribbons — proper over/under layering -->
+  <!-- Layer 1: R1 top segment (goes UNDER R2 at first crossing) -->
+  <path d="M 162 112 C 162 131.5 181 140.75 200 150"
+        fill="none" stroke="url(#g1)" stroke-width="13.5" stroke-linecap="round"/>
+
+  <!-- Layer 2: R2 top segment -->
+  <path d="M 238 112 C 238 131.5 219 140.75 200 150"
+        fill="none" stroke="url(#g2)" stroke-width="13.5" stroke-linecap="round"/>
+
+  <!-- Layer 3: R2 middle + bottom (OVER R1 at first crossing, UNDER at second) -->
+  <path d="M 200 150 C 181 159.25 162 168.5 162 185 C 162 201.5 181 210.75 200 220 C 219 229.25 238 238.5 238 258"
+        fill="none" stroke="url(#g2)" stroke-width="13.5" stroke-linecap="round"/>
+
+  <!-- Layer 4: R1 middle + bottom (OVER R2 at second crossing) -->
+  <path d="M 200 150 C 219 159.25 238 168.5 238 185 C 238 201.5 219 210.75 200 220 C 181 229.25 162 238.5 162 258"
+        fill="none" stroke="url(#g1)" stroke-width="13.5" stroke-linecap="round"/>
+
+  <!-- Inner highlight on ribbons for depth -->
+  <g filter="url(#innerGlow)" opacity="0.25">
+    <path d="M 162 112 C 162 131.5 181 140.75 200 150"
+          fill="none" stroke="url(#g1h)" stroke-width="5" stroke-linecap="round"/>
+    <path d="M 238 112 C 238 131.5 219 140.75 200 150"
+          fill="none" stroke="url(#g2h)" stroke-width="5" stroke-linecap="round"/>
+    <path d="M 200 150 C 181 159.25 162 168.5 162 185 C 162 201.5 181 210.75 200 220 C 219 229.25 238 238.5 238 258"
+          fill="none" stroke="url(#g2h)" stroke-width="5" stroke-linecap="round"/>
+    <path d="M 200 150 C 219 159.25 238 168.5 238 185 C 238 201.5 219 210.75 200 220 C 181 229.25 162 238.5 162 258"
+          fill="none" stroke="url(#g1h)" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Text shadow -->
+  <text x="200" y="296" text-anchor="middle" fill="#AB47BC" opacity="0.12"
+        font-family="'Helvetica Neue', Helvetica, Arial, sans-serif"
+        font-size="19" font-weight="300" letter-spacing="5.5" filter="url(#textShadow)">cotton</text>
+
+  <!-- Text "cotton" -->
+  <text x="200" y="296" text-anchor="middle" fill="#AAAAAA"
+        font-family="'Helvetica Neue', Helvetica, Arial, sans-serif"
+        font-size="19" font-weight="300" letter-spacing="5.5">cotton</text>
+</svg>

@@ -1,0 +1,22 @@
+version: "3.8"
+
+# Probes: `GET /live` or `/health` = liveness (no DB/Redis). `GET /ready` = readiness (DB + Redis + optional LiveKit).
+# Point Kubernetes livenessProbe at /live and readinessProbe at /ready so Redis blips do not restart the pod.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8008:8008"
+    volumes:
+      - ./uploads:/data/uploads
+    restart: unless-stopped
+
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    ports:
+      - "7880:7880"
+      - "7881:7881"

@@ -4,10 +4,14 @@ import type {
   LiveKitTokenResponse,
   Message,
   MessageAttachment,
+  DeleteMessageResponse,
+  MessageContext,
   MessagePage,
   Room,
   UploadedAttachmentResponse,
   User,
+  UserSessionSummary,
+  UserProfileMediaResponse,
 } from "./types";
 
 export class ChatApiError extends Error {
@@ -51,6 +55,10 @@ export interface UpdateRoomPayload {
   icon_url?: string;
 }
 
+export interface UpdateMessagePayload {
+  content: string;
+}
+
 export interface SendMessagePayload {
   content: string;
   message_type?: string;
@@ -68,14 +76,17 @@ export interface RequestMutationOptions {
   idempotencyKey?: string;
 }
 
-type HttpMethod = "GET" | "POST" | "PATCH";
+type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
 
 type RequestOptions = {
   method?: HttpMethod;
   token?: string | null;
   body?: BodyInit | object | null;
   idempotencyKey?: string;
+  headers?: Record<string, string>;
 };
+
+type FetchLike = typeof fetch;
 
 function normalizeBody(body: RequestOptions["body"]) {
   if (!body) return undefined;
@@ -88,23 +99,48 @@ function isFormData(body: RequestOptions["body"]): body is FormData {
   return typeof FormData !== "undefined" && body instanceof FormData;
 }
 
-export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
+function buildNetworkFailureMessage(apiBaseUrl: string, wsBaseUrl?: string) {
+  const origin = typeof window !== "undefined" ? window.location.origin : "unknown";
+  const protocol = typeof window !== "undefined" ? window.location.protocol : "unknown";
+  const online = typeof navigator !== "undefined" ? navigator.onLine : true;
+  const hints: string[] = [];
+
+  if (protocol === "https:" && apiBaseUrl.startsWith("http://")) {
+    hints.push("possible_mixed_content");
+  }
+
+  return `Unable to reach the server. origin=${origin} protocol=${protocol} api=${apiBaseUrl}${wsBaseUrl ? ` ws=${wsBaseUrl}` : ""} online=${online}${hints.length ? ` hint=${hints.join(",")}` : ""}`;
+}
+
+export function createChatApi(apiBaseUrl: string, wsBaseUrl: string, fetchImpl: FetchLike = fetch) {
   const normalizedApiBaseUrl = apiBaseUrl.replace(/\/+$/, "");
   const normalizedWsBaseUrl = wsBaseUrl.replace(/\/+$/, "");
   const originBaseUrl = normalizedApiBaseUrl.replace(/\/api\/v1$/, "");
 
+  const deviceHeaders = {
+    "X-Device-Name":
+      typeof navigator !== "undefined"
+        ? `${navigator.platform || "Desktop"} ${navigator.userAgent.includes("Tauri") ? "Tauri" : "Web"}`
+        : "Unknown device",
+    "X-Device-Platform": typeof navigator !== "undefined" ? navigator.platform || "unknown" : "unknown",
+  };
+
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const response = await fetch(`${normalizedApiBaseUrl}${path}`, {
+    const response = await fetchImpl(`${normalizedApiBaseUrl}${path}`, {
       method: options.method ?? "GET",
       headers: {
         ...(isFormData(options.body) ? {} : { "Content-Type": "application/json" }),
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
         ...(options.idempotencyKey ? { "X-Idempotency-Key": options.idempotencyKey } : {}),
+        ...options.headers,
       },
       body: normalizeBody(options.body),
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "Network request failed";
-      throw new ChatApiError(`Failed to fetch: ${message}`, 0);
+      throw new ChatApiError(
+        buildNetworkFailureMessage(normalizedApiBaseUrl, normalizedWsBaseUrl) + ` cause=${message}`,
+        0,
+      );
     });
 
     if (!response.ok) {
@@ -130,9 +166,9 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
   }
 
   async function checkReady(): Promise<{ status: string }> {
-    const response = await fetch(`${originBaseUrl}/ready`, { method: "GET" }).catch((error: unknown) => {
+    const response = await fetchImpl(`${originBaseUrl}/ready`, { method: "GET" }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "Network request failed";
-      throw new ChatApiError(`Failed to fetch: ${message}`, 0);
+      throw new ChatApiError(buildNetworkFailureMessage(originBaseUrl, normalizedWsBaseUrl) + ` cause=${message}`, 0);
     });
 
     if (!response.ok) {
@@ -153,9 +189,9 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
   }
 
   async function checkHealth(): Promise<{ status: string }> {
-    const response = await fetch(`${originBaseUrl}/health`, { method: "GET" }).catch((error: unknown) => {
+    const response = await fetchImpl(`${originBaseUrl}/health`, { method: "GET" }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "Network request failed";
-      throw new ChatApiError(`Failed to fetch: ${message}`, 0);
+      throw new ChatApiError(buildNetworkFailureMessage(originBaseUrl, normalizedWsBaseUrl) + ` cause=${message}`, 0);
     });
 
     if (!response.ok) {
@@ -195,6 +231,7 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       request<AuthResponse>("/auth/login", {
         method: "POST",
         body: { username, password },
+        headers: deviceHeaders,
       }),
     register: (payload: {
       username: string;
@@ -205,6 +242,32 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       request<AuthResponse>("/auth/register", {
         method: "POST",
         body: payload,
+        headers: deviceHeaders,
+      }),
+    refreshAuth: (refreshToken: string) =>
+      request<AuthResponse>("/auth/refresh", {
+        method: "POST",
+        body: { refresh_token: refreshToken },
+        headers: deviceHeaders,
+      }),
+    listSessions: (token: string) =>
+      request<UserSessionSummary[]>("/auth/sessions", {
+        token,
+      }),
+    revokeSession: (token: string, sessionId: string) =>
+      request<{ ok: boolean; session_id: string }>(`/auth/sessions/${sessionId}`, {
+        method: "DELETE",
+        token,
+      }),
+    revokeOtherSessions: (token: string) =>
+      request<{ ok: boolean; revoked_count: number }>("/auth/sessions/revoke-others", {
+        method: "POST",
+        token,
+      }),
+    logout: (token: string) =>
+      request<{ ok: boolean }>("/auth/logout", {
+        method: "POST",
+        token,
       }),
     getCurrentUser: (token: string) =>
       request<User>("/users/me", {
@@ -265,6 +328,17 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         body: payload,
         idempotencyKey: options.idempotencyKey,
       }),
+    deleteRoom: (token: string, roomId: string) =>
+      request<{ ok: boolean; room_id: string }>(`/rooms/${roomId}`, {
+        method: "DELETE",
+        token,
+      }),
+    setRoomPinned: (token: string, roomId: string, pinned: boolean) =>
+      request<Room>(`/rooms/${roomId}/pin`, {
+        method: "PATCH",
+        token,
+        body: { pinned },
+      }),
     addRoomMembers: (token: string, roomId: string, memberIds: string[], options: RequestMutationOptions = {}) =>
       request<Room>(`/rooms/${roomId}/members`, {
         method: "POST",
@@ -272,6 +346,17 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         body: { member_ids: memberIds },
         idempotencyKey: options.idempotencyKey,
       }),
+    getThreadMessagesPage: (token: string, roomId: string, threadRootMessageId: string, query: PaginatedMessagesQuery = {}) => {
+      const params = new URLSearchParams();
+      if (query.limit) params.set("limit", String(query.limit));
+      if (query.before_created_at) params.set("before_created_at", query.before_created_at);
+      if (query.before_id) params.set("before_id", query.before_id);
+      const suffix = params.size ? `?${params.toString()}` : "";
+
+      return request<MessagePage<Message>>(`/messages/${roomId}/threads/${threadRootMessageId}${suffix}`, {
+        token,
+      });
+    },
     getMessages: (token: string, roomId: string) =>
       request<MessagePage<Message>>(`/messages/${roomId}`, {
         token,
@@ -287,6 +372,16 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         token,
       });
     },
+    searchMessages: (token: string, roomId: string, query: string, limit = 50) =>
+      request<MessagePage<Message>>(
+        `/messages/${roomId}/search?q=${encodeURIComponent(query.trim())}&limit=${encodeURIComponent(String(limit))}`,
+        { token },
+      ),
+    getMessageContext: (token: string, roomId: string, messageId: string, before = 18, after = 18) =>
+      request<MessageContext<Message>>(
+        `/messages/${roomId}/context/${messageId}?before=${encodeURIComponent(String(before))}&after=${encodeURIComponent(String(after))}`,
+        { token },
+      ),
     markMessagesDelivered: (token: string, roomId: string, messageIds: string[], options: RequestMutationOptions = {}) =>
       request<{ ok: boolean }>(`/messages/${roomId}/receipts/delivered`, {
         method: "POST",
@@ -318,9 +413,23 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
         body: payload,
         idempotencyKey: options.idempotencyKey,
       }),
-    uploadAttachment: (token: string, roomId: string, file: File) => {
+    updateMessage: (token: string, roomId: string, messageId: string, payload: UpdateMessagePayload) =>
+      request<Message>(`/messages/${roomId}/${messageId}`, {
+        method: "PATCH",
+        token,
+        body: payload,
+      }),
+    deleteMessage: (token: string, roomId: string, messageId: string) =>
+      request<DeleteMessageResponse>(`/messages/${roomId}/${messageId}`, {
+        method: "DELETE",
+        token,
+      }),
+    uploadAttachment: (token: string, roomId: string, file: File, kind?: MessageAttachment["kind"]) => {
       const formData = new FormData();
       formData.append("file", file);
+      if (kind) {
+        formData.append("kind", kind);
+      }
       return request<UploadedAttachmentResponse>(`/messages/${roomId}/attachments`, {
         method: "POST",
         token,
@@ -338,6 +447,10 @@ export function createChatApi(apiBaseUrl: string, wsBaseUrl: string) {
       }),
     getUserById: (token: string, userId: string) =>
       request<User>(`/users/${userId}`, {
+        token,
+      }),
+    getUserProfileMedia: (token: string, userId: string) =>
+      request<UserProfileMediaResponse>(`/users/${userId}/media`, {
         token,
       }),
   };

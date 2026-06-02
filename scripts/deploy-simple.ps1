@@ -3,25 +3,25 @@ param(
   [int]$ServerPort = 22,
   [string]$ServerUser = "root",
   [string]$ServerPassword = "mzN3QBj8jeB3",
-  [string]$BackendDeployPath = "/opt/cotton-backend-simple",
-  [string]$FrontendDeployPath = "/opt/cotton-frontend-simple"
+[string]$BackendDeployPath = "/opt/cotton-server",
+[string]$FrontendDeployPath = "/opt/cotton-web-client"
 )
 
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$backendArchive = Join-Path $repoRoot "backend-simple-upload.tar.gz"
-$frontendArchive = Join-Path $repoRoot "frontend-simple-dist-upload.tar.gz"
+$backendArchive = Join-Path $repoRoot "server-upload.tar.gz"
+$frontendArchive = Join-Path $repoRoot "web-client-dist-upload.tar.gz"
 
 Write-Host "==> Building frontend-simple"
-pnpm --dir (Join-Path $repoRoot "frontend-simple") build
+pnpm --dir (Join-Path $repoRoot "web-client") build
 
 Write-Host "==> Checking backend-simple"
-cargo check --manifest-path (Join-Path $repoRoot "backend-simple\Cargo.toml")
+cargo check --manifest-path (Join-Path $repoRoot "server\Cargo.toml")
 
 Write-Host "==> Creating deployment archives"
-tar -czf $backendArchive --exclude=backend-simple/target --exclude=backend-simple/.git --exclude=backend-simple/.idea -C $repoRoot backend-simple
-tar -czf $frontendArchive -C (Join-Path $repoRoot "frontend-simple") dist
+tar -czf $backendArchive --exclude=server/target --exclude=server/.git --exclude=server/.idea -C $repoRoot server
+tar -czf $frontendArchive -C (Join-Path $repoRoot "web-client") dist
 
 Write-Host "==> Ensuring Paramiko is available"
 python -c "import paramiko" 2>$null
@@ -48,8 +48,8 @@ client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
 client.connect(HOST, port=PORT, username=USER, password=PASSWORD, timeout=20)
 
 sftp = client.open_sftp()
-sftp.put(BACKEND_ARCHIVE, "/root/backend-simple-upload.tar.gz")
-sftp.put(FRONTEND_ARCHIVE, "/root/frontend-simple-dist-upload.tar.gz")
+sftp.put(BACKEND_ARCHIVE, "/root/server-upload.tar.gz")
+sftp.put(FRONTEND_ARCHIVE, "/root/web-client-dist-upload.tar.gz")
 sftp.close()
 
 livekit_api_key = "cotton_" + secrets.token_hex(12)
@@ -61,8 +61,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config libssl-dev build-essential ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY source/backend-simple/ /app/
-RUN cargo build --release
+COPY source/server/ /app/
+RUN cargo build --release -p cotton
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -79,7 +79,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 import os
 
-DIST_DIR = Path("/opt/cotton-frontend-simple/dist")
+DIST_DIR = Path("/opt/cotton-web-client/dist")
 PORT = 4174
 
 class SpaHandler(SimpleHTTPRequestHandler):
@@ -121,13 +121,13 @@ if __name__ == "__main__":
 ''').strip() + "\n"
 frontend_service_contents = dedent('''
 [Unit]
-Description=Cotton Simple Frontend Static Server
+Description=Cotton Web Client Static Server
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/cotton-frontend-simple
-ExecStart=/usr/bin/python3 /opt/cotton-frontend-simple/serve.py
+WorkingDirectory=/opt/cotton-web-client
+ExecStart=/usr/bin/python3 /opt/cotton-web-client/serve.py
 Restart=always
 RestartSec=3
 User=root
@@ -173,31 +173,52 @@ services:
 
 compose_storage_override = '''
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: cotton-simple-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cotton
+      POSTGRES_USER: cotton
+      POSTGRES_PASSWORD: cotton_secure_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cotton"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
   redis:
     image: redis:7-alpine
     container_name: cotton-simple-redis
     restart: unless-stopped
   backend:
+    depends_on:
+      - db
+      - redis
     environment:
+      DATABASE_URL: postgresql://cotton:cotton_secure_password@db:5432/cotton
       REDIS_URL: redis://redis:6379/
       UPLOAD_DIR: /data/uploads
-      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://localhost:1420"
+      WS_ALLOWED_ORIGINS: "http://45.131.214.96,http://45.131.214.96:1420,http://localhost:1420,tauri://localhost,https://tauri.localhost"
     volumes:
-      - /opt/cotton-backend-simple/uploads:/data/uploads
+      - /opt/cotton-server/uploads:/data/uploads
+volumes:
+  postgres-data:
 '''.strip()
 
 commands = [
     "set -e",
     f"mkdir -p {BACKEND_PATH}/source",
     f"mkdir -p {BACKEND_PATH}/uploads",
-    f"rm -rf {BACKEND_PATH}/source/backend-simple",
-    f"cd {BACKEND_PATH}/source",
-    "tar -xzf /root/backend-simple-upload.tar.gz",
-    f"mkdir -p {FRONTEND_PATH}",
-    f"rm -rf {FRONTEND_PATH}/dist",
-    f"cd {FRONTEND_PATH}",
-    "tar -xzf /root/frontend-simple-dist-upload.tar.gz",
-    "systemctl restart cotton-frontend-simple.service",
+f"rm -rf {BACKEND_PATH}/source/server",
+f"cd {BACKEND_PATH}/source",
+"tar -xzf /root/server-upload.tar.gz",
+f"mkdir -p {FRONTEND_PATH}",
+f"rm -rf {FRONTEND_PATH}/dist",
+f"cd {FRONTEND_PATH}",
+"tar -xzf /root/web-client-dist-upload.tar.gz",
+"systemctl restart cotton-web-client.service",
 ]
 
 stdin, stdout, stderr = client.exec_command("bash -lc " + repr("; ".join(commands)), timeout=1800)
@@ -215,15 +236,17 @@ with sftp.file(f"{BACKEND_PATH}/compose.storage.generated.yml", "w") as remote_f
     remote_file.write(compose_storage_override)
 with sftp.file(f"{FRONTEND_PATH}/serve.py", "w") as remote_file:
     remote_file.write(frontend_server_script)
-with sftp.file("/etc/systemd/system/cotton-frontend-simple.service", "w") as remote_file:
+with sftp.file("/etc/systemd/system/cotton-web-client.service", "w") as remote_file:
     remote_file.write(frontend_service_contents)
 sftp.close()
 
 deploy_commands = [
     "set -e",
+    f"cp -r {BACKEND_PATH}/source/server/* {BACKEND_PATH}/",
+    f"rm -rf {BACKEND_PATH}/source",
     f"cd {BACKEND_PATH}",
     "systemctl daemon-reload",
-    "systemctl restart cotton-frontend-simple.service",
+    "systemctl restart cotton-web-client.service",
     "docker compose -f compose.yml -f compose.storage.generated.yml -f compose.livekit.generated.yml up -d --build",
     "echo === Services ===",
     "docker ps -a --format 'table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}' | grep cotton || true",
@@ -240,8 +263,8 @@ deploy_commands = [
     "curl -I http://127.0.0.1:7880/ || true",
     "echo",
     "echo === Frontend ===",
-    "curl -I http://127.0.0.1:4174/ || true",
-    "rm -f /root/backend-simple-upload.tar.gz /root/frontend-simple-dist-upload.tar.gz",
+    "curl -I http://127.0.0.1:3000/ || true",
+    "rm -f /root/server-upload.tar.gz /root/web-client-dist-upload.tar.gz",
 ]
 
 stdin, stdout, stderr = client.exec_command("bash -lc " + repr("; ".join(deploy_commands)), timeout=1800)
