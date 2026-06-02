@@ -134,3 +134,71 @@
   place-items: center;
   box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3);
 }
+
+/* Compact channel style (Discord-like) */
+
+.compact {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s;
+  border: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.compact:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.compactActive {
+  background: var(--surface-solid) !important;
+  color: var(--text) !important;
+}
+
+.compactUnread {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.compactIcon {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.compactActive .compactIcon {
+  opacity: 1;
+}
+
+.compactName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compactBadge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}

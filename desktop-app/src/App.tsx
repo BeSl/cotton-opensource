@@ -472,7 +472,7 @@ export default function App() {
     return <GlassShowcase />;
   }
 
-  const shouldShowSplash = !isReady && chats.length === 0 && !currentUser;
+  const shouldShowSplash = !isReady && chats.length === 0;
 
   const openConfirm = (options: NonNullable<typeof confirmState>) => setConfirmState(options);
 

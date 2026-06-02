@@ -337,6 +337,84 @@
   left: 16px;
 }
 
+.bannerPreview {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+  max-height: 140px;
+}
+
+.bannerImage {
+  width: 100%;
+  height: 140px;
+  object-fit: cover;
+  display: block;
+}
+
+.removeButton {
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--danger);
+  font-size: 12px;
+  cursor: pointer;
+  border: 1px solid var(--danger);
+  margin-top: 6px;
+}
+
+.removeButton:hover {
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.linkRow {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.linkRow .input {
+  flex: 1;
+}
+
+.removeLink {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.removeLink:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--danger);
+}
+
+.linkActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.addLink {
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+  border: 1px dashed var(--border);
+}
+
+.addLink:hover {
+  border-color: var(--accent);
+  background: rgba(99, 102, 241, 0.05);
+}
+
 @media (max-width: 768px) {
   .row {
     grid-template-columns: 1fr;

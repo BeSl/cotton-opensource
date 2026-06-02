@@ -16,12 +16,6 @@ use tokio::sync::Mutex;
 use crate::error::AppError;
 use crate::{config::Config, AppState};
 
-#[derive(Clone)]
-pub struct RateLimiter {
-    redis_client: Client,
-    fallback_buckets: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
-}
-
 #[derive(Clone, Copy)]
 pub struct BucketPolicy {
     pub name: &'static str,
@@ -29,10 +23,18 @@ pub struct BucketPolicy {
     pub window: Duration,
 }
 
+#[derive(Clone)]
+pub struct RateLimiter {
+    redis_client: Client,
+    redis_conn: Arc<tokio::sync::Mutex<Option<redis::aio::MultiplexedConnection>>>,
+    fallback_buckets: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
+}
+
 impl RateLimiter {
     pub fn new(redis_url: &str) -> anyhow::Result<Self> {
         Ok(Self {
             redis_client: Client::open(redis_url)?,
+            redis_conn: Arc::new(tokio::sync::Mutex::new(None)),
             fallback_buckets: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -60,7 +62,12 @@ impl RateLimiter {
         limit: usize,
         window: Duration,
     ) -> anyhow::Result<bool> {
-        let mut connection = self.redis_client.get_multiplexed_async_connection().await?;
+        let mut guard = self.redis_conn.lock().await;
+        if guard.is_none() {
+            let conn = self.redis_client.get_multiplexed_async_connection().await?;
+            *guard = Some(conn);
+        }
+        let mut connection = guard.as_mut().unwrap();
         let count: i64 = connection.incr(key, 1).await?;
         if count == 1 {
             let _: () = connection.expire(key, window.as_secs() as i64).await?;

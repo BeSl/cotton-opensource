@@ -12,10 +12,10 @@ interface NewChatModalProps {
   open: boolean;
   onClose: () => void;
   onCreated: (room: Room) => void;
-  initialMode?: "direct" | "group" | "server";
+  initialMode?: "group" | "server";
 }
 
-type Mode = "direct" | "group" | "server";
+type Mode = "group" | "server";
 
 function getUserLabel(user: User) {
   return user.display_name || user.username;
@@ -31,7 +31,7 @@ function ensureRoomShape(room: Room): Room {
   };
 }
 
-export function NewChatModal({ token, open, onClose, onCreated, initialMode = "direct" }: NewChatModalProps) {
+export function NewChatModal({ token, open, onClose, onCreated, initialMode = "group" }: NewChatModalProps) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<User[]>([]);
@@ -47,7 +47,7 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
   }, [initialMode]);
 
   useEffect(() => {
-    if (!open || query.trim().length < 2 || mode === "server") {
+    if (!open || query.trim().length < 2) {
       setResults([]);
       return;
     }
@@ -69,7 +69,7 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
     return () => {
       cancelled = true;
     };
-  }, [mode, open, query, token]);
+  }, [open, query, token]);
 
   useEffect(() => {
     if (!open) {
@@ -112,22 +112,6 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
       onClose();
     } catch (error) {
       setStatus(error instanceof Error ? error.message : `Failed to create ${mode}`);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleCreateDirect(user: User) {
-    setLoading(true);
-    setStatus(null);
-    try {
-      const room = await backend.createDirectRoom(token, user.id, {
-        idempotencyKey: `room:direct:${user.id}:${crypto.randomUUID()}`,
-      });
-      onCreated(ensureRoomShape(room));
-      onClose();
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Failed to create dialog");
     } finally {
       setLoading(false);
     }
@@ -178,15 +162,6 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
         >
           <motion.button
             type="button"
-            className={`${styles.mode} ${mode === "direct" ? styles.modeActive : ""}`}
-            onClick={() => setMode("direct")}
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-          >
-            Direct chat
-          </motion.button>
-          <motion.button
-            type="button"
             className={`${styles.mode} ${mode === "group" ? styles.modeActive : ""}`}
             onClick={() => setMode("group")}
             whileHover={{ scale: 1.02 }}
@@ -205,119 +180,113 @@ export function NewChatModal({ token, open, onClose, onCreated, initialMode = "d
           </motion.button>
         </motion.div>
 
-        <AnimatePresence mode="wait">
-          {mode !== "server" && (
-            <motion.div
-              key="search"
-              className={styles.section}
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-            >
-              <motion.input
-                className={styles.input}
-                placeholder={mode === "direct" ? "Search people..." : "Search and add members..."}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                whileFocus={{ borderColor: "rgba(168, 85, 247, 0.3)" }}
-              />
+        {mode === "group" && (
+          <motion.div
+            key="search"
+            className={styles.section}
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+          >
+            <motion.input
+              className={styles.input}
+              placeholder="Search and add members..."
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              whileFocus={{ borderColor: "rgba(168, 85, 247, 0.3)" }}
+            />
 
-              {mode === "group" && selectedMembers.length > 0 ? (
-                <motion.div
-                  className={styles.chips}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                >
-                  {selectedMembers.map((member) => (
-                    <motion.button
-                      key={member.id}
-                      type="button"
-                      className={styles.chip}
-                      onClick={() => setSelectedMembers((current) => current.filter((entry) => entry.id !== member.id))}
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={{ scale: 0.95 }}
-                    >
-                      {getUserLabel(member)} ×
-                    </motion.button>
-                  ))}
-                </motion.div>
-              ) : null}
-
-              <div className={styles.list}>
-                {query.trim().length < 2 ? <div className={styles.empty}>Type at least 2 symbols to search users.</div> : null}
-                {loading ? <div className={styles.empty}>Searching...</div> : null}
-                {!loading && query.trim().length >= 2 && visibleResults.length === 0 ? <div className={styles.empty}>Nobody found.</div> : null}
-                {!loading ? visibleResults.map((user) => (
-                  <motion.button
-                    key={user.id}
-                    type="button"
-                    className={styles.userRow}
-                    onClick={() => mode === "direct" ? void handleCreateDirect(user) : setSelectedMembers((current) => [...current, user])}
-                    whileHover={{ x: 4, backgroundColor: "rgba(168, 85, 247, 0.08)" }}
-                    whileTap={{ scale: 0.98 }}
-                  >
-                    <div className={styles.userAvatar}>
-                      <SafeImage
-                        className={styles.userAvatarImage}
-                        src={resolveMediaUrl(user.avatar_url) ?? undefined}
-                        alt={getUserLabel(user)}
-                        fallback={getUserLabel(user).slice(0, 2).toUpperCase()}
-                      />
-                    </div>
-                    <div className={styles.userBody}>
-                      <div className={styles.userName}>{getUserLabel(user)}</div>
-                      <div className={styles.userMeta}>@{user.username}</div>
-                    </div>
-                  </motion.button>
-                )) : null}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <AnimatePresence>
-          {mode !== "direct" && (
-            <motion.div
-              key="form"
-              className={styles.section}
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-            >
-              <motion.input
-                className={styles.input}
-                placeholder={mode === "server" ? "Server name" : "Group name"}
-                value={chatName}
-                onChange={(event) => setChatName(event.target.value)}
-                whileFocus={{ borderColor: "rgba(168, 85, 247, 0.3)" }}
-              />
-              <motion.textarea
-                className={styles.textarea}
-                placeholder={mode === "server" ? "Server description" : "Topic (optional)"}
-                value={chatTopic}
-                onChange={(event) => setChatTopic(event.target.value)}
-                whileFocus={{ borderColor: "rgba(168, 85, 247, 0.3)" }}
-              />
-              <motion.input
-                className={styles.input}
-                placeholder="Icon URL (optional)"
-                value={iconUrl}
-                onChange={(event) => setIconUrl(event.target.value)}
-                whileFocus={{ borderColor: "rgba(168, 85, 247, 0.3)" }}
-              />
-              <motion.button
-                type="button"
-                className={styles.primary}
-                disabled={loading}
-                onClick={() => void handleCreateGroup()}
-                whileHover={!loading ? { scale: 1.02, y: -2 } : {}}
-                whileTap={!loading ? { scale: 0.98 } : {}}
+            {selectedMembers.length > 0 ? (
+              <motion.div
+                className={styles.chips}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
               >
-                {loading ? "Creating..." : mode === "server" ? "Create server" : `Create group${selectedMembers.length ? ` (${selectedMembers.length + 1})` : ""}`}
-              </motion.button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                {selectedMembers.map((member) => (
+                  <motion.button
+                    key={member.id}
+                    type="button"
+                    className={styles.chip}
+                    onClick={() => setSelectedMembers((current) => current.filter((entry) => entry.id !== member.id))}
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                  >
+                    {getUserLabel(member)} ×
+                  </motion.button>
+                ))}
+              </motion.div>
+            ) : null}
+
+            <div className={styles.list}>
+              {query.trim().length < 2 ? <div className={styles.empty}>Type at least 2 symbols to search users.</div> : null}
+              {loading ? <div className={styles.empty}>Searching...</div> : null}
+              {!loading && query.trim().length >= 2 && visibleResults.length === 0 ? <div className={styles.empty}>Nobody found.</div> : null}
+              {!loading ? visibleResults.map((user) => (
+                <motion.button
+                  key={user.id}
+                  type="button"
+                  className={styles.userRow}
+                  onClick={() => setSelectedMembers((current) => [...current, user])}
+                  whileHover={{ x: 4, backgroundColor: "rgba(168, 85, 247, 0.08)" }}
+                  whileTap={{ scale: 0.98 }}
+                >
+                  <div className={styles.userAvatar}>
+                    <SafeImage
+                      className={styles.userAvatarImage}
+                      src={resolveMediaUrl(user.avatar_url) ?? undefined}
+                      alt={getUserLabel(user)}
+                      fallback={getUserLabel(user).slice(0, 2).toUpperCase()}
+                    />
+                  </div>
+                  <div className={styles.userBody}>
+                    <div className={styles.userName}>{getUserLabel(user)}</div>
+                    <div className={styles.userMeta}>@{user.username}</div>
+                  </div>
+                </motion.button>
+              )) : null}
+            </div>
+          </motion.div>
+        )}
+
+        <motion.div
+          key="form"
+          className={styles.section}
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          exit={{ opacity: 0, height: 0 }}
+        >
+          <motion.input
+            className={styles.input}
+            placeholder={mode === "server" ? "Server name" : "Group name"}
+            value={chatName}
+            onChange={(event) => setChatName(event.target.value)}
+            whileFocus={{ borderColor: "rgba(168, 85, 247, 0.3)" }}
+          />
+          <motion.textarea
+            className={styles.textarea}
+            placeholder={mode === "server" ? "Server description" : "Topic (optional)"}
+            value={chatTopic}
+            onChange={(event) => setChatTopic(event.target.value)}
+            whileFocus={{ borderColor: "rgba(168, 85, 247, 0.3)" }}
+          />
+          <motion.input
+            className={styles.input}
+            placeholder="Icon URL (optional)"
+            value={iconUrl}
+            onChange={(event) => setIconUrl(event.target.value)}
+            whileFocus={{ borderColor: "rgba(168, 85, 247, 0.3)" }}
+          />
+          <motion.button
+            type="button"
+            className={styles.primary}
+            disabled={loading}
+            onClick={() => void handleCreateGroup()}
+            whileHover={!loading ? { scale: 1.02, y: -2 } : {}}
+            whileTap={!loading ? { scale: 0.98 } : {}}
+          >
+            {loading ? "Creating..." : mode === "server" ? "Create server" : `Create group${selectedMembers.length ? ` (${selectedMembers.length + 1})` : ""}`}
+          </motion.button>
+        </motion.div>
 
         <AnimatePresence>
           {status ? (

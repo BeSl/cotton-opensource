@@ -3,8 +3,8 @@
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "workspaces": [
-    "frontend-simple",
-    "Cotton-Desktop",
+    "web-client",
+    "desktop-app",
     "packages/*"
   ]
 }

@@ -78,36 +78,45 @@ export function useVoiceOrchestration({
 
   async function ensureLocalStream() {
     if (localStreamRef.current) return localStreamRef.current;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: selectedInputDeviceId ? { deviceId: { exact: selectedInputDeviceId } } : true,
-      video: false,
-    });
-    stream.getAudioTracks().forEach((track) => {
-      track.enabled = !muted;
-    });
-    localStreamRef.current = stream;
-    return stream;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: selectedInputDeviceId ? { deviceId: { exact: selectedInputDeviceId } } : true,
+        video: false,
+      });
+      stream.getAudioTracks().forEach((track) => {
+        track.enabled = !muted;
+      });
+      localStreamRef.current = stream;
+      return stream;
+    } catch {
+      console.warn("Failed to access microphone");
+      return null;
+    }
   }
 
   async function refreshLocalStream() {
     if (!activeVoiceRoomId) return;
-    const nextStream = await navigator.mediaDevices.getUserMedia({
-      audio: selectedInputDeviceId ? { deviceId: { exact: selectedInputDeviceId } } : true,
-      video: false,
-    });
-    nextStream.getAudioTracks().forEach((track) => {
-      track.enabled = !muted;
-    });
-    const oldStream = localStreamRef.current;
-    localStreamRef.current = nextStream;
-    peersRef.current.forEach((peer) => {
-      const newTrack = nextStream.getAudioTracks()[0];
-      const sender = peer.getSenders().find((item) => item.track?.kind === "audio");
-      if (sender && newTrack) {
-        void sender.replaceTrack(newTrack);
-      }
-    });
-    oldStream?.getTracks().forEach((track) => track.stop());
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        audio: selectedInputDeviceId ? { deviceId: { exact: selectedInputDeviceId } } : true,
+        video: false,
+      });
+      nextStream.getAudioTracks().forEach((track) => {
+        track.enabled = !muted;
+      });
+      const oldStream = localStreamRef.current;
+      localStreamRef.current = nextStream;
+      peersRef.current.forEach((peer) => {
+        const newTrack = nextStream.getAudioTracks()[0];
+        const sender = peer.getSenders().find((item) => item.track?.kind === "audio");
+        if (sender && newTrack) {
+          void sender.replaceTrack(newTrack);
+        }
+      });
+      oldStream?.getTracks().forEach((track) => track.stop());
+    } catch {
+      console.warn("Failed to refresh microphone stream");
+    }
   }
 
   function ensureRemoteAudio(userId: string, stream: MediaStream) {
@@ -122,6 +131,10 @@ export function useVoiceOrchestration({
       audioElementsRef.current.set(userId, audio);
     }
     audio.srcObject = stream;
+    void audio.play().catch(() => {
+      const resume = () => { void audio?.play().catch(() => undefined); document.removeEventListener("click", resume); };
+      document.addEventListener("click", resume, { once: true });
+    });
   }
 
   async function ensurePeerConnection(roomId: string, remoteUserId: string) {
@@ -129,6 +142,8 @@ export function useVoiceOrchestration({
     if (existing) return existing;
 
     const stream = await ensureLocalStream();
+    if (!stream) return null;
+
     const peer = new RTCPeerConnection({
       iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
     });
@@ -159,7 +174,7 @@ export function useVoiceOrchestration({
 
   async function startOfferWith(remoteUserId: string, roomId: string) {
     const peer = await ensurePeerConnection(roomId, remoteUserId);
-    if (peer.signalingState !== "stable") return;
+    if (!peer || peer.signalingState !== "stable") return;
     const offer = await peer.createOffer({ offerToReceiveAudio: true });
     await peer.setLocalDescription(offer);
     sendCallSignal(roomId, remoteUserId, {
@@ -173,6 +188,7 @@ export function useVoiceOrchestration({
     if (call.room_id !== activeVoiceRoomId) return;
 
     const peer = await ensurePeerConnection(call.room_id, call.user_id);
+    if (!peer) return;
 
     if ((call.action === "offer" || call.action === "answer") && call.sdp) {
       const description = new RTCSessionDescription({

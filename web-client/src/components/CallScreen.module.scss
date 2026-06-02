@@ -1,0 +1,342 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  color: white;
+}
+
+.glassBg {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 30% 20%, rgba(124, 92, 252, 0.12), transparent 50%),
+    radial-gradient(ellipse at 70% 80%, rgba(52, 211, 153, 0.08), transparent 50%),
+    linear-gradient(160deg, #07070d 0%, #0c0c18 45%, #111122 100%);
+  backdrop-filter: blur(40px);
+  z-index: -1;
+}
+
+/* * * * Minimized pill * * * */
+
+.minimizedPill {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 8px;
+  border-radius: var(--radius-full);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), 0 0 30px rgba(124, 92, 252, 0.15);
+  color: white;
+  cursor: pointer;
+}
+
+.miniAvatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--accent);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.miniAvatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.miniInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+
+.miniName {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.miniStatus {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.miniActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 4px;
+}
+
+.miniDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: pulse 2s ease-in-out infinite;
+}
+
+.miniEnd {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(248, 113, 113, 0.8);
+  color: white;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.miniEnd:hover {
+  background: var(--danger);
+  transform: scale(1.1);
+}
+
+/* * * * Full overlay * * * */
+
+.videoFull {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  z-index: 1;
+}
+
+.avatarLarge {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+  display: grid;
+  place-items: center;
+  font-size: 36px;
+  font-weight: 700;
+  box-shadow: 0 8px 32px var(--accent-glow);
+}
+
+.avatarRinging {
+  animation: ringPulse 1.5s ease-in-out infinite;
+}
+
+.avatarLarge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.name {
+  font-size: 22px;
+  font-weight: 600;
+  z-index: 1;
+}
+
+.status {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.45);
+  z-index: 1;
+}
+
+/* * * * Top bar * * * */
+
+.topBar {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 2;
+}
+
+.topLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.topDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: pulse 2s ease-in-out infinite;
+}
+
+.topActions {
+  display: flex;
+  gap: 6px;
+}
+
+.topBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.topBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: white;
+}
+
+/* * * * Controls * * * */
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  z-index: 1;
+}
+
+.circleBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.circleBtn:hover {
+  transform: scale(1.08);
+}
+
+.circleOn {
+  background: rgba(255, 255, 255, 0.08);
+  color: white;
+  backdrop-filter: blur(8px);
+}
+
+.circleOff {
+  background: rgba(248, 113, 113, 0.5);
+  color: white;
+}
+
+.circleAccept {
+  background: rgba(52, 211, 153, 0.6);
+  color: white;
+  box-shadow: 0 8px 24px rgba(52, 211, 153, 0.3);
+}
+
+.circleEnd {
+  background: rgba(248, 113, 113, 0.6);
+  color: white;
+  box-shadow: 0 8px 24px rgba(248, 113, 113, 0.3);
+}
+
+.circleActive {
+  background: rgba(124, 92, 252, 0.4);
+  color: white;
+}
+
+/* * * * Device settings * * * */
+
+.devicePanel {
+  display: flex;
+  gap: 12px;
+  z-index: 1;
+  padding: 14px 18px;
+  border-radius: var(--radius-xl);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+}
+
+.deviceGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deviceLabel {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.deviceSelect {
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.06);
+  color: white;
+  font-size: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  outline: none;
+  min-width: 160px;
+  cursor: pointer;
+}
+
+.deviceSelect option {
+  background: #1a1a30;
+  color: white;
+}
+
+.deviceSelect:focus {
+  border-color: var(--accent);
+}
+
+/* * * * Audio host * * * */
+
+.audioHost {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes ringPulse {
+  0% { box-shadow: 0 0 0 0 rgba(124, 92, 252, 0.6); }
+  70% { box-shadow: 0 0 0 24px rgba(124, 92, 252, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(124, 92, 252, 0); }
+}

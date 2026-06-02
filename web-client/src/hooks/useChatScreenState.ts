@@ -169,9 +169,11 @@ export function useChatScreenState({
   async function handleSendMessage(
     payload: { text: string; messageType: "text" | "image" | "video" | "audio" | "voice_note" | "file"; attachments: File[] },
     onSent?: () => void,
+    overrideReplyTarget?: Message | null,
   ) {
-    if (!selectedRoomId || selectedRoom?.room_kind === "server_voice") return;
+    if (!selectedRoomId) return;
     const roomId = selectedRoomId;
+    const activeReplyTarget = overrideReplyTarget !== undefined ? overrideReplyTarget : replyTarget;
     const text = payload.text.trim();
     const hasAttachments = payload.attachments.length > 0;
     const optimisticContent = text || (payload.messageType === "voice_note" ? "Voice note" : payload.attachments[0]?.name || "Attachment");
@@ -180,7 +182,7 @@ export function useChatScreenState({
       roomId,
       text,
       messageType: hasAttachments ? payload.messageType : "text",
-      replyToMessageId: replyTarget?.id ?? null,
+      replyToMessageId: activeReplyTarget?.id ?? null,
       attachments: payload.attachments.map((file) => ({
         name: file.name,
         size: file.size,
@@ -221,16 +223,16 @@ export function useChatScreenState({
         delivered_count: 0,
         read_count: 0,
       },
-      reply_to: replyTarget
+      reply_to: activeReplyTarget
         ? {
-            id: replyTarget.id,
-            content: replyTarget.content,
-            created_at: replyTarget.created_at,
-            sender_id: replyTarget.sender_id,
-            sender_display_name: replyTarget.sender.display_name,
+            id: activeReplyTarget.id,
+            content: activeReplyTarget.content,
+            created_at: activeReplyTarget.created_at,
+            sender_id: activeReplyTarget.sender_id,
+            sender_display_name: activeReplyTarget.sender.display_name,
           }
         : null,
-      thread_root_message_id: replyTarget?.thread_root_message_id || replyTarget?.id || null,
+      thread_root_message_id: activeReplyTarget?.thread_root_message_id || activeReplyTarget?.id || null,
     };
 
     setMessages((current) => ({ ...current, [roomId]: upsertMessage(current[roomId] ?? [], optimisticMessage) }));
@@ -279,7 +281,7 @@ export function useChatScreenState({
         content: text,
         message_type: hasAttachments ? payload.messageType : "text",
         attachments: uploadedAttachments,
-        reply_to_message_id: replyTarget?.id,
+        reply_to_message_id: activeReplyTarget?.id,
       }, { idempotencyKey });
       setSendError(null);
       setMessages((current) => ({

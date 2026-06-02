@@ -13,10 +13,10 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $backendArchive = Join-Path $repoRoot "server-upload.tar.gz"
 $frontendArchive = Join-Path $repoRoot "web-client-dist-upload.tar.gz"
 
-Write-Host "==> Building frontend-simple"
+Write-Host "==> Building frontend"
 pnpm --dir (Join-Path $repoRoot "web-client") build
 
-Write-Host "==> Checking backend-simple"
+Write-Host "==> Checking backend"
 cargo check --manifest-path (Join-Path $repoRoot "server\Cargo.toml")
 
 Write-Host "==> Creating deployment archives"

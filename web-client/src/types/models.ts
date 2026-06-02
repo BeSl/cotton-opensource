@@ -25,6 +25,11 @@ export type PresenceState = "online" | "offline";
 export type AppTheme = "night" | "dusk" | "paper" | "forest";
 export type AppDensity = "compact" | "comfortable";
 
+export interface ProfileLink {
+  label: string;
+  url: string;
+}
+
 export interface PaginatedMessagesQuery {
   limit?: number;
   before_created_at?: string;

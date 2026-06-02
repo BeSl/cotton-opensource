@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - nsvl
+      - main
     paths:
       - "server/**"
       - "web-client/**"
@@ -46,12 +46,12 @@ jobs:
 
       - name: Create deployment archives
         run: |
-          tar -czf backend-simple-upload.tar.gz \
+          tar -czf server-upload.tar.gz \
             --exclude=server/target \
             --exclude=server/.git \
             --exclude=server/.idea \
             server
-          tar -czf frontend-simple-dist-upload.tar.gz -C web-client dist
+          tar -czf web-client-dist-upload.tar.gz -C web-client dist
 
       - name: Install sshpass
         run: sudo apt-get update && sudo apt-get install -y sshpass
@@ -64,7 +64,7 @@ jobs:
           SERVER_PASSWORD: ${{ secrets.COTTON_SERVER_PASSWORD }}
         run: |
           sshpass -p "$SERVER_PASSWORD" scp -P "$SERVER_PORT" -o StrictHostKeyChecking=no \
-            backend-simple-upload.tar.gz frontend-simple-dist-upload.tar.gz \
+            server-upload.tar.gz web-client-dist-upload.tar.gz \
             "$SERVER_USER@$SERVER_HOST:/root/"
 
       - name: Deploy on server
@@ -76,21 +76,21 @@ jobs:
         run: |
           sshpass -p "$SERVER_PASSWORD" ssh -p "$SERVER_PORT" -o StrictHostKeyChecking=no "$SERVER_USER@$SERVER_HOST" <<'EOF'
           set -e
-          mkdir -p /opt/cotton-backend-simple/source
-          rm -rf /opt/cotton-backend-simple/source/server
-          cd /opt/cotton-backend-simple/source
-          tar -xzf /root/backend-simple-upload.tar.gz
+          mkdir -p /opt/cotton-server/source
+          rm -rf /opt/cotton-server/source/server
+          cd /opt/cotton-server/source
+          tar -xzf /root/server-upload.tar.gz
 
-          cd /opt/cotton-backend-simple
+          cd /opt/cotton-server
           docker compose -f compose.yml up -d --build
 
-          mkdir -p /opt/cotton-frontend-simple
-          rm -rf /opt/cotton-frontend-simple/dist
-          cd /opt/cotton-frontend-simple
-          tar -xzf /root/frontend-simple-dist-upload.tar.gz
+          mkdir -p /opt/cotton-web-client
+          rm -rf /opt/cotton-web-client/dist
+          cd /opt/cotton-web-client
+          tar -xzf /root/web-client-dist-upload.tar.gz
 
-          systemctl restart cotton-frontend-simple.service
-          rm -f /root/backend-simple-upload.tar.gz /root/frontend-simple-dist-upload.tar.gz
+          systemctl restart cotton-web-client.service
+          rm -f /root/server-upload.tar.gz /root/web-client-dist-upload.tar.gz
           EOF
 
       - name: Verify deployment and print logs
@@ -106,7 +106,7 @@ jobs:
           docker ps -a --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}" | grep cotton || true
           echo
           echo "=== Frontend Service ==="
-          systemctl status cotton-frontend-simple.service --no-pager || true
+          systemctl status cotton-web-client.service --no-pager || true
           echo
           echo "=== Ports ==="
           ss -tulpn | grep -E ":4174 |:8008 " || true

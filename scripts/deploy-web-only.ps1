@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $frontendArchive = Join-Path $repoRoot "web-client-dist-upload.tar.gz"
 
-Write-Host "==> Building frontend-simple"
+Write-Host "==> Building frontend"
 pnpm --dir (Join-Path $repoRoot "web-client") build
 
 Write-Host "==> Creating deployment archive"
@@ -47,7 +47,7 @@ commands = [
     f"rm -rf {FRONTEND_PATH}/dist",
     f"cd {FRONTEND_PATH}",
     "tar -xzf /root/web-client-dist-upload.tar.gz",
-    "systemctl restart cotton-frontend-simple.service",
+    "systemctl restart cotton-web-client.service",
     "echo === Frontend ===",
     "curl -I http://127.0.0.1:4174/",
     "rm -f /root/web-client-dist-upload.tar.gz",

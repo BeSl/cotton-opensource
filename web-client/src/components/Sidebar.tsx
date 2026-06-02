@@ -14,34 +14,46 @@ interface SidebarProps {
   theme: AppTheme;
   onSectionChange: (section: AppSection) => void;
   onSelectServer: (serverId: string | null) => void;
+  onProfileClick?: () => void;
 }
 
-export function Sidebar({ activeServerId, profileLabel, servers, theme, onSectionChange, onSelectServer }: SidebarProps) {
+function getServerUnread(server: Room, rooms: Room[]): number {
+  return rooms
+    .filter((r) => r.server_id === server.id)
+    .reduce((sum, r) => sum + (r.unread_count || 0), 0);
+}
+
+export function Sidebar({ activeSection, activeServerId, profileLabel, servers, theme, onSectionChange, onSelectServer, onProfileClick }: SidebarProps) {
   return (
     <aside className={styles.sidebar}>
-      <button type="button" className={styles.brand} onClick={() => { onSectionChange("chats"); onSelectServer(null); }}>
+      <button type="button" className={styles.brand} onClick={() => { onSectionChange("chats"); onSelectServer(null); }} title="Home">
         <img className={styles.brandImage} src={getBrandAsset(theme)} alt="Cotton" />
       </button>
-      <div className={styles.serverRail}>
-        {servers.map((server) => {
-          const iconUrl = resolveMediaUrl(server.icon_url);
-          return (
-            <button
-              key={server.id}
-              type="button"
-              className={`${styles.serverItem} ${activeServerId === server.id ? styles.serverItemActive : ""}`}
-              onClick={() => { onSectionChange("chats"); onSelectServer(server.id); }}
-            >
-              {iconUrl ? <img className={styles.serverImage} src={iconUrl} alt={server.name} /> : initials(server.name)}
-            </button>
-          );
-        })}
-      </div>
+      {servers.length > 0 && (
+        <div className={styles.serverRail}>
+          {servers.map((server) => {
+            const iconUrl = resolveMediaUrl(server.icon_url);
+            const unread = getServerUnread(server, []);
+            return (
+              <button
+                key={server.id}
+                type="button"
+                className={`${styles.serverItem} ${activeServerId === server.id ? styles.serverItemActive : ""}`}
+                onClick={() => { onSectionChange("chats"); onSelectServer(server.id); }}
+                title={server.name}
+              >
+                {iconUrl ? <img className={styles.serverImage} src={iconUrl} alt={server.name} /> : initials(server.name)}
+                {unread > 0 && <span className={styles.serverBadge}>{unread > 99 ? "99+" : unread}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className={styles.spacer} />
-      <button type="button" className={styles.item} onClick={() => onSectionChange("settings")}>
+      <button type="button" className={`${styles.item} ${activeSection === "settings" ? styles.itemActive : ""}`} onClick={() => onSectionChange("settings")} title="Settings">
         <SettingsIcon width={18} height={18} />
       </button>
-      <button type="button" className={styles.profile}>
+      <button type="button" className={styles.profile} title="Profile" onClick={() => { onProfileClick?.(); onSectionChange("settings"); }}>
         {profileLabel}
       </button>
     </aside>

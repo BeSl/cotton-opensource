@@ -1,13 +1,17 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { User, Room, Message, PreferencesState, AppTheme, AppDensity } from "../types/models";
+import type { User, Room, Message, PreferencesState, AppTheme, AppDensity, ProfileLink } from "../types/models";
 
 interface AuthState {
   token: string | null;
   user: User | null;
+  bannerUrl: string | null;
+  profileLinks: ProfileLink[];
   hasHydrated: boolean;
   setAuth: (token: string, user: User) => void;
   setUser: (user: User) => void;
+  setBannerUrl: (url: string | null) => void;
+  setProfileLinks: (links: ProfileLink[]) => void;
   setHasHydrated: (hydrated: boolean) => void;
   clearAuth: () => void;
 }
@@ -56,11 +60,15 @@ export const useAppStore = create<AppStore>()(
       // Auth
       token: null,
       user: null,
+      bannerUrl: null,
+      profileLinks: [],
       hasHydrated: false,
       setAuth: (token, user) => set({ token, user }),
       setUser: (user) => set({ user }),
+      setBannerUrl: (url) => set({ bannerUrl: url }),
+      setProfileLinks: (links) => set({ profileLinks: links }),
       setHasHydrated: (hydrated) => set({ hasHydrated: hydrated }),
-      clearAuth: () => set({ token: null, user: null, rooms: [], currentRoomId: null, messagesByRoom: {} }),
+      clearAuth: () => set({ token: null, user: null, bannerUrl: null, profileLinks: [], rooms: [], currentRoomId: null, messagesByRoom: {} }),
 
       // Rooms
       rooms: [],
@@ -129,6 +137,8 @@ export const useAppStore = create<AppStore>()(
       partialize: (state) => ({
         token: state.token,
         user: state.user,
+        bannerUrl: state.bannerUrl,
+        profileLinks: state.profileLinks,
         preferences: state.preferences,
         localLastReadAtByRoom: state.localLastReadAtByRoom,
       }),

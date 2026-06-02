@@ -31,6 +31,7 @@ export function useWebSocket({
   const onOpenRef = useRef(onOpen);
   const onCloseRef = useRef(onClose);
   const onErrorRef = useRef(onError);
+  const connectRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     onMessageRef.current = onMessage;
@@ -60,7 +61,7 @@ export function useWebSocket({
         reconnectReasonRef.current = "idle";
         return;
       }
-      connect();
+      connectRef.current();
     }, baseDelay + jitter);
   }, [maxReconnectAttempts]);
 
@@ -114,6 +115,10 @@ export function useWebSocket({
       console.error("Failed to create WebSocket:", error);
     }
   }, [token, url, scheduleReconnect]);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   const disconnect = useCallback(() => {
     shouldReconnectRef.current = false;

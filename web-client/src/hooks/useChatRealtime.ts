@@ -59,6 +59,38 @@ export function useChatRealtime({
         setTypingByRoom((current) => ({ ...current, [incoming.room_id]: (current[incoming.room_id] ?? []).filter((id) => id !== incoming.sender_id) }));
       } else if ((payload.kind === "chat.created" || payload.kind === "chat.updated") && payload.room) {
         setRooms((current) => upsertRoom(current, payload.room!));
+      } else if (payload.kind === "chat.deleted" && payload.room_id) {
+        setRooms((current) => current.filter((room) => room.id !== payload.room_id));
+        setMessages((current) => { const updated = { ...current }; delete updated[payload.room_id!]; return updated; });
+      } else if (payload.kind === "message.updated" && payload.message) {
+        const updatedMsg = payload.message;
+        setMessages((current) => ({ ...current, [updatedMsg.room_id]: (current[updatedMsg.room_id] ?? []).map((m) => m.id === updatedMsg.id ? { ...m, ...updatedMsg } : m) }));
+      } else if (payload.kind === "message.deleted" && payload.room_id && payload.message_id) {
+        setMessages((current) => ({ ...current, [payload.room_id!]: (current[payload.room_id!] ?? []).filter((m) => m.id !== payload.message_id) }));
+      } else if (payload.kind === "message.reaction" && payload.reaction && payload.room_id) {
+        const { message_id, emoji, action } = payload.reaction;
+        setMessages((current) => ({ ...current, [payload.room_id!]: (current[payload.room_id!] ?? []).map((m) => {
+          if (m.id !== message_id) return m;
+          const reactions = [...(m.reactions ?? [])];
+          if (action === "add") {
+            const existing = reactions.findIndex((r) => r.emoji === emoji);
+            if (existing >= 0) {
+              reactions[existing] = { ...reactions[existing], count: reactions[existing].count + 1 };
+            } else {
+              reactions.push({ emoji, count: 1, reacted_by_viewer: true });
+            }
+          } else {
+            const existing = reactions.findIndex((r) => r.emoji === emoji);
+            if (existing >= 0) {
+              if (reactions[existing].count <= 1) {
+                reactions.splice(existing, 1);
+              } else {
+                reactions[existing] = { ...reactions[existing], count: reactions[existing].count - 1 };
+              }
+            }
+          }
+          return { ...m, reactions };
+        }) }));
       } else if (payload.kind === "message.receipt" && payload.receipt && payload.room_id) {
         setMessages((current) => ({ ...current, [payload.room_id!]: (current[payload.room_id!] ?? []).map((message) => message.id === payload.receipt?.message_id ? withReceipt(message, payload.receipt) : message) }));
       } else if (payload.kind === "typing.updated" && payload.typing) {

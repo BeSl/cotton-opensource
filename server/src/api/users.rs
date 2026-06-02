@@ -62,7 +62,6 @@ async fn list_users(
             WHERE id <> $1
               AND (
                 LOWER(username) LIKE $2
-                OR LOWER(email) LIKE $2
                 OR LOWER(COALESCE(display_name, '')) LIKE $2
               )
             ORDER BY COALESCE(display_name, username), username
@@ -102,12 +101,7 @@ async fn update_current_user(
         .map(|value| value.trim())
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned);
-    let avatar_url = req
-        .avatar_url
-        .as_ref()
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned);
+    let avatar_url = req.avatar_url.as_ref().map(|value| value.trim().to_owned());
     let bio = req
         .bio
         .as_ref()
@@ -137,7 +131,11 @@ async fn update_current_user(
         r#"
         UPDATE users
         SET display_name = $2,
-            avatar_url = COALESCE($3, avatar_url),
+            avatar_url = CASE
+                WHEN $3::text IS NULL THEN avatar_url
+                WHEN $3 = '' THEN NULL
+                ELSE $3
+            END,
             bio = $4,
             accent_color = $5,
             updated_at = NOW()

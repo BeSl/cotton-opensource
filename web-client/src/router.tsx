@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { AuthForm } from "./features/auth/AuthForm";
+import { LandingPage } from "./features/landing/LandingPage";
 import { AppLayout } from "./layouts/AppLayout";
 import { useAppStore } from "./store/useAppStore";
 
@@ -64,13 +65,17 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   const user = useAppStore((state) => state.user);
 
   if (token && user) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/app" replace />;
   }
 
   return <>{children}</>;
 }
 
 export const router = createBrowserRouter([
+  {
+    path: "/",
+    element: <LandingPage />,
+  },
   {
     path: "/login",
     element: (
@@ -82,7 +87,7 @@ export const router = createBrowserRouter([
     ),
   },
   {
-    path: "/",
+    path: "/app",
     element: (
       <AuthGate>
         <ProtectedRoute>

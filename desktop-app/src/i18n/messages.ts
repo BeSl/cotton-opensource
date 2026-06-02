@@ -1,6 +1,6 @@
 export const messages = {
   en: {
-    app: { title: "Cotton", connectBackend: "Connect to backend-simple" },
+    app: { title: "Cotton", connectBackend: "Connect to server" },
     auth: {
       signIn: "Sign in",
       register: "Register",
@@ -56,7 +56,7 @@ export const messages = {
     language: { en: "EN", ru: "RU" },
   },
   ru: {
-    app: { title: "Cotton", connectBackend: "Подключение к backend-simple" },
+    app: { title: "Cotton", connectBackend: "Подключение к серверу" },
     auth: {
       signIn: "Войти",
       register: "Регистрация",

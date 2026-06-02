@@ -231,6 +231,7 @@ pub(crate) async fn ensure_room_member(state: &AppState, room_id: Uuid, user_id:
 pub(crate) async fn fetch_messages_by_ids_with_executor<'e, E>(
     executor: E,
     message_ids: &[Uuid],
+    viewer_id: Uuid,
 ) -> Result<Vec<MessageWithSender>>
 where
     E: Executor<'e, Database = Postgres>,
@@ -280,15 +281,18 @@ where
                     jsonb_build_object(
                         'emoji', reaction_stats.emoji,
                         'count', reaction_stats.count,
-                        'reacted_by_viewer', FALSE
+                        'reacted_by_viewer', reaction_stats.reacted_by_viewer
                     )
-                    ORDER BY reaction_stats.count DESC, reaction_stats.emoji ASC
+                    ORDER BY reaction_stats.count DESC, reaction_stats.reacted_by_viewer DESC, reaction_stats.emoji ASC
                 )
                 FROM (
-                    SELECT emoji, COUNT(*)::bigint AS count
-                    FROM message_reactions
-                    WHERE message_id = m.id
-                    GROUP BY emoji
+                    SELECT
+                        mr.emoji,
+                        COUNT(*)::bigint AS count,
+                        BOOL_OR(mr.user_id = $2) AS reacted_by_viewer
+                    FROM message_reactions mr
+                    WHERE mr.message_id = m.id
+                    GROUP BY mr.emoji
                 ) reaction_stats
             ), '[]'::jsonb) AS reactions
         FROM messages m
@@ -300,6 +304,7 @@ where
         "#,
     )
     .bind(message_ids)
+    .bind(viewer_id)
     .fetch_all(executor)
     .await?;
 

@@ -1,0 +1,137 @@
+.player {
+  overflow: hidden;
+  border-radius: 28px;
+  padding: 16px;
+  backdrop-filter: blur(24px);
+  width: 315px;
+  max-width: 100%;
+}
+
+.own {
+  border: 1px solid rgba(143, 176, 255, 0.2);
+  background: linear-gradient(180deg, rgba(160, 189, 255, 0.16), rgba(112, 144, 214, 0.08));
+}
+
+.other {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)), rgba(17, 25, 38, 0.28);
+}
+
+.inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.playButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.2s;
+}
+
+.playButton:hover {
+  transform: scale(1.05);
+}
+
+.playOwn {
+  background: linear-gradient(160deg, #c2d5ff, #8fb0ff);
+  color: #19325f;
+  box-shadow: 0 10px 24px rgba(143, 176, 255, 0.34);
+}
+
+.playOther {
+  background: linear-gradient(160deg, #95b4ff, #7e9ef0);
+  color: white;
+  box-shadow: 0 10px 24px rgba(76, 102, 164, 0.26);
+}
+
+.waveformWrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.waveformHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.labelOwn {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: #dce7ff;
+}
+
+.labelOther {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--text-muted);
+}
+
+.timeOwn {
+  font-size: 12px;
+  color: #dce7ff;
+}
+
+.timeOther {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.waveform {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  gap: 3px;
+}
+
+.bar {
+  border-radius: 999px;
+  transition: background 0.2s;
+}
+
+.barActiveOwn {
+  background: #dbe7ff;
+}
+
+.barActiveOther {
+  background: #9cb8ff;
+}
+
+.barInactiveOwn {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.barInactiveOther {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.waveformFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hintOwn {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.hintOther {
+  font-size: 12px;
+  color: var(--text-muted);
+}

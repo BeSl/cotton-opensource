@@ -264,7 +264,7 @@ async fn send_message(
         .execute(&mut *tx)
         .await?;
 
-    let mut messages = fetch_messages_by_ids_with_executor(&mut *tx, &[message_id]).await?;
+    let mut messages = fetch_messages_by_ids_with_executor(&mut *tx, &[message_id], user_id).await?;
     let message = messages.pop().ok_or(AppError::Internal)?;
     let member_ids = room_member_ids_in_tx(&mut tx, room_id).await?;
 
@@ -362,7 +362,7 @@ async fn update_message(
         .execute(&mut *tx)
         .await?;
 
-    let mut messages = fetch_messages_by_ids_with_executor(&mut *tx, &[message_id]).await?;
+    let mut messages = fetch_messages_by_ids_with_executor(&mut *tx, &[message_id], user_id).await?;
     let message = messages.pop().ok_or(AppError::Internal)?;
     let member_ids = room_member_ids_in_tx(&mut tx, room_id).await?;
 

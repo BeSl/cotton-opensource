@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use redis::{aio::ConnectionManager, AsyncCommands, Client};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, Mutex, RwLock};
 use tokio_stream::StreamExt;
 use uuid::Uuid;
 
@@ -40,6 +40,7 @@ pub struct RealtimeBus {
     presence_prefix: String,
     voice_prefix: String,
     presence_ttl_secs: u64,
+    conn: Arc<Mutex<Option<ConnectionManager>>>,
 }
 
 impl RealtimeBus {
@@ -52,11 +53,17 @@ impl RealtimeBus {
             presence_prefix: "cotton:presence".to_string(),
             voice_prefix: "cotton:voice".to_string(),
             presence_ttl_secs: config.ws_presence_ttl_secs,
+            conn: Arc::new(Mutex::new(None)),
         })
     }
 
     async fn connection(&self) -> anyhow::Result<ConnectionManager> {
-        Ok(self.client.get_connection_manager().await?)
+        let mut guard = self.conn.lock().await;
+        if guard.is_none() {
+            let conn = self.client.get_connection_manager().await?;
+            *guard = Some(conn);
+        }
+        Ok(guard.as_ref().unwrap().clone())
     }
 
     pub async fn ping(&self) -> anyhow::Result<()> {
@@ -151,7 +158,7 @@ impl RealtimeBus {
             "video_enabled": video_enabled,
             "screen_share_enabled": screen_share_enabled,
         }))?;
-        let _: () = connection.set(&state_key, payload).await?;
+        let _: () = connection.set_ex(&state_key, payload, 60).await?;
         self.voice_snapshot(
             room_id,
             user_id,
@@ -194,7 +201,10 @@ impl RealtimeBus {
         let mut connection = self.connection().await?;
         let members_key = self.voice_members_key(room_id);
         let participant_ids: Vec<String> =
-            connection.smembers(&members_key).await.unwrap_or_default();
+            connection.smembers(&members_key).await.unwrap_or_else(|e| {
+                tracing::warn!(?e, "voice_snapshot: failed to get members from Redis");
+                Vec::new()
+            });
         let participant_user_ids = participant_ids
             .into_iter()
             .filter_map(|value| Uuid::parse_str(&value).ok())

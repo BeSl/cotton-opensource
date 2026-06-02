@@ -376,16 +376,18 @@ async fn refresh(
     }
 
     let refresh_hash = hash_refresh_token(req.refresh_token.trim());
+    let mut tx = state.db.begin().await?;
     let session = sqlx::query_as::<_, UserSession>(
         r#"
         SELECT * FROM user_sessions
         WHERE refresh_token_hash = $1
           AND revoked_at IS NULL
           AND expires_at > NOW()
+        FOR UPDATE
         "#,
     )
     .bind(refresh_hash)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(session) = session else {
         audit_auth_failure(&state, &headers, "auth.refresh_failed", None, None, "invalid_or_expired_refresh_token").await;
@@ -394,7 +396,7 @@ async fn refresh(
 
     let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
         .bind(session.user_id)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *tx)
         .await?;
 
     let next_refresh_token = generate_refresh_token();
@@ -417,8 +419,9 @@ async fn refresh(
     .bind(resolve_ip(&headers))
     .bind(resolve_user_agent(&headers))
     .bind(resolve_app_version(&headers))
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let token = create_token(user.id, refreshed_session.id, &state.config)?;
     let summary = session_summary(refreshed_session, Some(session.id));

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { motion, AnimatePresence } from "framer-motion";
 import styles from "./AppLayout.module.scss";
 import { Sidebar, type AppSection } from "../components/Sidebar";
 import { RightPanel } from "../components/RightPanel";
@@ -8,6 +9,10 @@ import { SettingsPanel } from "../features/settings/SettingsPanel";
 import { RoomsList } from "../features/rooms/RoomsList";
 import { EditChatModal } from "../features/rooms/EditChatModal";
 import { NewChatModal } from "../features/rooms/NewChatModal";
+import { CallScreen } from "../components/CallScreen";
+import { NotificationCenter } from "../components/NotificationCenter";
+import { CreateChannelModal } from "../features/rooms/CreateChannelModal";
+import { RoleManagerModal } from "../features/roles/RoleManagerModal";
 import { useBackendStatus } from "../hooks/useBackendStatus";
 import { useChatRealtime } from "../hooks/useChatRealtime";
 import { useChatScreenState } from "../hooks/useChatScreenState";
@@ -16,7 +21,17 @@ import { useLiveKitVoice } from "../hooks/useLiveKitVoice";
 import { useVoiceOrchestration } from "../hooks/useVoiceOrchestration";
 import { backend } from "../services/backend";
 import { useAppStore } from "../store/useAppStore";
-import type { CallEvent, VoiceEvent, WsClientCommand } from "../types/models";
+import { resolveMediaUrl } from "../utils/media";
+import type { CallEvent, Message, VoiceEvent, WsClientCommand } from "../types/models";
+
+interface AppNotification {
+  id: string;
+  kind: "message" | "call" | "system" | "network";
+  title: string;
+  body: string;
+  createdAt: string;
+  actions: { id: string; label: string }[];
+}
 
 export function AppLayout() {
   const navigate = useNavigate();
@@ -25,19 +40,83 @@ export function AppLayout() {
   const clearAuth = useAppStore((state) => state.clearAuth);
   const setUser = useAppStore((state) => state.setUser);
   const preferences = useAppStore((state) => state.preferences);
+  const setSelectedInputDeviceId = useAppStore((state) => state.setSelectedInputDeviceId);
   const localLastReadAtByRoom = useAppStore((state) => state.localLastReadAtByRoom);
   const setLocalLastReadAt = useAppStore((state) => state.setLocalLastReadAt);
 
   const [activeSection, setActiveSection] = useState<AppSection>("chats");
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [newChatOpen, setNewChatOpen] = useState(false);
-  const [newChatMode, setNewChatMode] = useState<"direct" | "group" | "server">("group");
+  const [newChatMode, setNewChatMode] = useState<"group" | "server">("group");
   const [editChatOpen, setEditChatOpen] = useState(false);
+  const [createChannelOpen, setCreateChannelOpen] = useState(false);
+  const [roleManagerOpen, setRoleManagerOpen] = useState(false);
   const [chatSearch, setChatSearch] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [activeVoiceRoomId, setActiveVoiceRoomId] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [callActive, setCallActive] = useState(false);
+  const [callMinimized, setCallMinimized] = useState(false);
+  const [callContactName, setCallContactName] = useState("");
+  const [callContactAvatar, setCallContactAvatar] = useState("");
+  const [callStatus, setCallStatus] = useState("Connecting...");
+  const [callMode, setCallMode] = useState<"incoming" | "outgoing" | "active">("active");
+  const [callInputDevices, setCallInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [callOutputDevices, setCallOutputDevices] = useState<MediaDeviceInfo[]>([]);
+
+  useEffect(() => {
+    if (!callActive) return;
+    navigator.mediaDevices.enumerateDevices().then((devices) => {
+      setCallInputDevices(devices.filter((d) => d.kind === "audioinput"));
+      setCallOutputDevices(devices.filter((d) => d.kind === "audiooutput"));
+    }).catch(() => undefined);
+  }, [callActive]);
+  const [editTarget, setEditTarget] = useState<Message | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Message | null>(null);
+  const [logoutConfirm, setLogoutConfirm] = useState(false);
+
+  const handleReact = async (messageId: string, emoji: string) => {
+    if (!selectedRoomId) return;
+    try {
+      await backend.request(`/messages/${selectedRoomId}/${messageId}/reactions`, {
+        method: "POST",
+        token: currentToken,
+        body: { emoji },
+      });
+    } catch {
+      /* reaction endpoint may not be available yet */
+    }
+  };
+
+  const handleEditMessage = useCallback((message: Message) => {
+    setEditTarget(message);
+  }, []);
+
+  const handleAddNotification = useCallback((notification: AppNotification) => {
+    setNotifications((current) => [notification, ...current].slice(0, 50));
+  }, []);
+
+  const handleDismissNotification = useCallback((id: string) => {
+    setNotifications((current) => current.filter((n) => n.id !== id));
+  }, []);
+
+  const handleClearNotifications = useCallback(() => {
+    setNotifications([]);
+  }, []);
+
+  const handleMarkAllMentionsRead = useCallback(() => {
+    setNotifications((current) => current.filter((n) => !(n.kind === "message" && n.body.toLowerCase().includes("mentioned you"))));
+  }, []);
+
+  const handleNotificationAction = useCallback((notificationId: string, actionId: string) => {
+    if (actionId === "open") {
+      setNotificationOpen(false);
+    }
+    handleDismissNotification(notificationId);
+  }, [handleDismissNotification]);
 
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const selectedRoomIdRef = useRef<string | null>(null);
@@ -74,6 +153,34 @@ export function AppLayout() {
     selectionActions: { handleSelectChat, handleSendMessage },
   } = chatScreen;
 
+  const handleDeleteMessage = useCallback(async (message: Message) => {
+    if (!selectedRoomId) return;
+    try {
+      await backend.deleteMessage(currentToken, selectedRoomId, message.id);
+      setMessages((current) => ({
+        ...current,
+        [selectedRoomId]: (current[selectedRoomId] ?? []).filter((entry) => entry.id !== message.id),
+      }));
+    } catch {
+      /* silently fail */
+    }
+    setDeleteTarget(null);
+  }, [currentToken, selectedRoomId, setMessages]);
+
+  const handleSaveEdit = useCallback(async (payload: { text: string }) => {
+    if (!selectedRoomId || !editTarget) return;
+    try {
+      const updated = await backend.updateMessage(currentToken, selectedRoomId, editTarget.id, { content: payload.text });
+      setMessages((current) => ({
+        ...current,
+        [selectedRoomId]: (current[selectedRoomId] ?? []).map((entry) => entry.id === editTarget.id ? { ...entry, content: updated.content } : entry),
+      }));
+    } catch {
+      /* silently fail */
+    }
+    setEditTarget(null);
+  }, [currentToken, editTarget, selectedRoomId, setMessages]);
+
   const liveKitVoice = useLiveKitVoice({
     token: currentToken,
     roomId: activeVoiceRoomId,
@@ -108,7 +215,39 @@ export function AppLayout() {
     send,
     setActiveVoiceRoomId,
   });
-  const { audioHostRef, handleCallEvent, handleVoiceEvent, toggleVoiceRoom, voiceAudience } = voice;
+  const { audioHostRef, handleCallEvent, handleVoiceEvent, toggleVoiceRoom: rawToggleVoiceRoom, voiceAudience } = voice;
+
+  const handleToggleVoiceRoom = useCallback(() => {
+    const joining = !activeVoiceRoomId;
+    rawToggleVoiceRoom();
+    if (joining && selectedRoom) {
+      setCallActive(true);
+      setCallMinimized(false);
+      setCallMode("active");
+      setCallStatus("Connected");
+      setCallContactName(selectedRoom.name);
+      setCallContactAvatar(resolveMediaUrl(selectedRoom.icon_url) ?? "");
+    } else if (!joining) {
+      setCallActive(false);
+      setCallMinimized(false);
+    }
+  }, [activeVoiceRoomId, selectedRoom, rawToggleVoiceRoom]);
+
+  const handleLeaveCall = useCallback(() => {
+    if (activeVoiceRoomId) rawToggleVoiceRoom();
+    setCallActive(false);
+    setCallMinimized(false);
+  }, [activeVoiceRoomId, rawToggleVoiceRoom]);
+
+  const handleHideCall = useCallback(() => {
+    if (activeVoiceRoomId) {
+      setCallActive(false);
+      setCallMinimized(false);
+    } else {
+      setCallActive(false);
+      setCallMinimized(false);
+    }
+  }, [activeVoiceRoomId]);
 
   const { activeThreadMessages: threadMessages, chatMembers, replyLabel, roomLabel, roomTypingLabels, timelineEntries, typingLabel, voiceBanner } =
     useChatViewModel({
@@ -144,8 +283,54 @@ export function AppLayout() {
   }, [selectedRoomId, setReplyTarget, setActiveThreadRootId]);
 
   useEffect(() => {
-    voiceEventHandlerRef.current = handleVoiceEvent;
-    callEventHandlerRef.current = handleCallEvent;
+    voiceEventHandlerRef.current = (voice) => {
+      handleVoiceEvent(voice);
+      if (voice.joined && voice.user_id !== currentUser.id) {
+        handleAddNotification({
+          id: `voice-${Date.now()}`,
+          kind: "message",
+          title: "Voice",
+          body: `${voice.user_id} joined voice`,
+          createdAt: new Date().toISOString(),
+          actions: [],
+        });
+      }
+    };
+    callEventHandlerRef.current = (call) => {
+      handleCallEvent(call);
+      const cached = userDirectoryRef.current.get(call.user_id);
+      const displayName = cached?.display_name || cached?.username || call.user_id;
+      const avatarUrl = cached?.avatar_url || "";
+      if (call.action === "offer") {
+        setCallContactName(displayName);
+        setCallContactAvatar(resolveMediaUrl(avatarUrl) ?? "");
+        setCallStatus("Incoming call...");
+        setCallMode("incoming");
+        setCallActive(true);
+        setCallMinimized(false);
+        handleAddNotification({
+          id: `call-${Date.now()}`,
+          kind: "call",
+          title: "Call",
+          body: `Incoming call from ${displayName}`,
+          createdAt: new Date().toISOString(),
+          actions: [{ id: "open", label: "Open" }],
+        });
+      } else if (call.action === "ringing") {
+        setCallStatus("Calling...");
+        setCallMode("outgoing");
+        setCallContactName(displayName);
+        setCallContactAvatar(resolveMediaUrl(avatarUrl) ?? "");
+      } else if (call.action === "end" || call.action === "reject" || call.action === "timeout") {
+        setCallActive(false);
+        setCallMinimized(false);
+      } else if (call.action === "accept" || call.action === "connected") {
+        setCallStatus("Connected");
+        setCallMode("active");
+        setCallContactName(displayName);
+        setCallContactAvatar(resolveMediaUrl(avatarUrl) ?? "");
+      }
+    };
   }, [handleCallEvent, handleVoiceEvent]);
 
   useEffect(() => {
@@ -166,15 +351,32 @@ export function AppLayout() {
 
   if (activeSection === "settings") {
     return (
-      <div className={`${styles.shell} ${styles[`theme${preferences.theme[0].toUpperCase()}${preferences.theme.slice(1)}`]} ${styles[`density${preferences.density[0].toUpperCase()}${preferences.density.slice(1)}`]}`}>
-        <Sidebar activeSection={activeSection} activeServerId={selectedServerId} profileLabel={currentUser.username.slice(0, 2).toUpperCase()} servers={servers} theme={preferences.theme} onSectionChange={setActiveSection} onSelectServer={setSelectedServerId} />
-        <div className={styles.workspace}><SettingsPanel token={currentToken} user={currentUser} onUserChange={setUser} /></div>
+      <div className={styles.shell}>
+        <Sidebar activeSection={activeSection} activeServerId={selectedServerId} profileLabel={currentUser.username.slice(0, 2).toUpperCase()} servers={servers} theme={preferences.theme} onSectionChange={setActiveSection} onSelectServer={setSelectedServerId} onProfileClick={() => setActiveSection("settings")} />
+        <div className={styles.workspace}>
+          <SettingsPanel token={currentToken} user={currentUser} onUserChange={setUser} />
+          <div className={styles.settingsLogout}>
+            <button type="button" className={styles.iconButton} onClick={() => setLogoutConfirm(true)}>Log out</button>
+          </div>
+        </div>
+        {logoutConfirm && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={styles.modalBackdrop} onClick={() => setLogoutConfirm(false)}>
+            <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} className={styles.confirmDialog} onClick={(e) => e.stopPropagation()}>
+              <h3>Log out</h3>
+              <p>Are you sure you want to log out?</p>
+              <div className={styles.confirmActions}>
+                <button type="button" className={styles.secondaryAction} onClick={() => setLogoutConfirm(false)}>Cancel</button>
+                <button type="button" className={styles.primaryAction} onClick={() => { clearAuth(); navigate("/login"); }}>Log out</button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
       </div>
     );
   }
 
   return (
-    <div className={`${styles.shell} ${styles[`theme${preferences.theme[0].toUpperCase()}${preferences.theme.slice(1)}`]} ${styles[`density${preferences.density[0].toUpperCase()}${preferences.density.slice(1)}`]}`}>
+    <div className={styles.shell}>
       <Sidebar
         activeSection={activeSection}
         activeServerId={selectedServerId}
@@ -187,9 +389,11 @@ export function AppLayout() {
           const nextRoom = serverId ? rooms.find((room) => room.server_id === serverId && room.room_kind !== "server_voice") ?? rooms.find((room) => room.server_id === serverId) ?? null : rooms.find((room) => !room.server_id && room.room_kind !== "server") ?? null;
           if (nextRoom) setSelectedRoomId(nextRoom.id);
         }}
+        onProfileClick={() => setActiveSection("settings")}
       />
       <div className={styles.workspace}>
         <RoomsList
+          token={currentToken}
           rooms={visibleRooms}
           selectedRoomId={selectedRoomId}
           loading={roomsLoading}
@@ -200,8 +404,19 @@ export function AppLayout() {
           activeServer={selectedServer}
           onCreateGroup={() => { setNewChatMode("group"); setNewChatOpen(true); }}
           onCreateServer={() => { setNewChatMode("server"); setNewChatOpen(true); }}
+          onCreateChannel={() => setCreateChannelOpen(true)}
+          onOpenRoleManager={() => setRoleManagerOpen(true)}
+          currentUserId={currentUser.id}
           onSearchChange={setChatSearch}
           onSelectRoom={(roomId) => void handleSelectChat(roomId)}
+          onStartDirect={async (userId) => {
+            try {
+              const room = await backend.createDirectRoom(currentToken, userId);
+              upsertRoom(room);
+              setSelectedRoomId(room.id);
+              setChatSearch("");
+            } catch { /* silently fail */ }
+          }}
         />
         <div className={styles.main}>
           <ChatWorkspaceSection
@@ -217,6 +432,9 @@ export function AppLayout() {
             liveAnnouncement={liveAnnouncement}
             messagesLoading={messagesLoading}
             muted={muted}
+            editMessageValue={editTarget?.content ?? null}
+            notificationCount={notifications.length}
+            onCancelEdit={() => setEditTarget(null)}
             pagingRoomId={pagingRoomId}
             preferences={{
               enterToSend: preferences.enterToSend,
@@ -237,8 +455,10 @@ export function AppLayout() {
             voiceBanner={voiceBanner}
             onCancelReply={() => setReplyTarget(null)}
             onCloseThread={() => setActiveThreadRootId(null)}
+            onDeleteMessage={(message) => setDeleteTarget(message)}
+            onEditMessage={handleEditMessage}
             onJumpToLatest={() => timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" })}
-            onLogout={() => { clearAuth(); navigate("/login"); }}
+            onLogout={() => setLogoutConfirm(true)}
             onMessagesScroll={(event) => {
               const node = event.currentTarget;
               const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
@@ -255,14 +475,22 @@ export function AppLayout() {
               setEditChatOpen(true);
             }}
             onOpenUserProfile={(userId) => void openUserProfile(userId)}
-            onSendMessage={(payload) => handleSendMessage(payload, () => {
-              timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
-            })}
+            onReact={handleReact}
+            onSendMessage={editTarget
+              ? async (payload) => {
+                  await handleSaveEdit(payload);
+                  timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
+                }
+              : (payload, overrides) => handleSendMessage(payload, () => {
+                  timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
+                }, overrides?.replyTarget)
+            }
             onThreadJumpToMessage={(messageId) => { setHighlightedMessageId(messageId); setActiveThreadRootId(null); }}
             onThreadReply={setReplyTarget}
             onToggleMute={() => setMuted((current) => !current)}
+            onToggleNotifications={() => setNotificationOpen((c) => !c)}
             onToggleThread={(messageId) => setActiveThreadRootId(messageId)}
-            onToggleVoiceRoom={() => toggleVoiceRoom()}
+            onToggleVoiceRoom={handleToggleVoiceRoom}
             onTypingChange={(isTyping) => {
               if (selectedRoomId && isConnected) {
                 const command: WsClientCommand = {
@@ -276,7 +504,14 @@ export function AppLayout() {
               messageRefs.current[messageId] = node;
             }}
           />
-          <RightPanel room={selectedRoom} user={selectedProfileUser} voiceLabel={voiceBanner} onCloseUser={() => setSelectedProfileUser(null)} />
+          <RightPanel room={selectedRoom} user={selectedProfileUser} voiceLabel={voiceBanner} selectedServer={selectedServer} onStartDirect={async (userId) => {
+            try {
+              const room = await backend.createDirectRoom(currentToken, userId);
+              upsertRoom(room);
+              setSelectedRoomId(room.id);
+              setSelectedProfileUser(null);
+            } catch { /* silently fail */ }
+          }} onCloseUser={() => setSelectedProfileUser(null)} />
         </div>
       </div>
       <NewChatModal token={currentToken} open={newChatOpen} initialMode={newChatMode} onClose={() => setNewChatOpen(false)} onCreated={(room) => {
@@ -293,6 +528,69 @@ export function AppLayout() {
         setSelectedRoomId(room.id);
       }} />
       <EditChatModal token={currentToken} room={selectedRoom} open={editChatOpen} onClose={() => setEditChatOpen(false)} onUpdated={upsertRoom} />
+      <CreateChannelModal token={currentToken} serverId={selectedServer?.id ?? ""} open={createChannelOpen} onClose={() => setCreateChannelOpen(false)} onCreated={upsertRoom} />
+      <RoleManagerModal open={roleManagerOpen} onClose={() => setRoleManagerOpen(false)} server={selectedServer} currentUserId={currentUser.id} />
+      <NotificationCenter
+        isOpen={notificationOpen}
+        notifications={notifications}
+        onClose={() => setNotificationOpen(false)}
+        onClear={handleClearNotifications}
+        onMarkAllMentionsRead={handleMarkAllMentionsRead}
+        onAction={handleNotificationAction}
+        onDismiss={handleDismissNotification}
+      />
+      <AnimatePresence>
+        {callActive && (
+          <CallScreen
+            contactName={callContactName}
+            contactAvatar={callContactAvatar}
+            callStatus={callStatus}
+            mode={callMode}
+            isMuted={muted}
+            isVideoEnabled={false}
+            minimized={callMinimized}
+            inputDevices={callInputDevices}
+            outputDevices={callOutputDevices}
+            selectedInputDeviceId={preferences.selectedInputDeviceId}
+            selectedOutputDeviceId={null}
+            onSelectInputDevice={(id) => setSelectedInputDeviceId(id)}
+            onSelectOutputDevice={() => undefined}
+            onToggleMute={() => setMuted((c) => !c)}
+            onAcceptCall={() => { setCallStatus("Connected"); setCallMode("active"); }}
+            onDeclineCall={() => handleLeaveCall()}
+            onLeaveCall={() => handleLeaveCall()}
+            onMinimize={() => setCallMinimized(true)}
+            onMaximize={() => setCallMinimized(false)}
+            onHide={() => handleHideCall()}
+            voiceAudioHostRef={audioHostRef}
+            localVideoTrack={null}
+          />
+        )}
+      </AnimatePresence>
+      {logoutConfirm && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={styles.modalBackdrop} onClick={() => setLogoutConfirm(false)}>
+          <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} className={styles.confirmDialog} onClick={(e) => e.stopPropagation()}>
+            <h3>Log out</h3>
+            <p>Are you sure you want to log out?</p>
+            <div className={styles.confirmActions}>
+              <button type="button" className={styles.secondaryAction} onClick={() => setLogoutConfirm(false)}>Cancel</button>
+              <button type="button" className={styles.primaryAction} onClick={() => { clearAuth(); navigate("/login"); }}>Log out</button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+      {deleteTarget && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={styles.modalBackdrop} onClick={() => setDeleteTarget(null)}>
+          <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} className={styles.confirmDialog} onClick={(e) => e.stopPropagation()}>
+            <h3>Delete message</h3>
+            <p>This cannot be undone.</p>
+            <div className={styles.confirmActions}>
+              <button type="button" className={styles.secondaryAction} onClick={() => setDeleteTarget(null)}>Cancel</button>
+              <button type="button" className={styles.primaryAction} onClick={() => void handleDeleteMessage(deleteTarget)}>Delete</button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
       <div ref={audioHostRef} className={styles.hiddenAudioHost} />
       <div ref={liveKitVoice.audioHostRef} className={styles.hiddenAudioHost} />
     </div>

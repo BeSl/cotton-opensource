@@ -25,7 +25,7 @@ export function AuthForm() {
     try {
       const auth = mode === "login" ? await backend.login(username, password) : await backend.register({ username, email, password });
       setAuth(auth.token, auth.user);
-      navigate("/");
+      navigate("/app");
     } catch (err) { setError(toFriendlyError(err, "Failed")); }
     finally { setLoading(false); }
   }

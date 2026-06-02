@@ -11,14 +11,27 @@ interface RoomListItemProps {
   timeLabel: string;
   unreadCount: number;
   hasUnread: boolean;
+  compact?: boolean;
   presence?: PresenceState;
   typingLabel?: string | null;
   onClick: () => void;
 }
 
-export function RoomListItem({ room, active, preview, timeLabel, unreadCount, hasUnread, presence, typingLabel, onClick }: RoomListItemProps) {
+export function RoomListItem({ room, active, preview, timeLabel, unreadCount, hasUnread, compact, presence, typingLabel, onClick }: RoomListItemProps) {
   const avatarUrl = resolveMediaUrl(room.direct_user?.avatar_url || room.icon_url);
   const isVoice = room.room_kind === "server_voice";
+
+  if (compact) {
+    return (
+      <button type="button" className={`${styles.compact} ${active ? styles.compactActive : ""} ${hasUnread ? styles.compactUnread : ""}`} onClick={onClick}>
+        <div className={styles.compactIcon}>
+          {isVoice ? <VolumeIcon width={14} height={14} /> : <HashtagIcon width={14} height={14} />}
+        </div>
+        <div className={styles.compactName}>{room.name}</div>
+        {unreadCount > 0 && <div className={styles.compactBadge}>{unreadCount}</div>}
+      </button>
+    );
+  }
 
   return (
     <button type="button" className={`${styles.item} ${active ? styles.itemActive : ""} ${hasUnread ? styles.itemUnread : ""}`} onClick={onClick}>
@@ -29,17 +42,13 @@ export function RoomListItem({ room, active, preview, timeLabel, unreadCount, ha
       <div className={styles.body}>
         <div className={styles.row}>
           <div className={styles.name}>
-            {room.room_kind === "server_text" && <HashtagIcon width={12} height={12} />}
-            {isVoice && <VolumeIcon width={12} height={12} />}
             <span>{room.name}</span>
           </div>
+          <div className={styles.time}>{timeLabel}</div>
         </div>
         <div className={`${styles.preview} ${hasUnread ? styles.previewUnread : ""} ${typingLabel ? styles.previewTyping : ""}`}>{typingLabel || preview}</div>
       </div>
-      <div className={styles.meta}>
-        <div className={styles.time}>{timeLabel}</div>
-        {unreadCount > 0 && <div className={styles.badge}>{unreadCount}</div>}
-      </div>
+      {unreadCount > 0 && <div className={styles.badge}>{unreadCount}</div>}
     </button>
   );
 }

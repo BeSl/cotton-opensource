@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import styles from "./SettingsPanel.module.scss";
 import { SafeImage } from "../../components/SafeImage";
 import { backend, toFriendlyError } from "../../services/backend";
-import type { AppDensity, AppTheme, User } from "../../types/models";
+import type { AppDensity, AppTheme, ProfileLink, User } from "../../types/models";
 import { prepareAvatarFile } from "../../utils/images";
 import { useAppStore } from "../../store/useAppStore";
 import { resolveMediaUrl } from "../../utils/media";
@@ -93,17 +93,6 @@ function OptionButton<T extends string>({
 }
 
 export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps) {
-  const [displayName, setDisplayName] = useState(user.display_name ?? "");
-  const [bio, setBio] = useState(user.bio ?? "");
-  const [accentColor, setAccentColor] = useState(user.accent_color ?? "#7c8cff");
-  const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
-  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
-  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const previewUrl = useMemo(() => localPreviewUrl ?? resolveMediaUrl(user.avatar_url) ?? null, [localPreviewUrl, user.avatar_url]);
-
   const preferences = useAppStore((state) => state.preferences);
   const setTheme = useAppStore((state) => state.setTheme);
   const setDensity = useAppStore((state) => state.setDensity);
@@ -113,6 +102,25 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
   const setReducedMotion = useAppStore((state) => state.setReducedMotion);
   const setEnterToSend = useAppStore((state) => state.setEnterToSend);
   const setSelectedInputDeviceId = useAppStore((state) => state.setSelectedInputDeviceId);
+  const storeBannerUrl = useAppStore((state) => state.bannerUrl);
+  const storeProfileLinks = useAppStore((state) => state.profileLinks);
+  const setStoreBannerUrl = useAppStore((state) => state.setBannerUrl);
+  const setStoreProfileLinks = useAppStore((state) => state.setProfileLinks);
+
+  const [displayName, setDisplayName] = useState(user.display_name ?? "");
+  const [bio, setBio] = useState(user.bio ?? "");
+  const [accentColor, setAccentColor] = useState(user.accent_color ?? "#7c8cff");
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [localBannerUrl, setLocalBannerUrl] = useState<string | null>(null);
+  const [profileLinks, setProfileLinksLocal] = useState<ProfileLink[]>(storeProfileLinks);
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bannerFileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewUrl = useMemo(() => localPreviewUrl ?? resolveMediaUrl(user.avatar_url) ?? null, [localPreviewUrl, user.avatar_url]);
+  const bannerPreviewUrl = useMemo(() => localBannerUrl ?? storeBannerUrl, [localBannerUrl, storeBannerUrl]);
 
   useEffect(() => {
     setDisplayName(user.display_name ?? "");
@@ -231,6 +239,45 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
     setStatus(`Density set to ${density}`);
   }
 
+  async function handleBannerChange(file: File | null) {
+    if (!file) return;
+    const objectUrl = URL.createObjectURL(file);
+    setLocalBannerUrl(objectUrl);
+    setUploading(true);
+    setStatus(null);
+    try {
+      const processed = await prepareAvatarFile(file);
+      const nextUser = await backend.uploadAvatar(token, processed);
+      onUserChange(nextUser);
+      const bannerUrl = resolveMediaUrl(nextUser.avatar_url);
+      setStoreBannerUrl(bannerUrl);
+      setStatus("Banner updated");
+    } catch (error) {
+      setStatus(toFriendlyError(error, "Failed to upload banner"));
+    } finally {
+      setUploading(false);
+      if (bannerFileInputRef.current) bannerFileInputRef.current.value = "";
+    }
+  }
+
+  function addProfileLink() {
+    setProfileLinksLocal((current) => [...current, { label: "", url: "" }]);
+  }
+
+  function updateProfileLink(index: number, field: "label" | "url", value: string) {
+    setProfileLinksLocal((current) => current.map((link, i) => i === index ? { ...link, [field]: value } : link));
+  }
+
+  function removeProfileLink(index: number) {
+    setProfileLinksLocal((current) => current.filter((_, i) => i !== index));
+  }
+
+  function saveProfileLinks() {
+    const valid = profileLinks.filter((link) => link.label.trim() && link.url.trim());
+    setStoreProfileLinks(valid);
+    setStatus("Links saved");
+  }
+
   const profileLabel = getProfileLabel(user);
   const initials = getInitials(user);
 
@@ -305,6 +352,48 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
           <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void handleFileChange(event.target.files?.[0] ?? null)} />
         </motion.div>
 
+        {bannerPreviewUrl && (
+          <motion.div
+            className={styles.bannerPreview}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+          >
+            <img src={bannerPreviewUrl} alt="Banner" className={styles.bannerImage} />
+          </motion.div>
+        )}
+
+        <motion.div
+          className={styles.profileHero}
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 0.17 }}
+        >
+          <div className={styles.heroActions}>
+            <motion.button
+              type="button"
+              className={styles.saveButton}
+              disabled={uploading}
+              onClick={() => bannerFileInputRef.current?.click()}
+              whileHover={{ scale: 1.02, y: -2 }}
+              whileTap={{ scale: 0.98 }}
+            >
+              {uploading ? "Uploading..." : "Choose banner"}
+            </motion.button>
+            <span className={styles.heroHint}>PNG, JPG or WebP. Displayed on your profile.</span>
+          </div>
+          <input ref={bannerFileInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void handleBannerChange(event.target.files?.[0] ?? null)} />
+          {bannerPreviewUrl && (
+            <motion.button
+              type="button"
+              className={styles.removeButton}
+              onClick={() => { setLocalBannerUrl(null); setStoreBannerUrl(null); }}
+              whileHover={{ scale: 1.02 }}
+            >
+              Remove banner
+            </motion.button>
+          )}
+        </motion.div>
+
         <motion.div
           className={styles.subsection}
           initial={{ opacity: 0 }}
@@ -365,6 +454,43 @@ export function SettingsPanel({ token, user, onUserChange }: SettingsPanelProps)
               />
             </div>
           </label>
+        </motion.div>
+
+        <motion.div
+          className={styles.subsection}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.27 }}
+        >
+          <div className={styles.subsectionHeader}>
+            <div className={styles.optionHeader}>Profile links</div>
+            <div className={styles.helper}>Social media, website, or any links displayed on your profile.</div>
+          </div>
+          {profileLinks.map((link, index) => (
+            <div key={index} className={styles.linkRow}>
+              <input
+                className={styles.input}
+                value={link.label}
+                onChange={(e) => updateProfileLink(index, "label", e.target.value)}
+                placeholder="Label (e.g. GitHub)"
+              />
+              <input
+                className={styles.input}
+                value={link.url}
+                onChange={(e) => updateProfileLink(index, "url", e.target.value)}
+                placeholder="URL (e.g. https://github.com/user)"
+              />
+              <button type="button" className={styles.removeLink} onClick={() => removeProfileLink(index)}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+          ))}
+          <div className={styles.linkActions}>
+            <button type="button" className={styles.addLink} onClick={addProfileLink}>+ Add link</button>
+            {profileLinks.length > 0 && (
+              <button type="button" className={styles.saveButton} onClick={saveProfileLinks}>Save links</button>
+            )}
+          </div>
         </motion.div>
 
         <motion.div
