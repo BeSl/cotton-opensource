@@ -1,6 +1,8 @@
 node_modules/
+node_modules.root/
 .pnpm-store/
 dist/
+dist.root/
 build/
 target/
 .turbo/
@@ -16,3 +18,12 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Build artifacts / caches that should never be committed
+*.tsbuildinfo
+web-client/vite.config.js
+web-client/vite.config.d.ts
+
+# Local deployment archives produced by scripts/deploy-*.ps1
+server-upload.tar.gz
+web-client-dist-upload.tar.gz

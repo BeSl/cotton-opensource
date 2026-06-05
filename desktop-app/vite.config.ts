@@ -5,11 +5,9 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const profile = (env.VITE_COTTON_ENV_PROFILE || env.APP_ENV || mode).toLowerCase();
-  const fallbackApiBase =
-    profile === "development" || profile === "dev" || mode === "development"
-      ? "http://127.0.0.1:8008/api/v1"
-      : "http://45.131.214.96:8008/api/v1";
+  // The dev proxy target falls back to a local backend; point it at a real
+  // host with VITE_API_BASE_URL when proxying a remote/staging server.
+  const fallbackApiBase = "http://127.0.0.1:8008/api/v1";
   const rawApiBase = env.VITE_API_BASE_URL || fallbackApiBase;
   const proxyTarget = rawApiBase.replace(/\/api\/v1\/?$/, "");
 

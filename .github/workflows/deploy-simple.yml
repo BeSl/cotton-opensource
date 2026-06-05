@@ -112,23 +112,26 @@ jobs:
           ss -tulpn | grep -E ":4174 |:8008 " || true
           echo
           echo "=== HTTP Health ==="
-          curl -I http://45.131.214.96/health || true
+          curl -I http://127.0.0.1/health || true
           echo
           echo "=== HTTP Frontend ==="
-          curl -I http://45.131.214.96/ || true
+          curl -I http://127.0.0.1/ || true
           echo
           echo "=== Backend Logs ==="
           docker logs --tail 50 cotton-simple-backend || true
           EOF
 
       - name: Smoke test receipts API
+        env:
+          SERVER_HOST: ${{ secrets.COTTON_SERVER_HOST }}
         run: |
           python - <<'PY'
           import json
+          import os
           import urllib.request
           import uuid
 
-          base = "http://45.131.214.96"
+          base = f"http://{os.environ['SERVER_HOST']}"
           suffix = uuid.uuid4().hex[:8]
 
           user1 = {

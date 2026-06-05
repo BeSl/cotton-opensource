@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Cancel superseded runs on the same ref to save CI minutes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend · build & test (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: cotton
+          POSTGRES_USER: cotton
+          POSTGRES_PASSWORD: cotton
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cotton"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://cotton:cotton@localhost:5432/cotton
+      REDIS_URL: redis://localhost:6379/
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+
+      # Quality signals — reported but non-blocking so an advisory or a
+      # formatting nit never blocks an otherwise-correct change.
+      - name: Format check (informational)
+        working-directory: server
+        run: cargo fmt --all --check
+        continue-on-error: true
+
+      - name: Clippy (informational)
+        working-directory: server
+        run: cargo clippy --all-targets --all-features
+        continue-on-error: true
+
+      # Hard gates: the backend must compile and pass its test suite.
+      - name: Build
+        working-directory: server
+        run: cargo build --locked --all-targets
+
+      - name: Test
+        working-directory: server
+        run: cargo test --locked
+
+  audit:
+    name: Backend · dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit dependencies (informational)
+        working-directory: server
+        run: cargo audit
+        continue-on-error: true
+
+  web-client:
+    name: Web client · build & test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web-client
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (type-check + bundle)
+        run: pnpm build
+
+      - name: Unit tests
+        run: pnpm test
+
+  desktop-frontend:
+    name: Desktop · lint & build (frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop-app/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint (informational)
+        run: pnpm lint
+        continue-on-error: true
+
+      - name: Build (type-check + bundle)
+        run: pnpm build

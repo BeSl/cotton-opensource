@@ -1,12 +1,22 @@
 param(
-  [string]$ServerHost = "45.131.214.96",
-  [int]$ServerPort = 22,
-  [string]$ServerUser = "root",
-  [string]$ServerPassword = "mzN3QBj8jeB3",
+  # Never hardcode credentials. Provide them via parameters or the
+  # COTTON_SERVER_HOST / COTTON_SERVER_PORT / COTTON_SERVER_USER /
+  # COTTON_SERVER_PASSWORD environment variables (e.g. a local .env that is git-ignored).
+  [string]$ServerHost = $env:COTTON_SERVER_HOST,
+  [int]$ServerPort = $(if ($env:COTTON_SERVER_PORT) { [int]$env:COTTON_SERVER_PORT } else { 22 }),
+  [string]$ServerUser = $(if ($env:COTTON_SERVER_USER) { $env:COTTON_SERVER_USER } else { "root" }),
+  [string]$ServerPassword = $env:COTTON_SERVER_PASSWORD,
   [string]$FrontendDeployPath = "/opt/cotton-web-client"
 )
 
 $ErrorActionPreference = "Stop"
+
+if (-not $ServerHost) {
+  throw "Server host is required. Pass -ServerHost or set the COTTON_SERVER_HOST environment variable."
+}
+if (-not $ServerPassword) {
+  throw "Server password is required. Pass -ServerPassword or set the COTTON_SERVER_PASSWORD environment variable."
+}
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $frontendArchive = Join-Path $repoRoot "web-client-dist-upload.tar.gz"
