@@ -1,108 +1,82 @@
-version: '3.8'
+# Cotton — self-hostable backend stack: PostgreSQL + Redis + Rust backend (+ optional LiveKit).
+#
+# Quick start:
+#   1. Create a .env file next to this file (it is git-ignored) and set at least:
+#        POSTGRES_PASSWORD=<a strong password>
+#        JWT_SECRET=<a long random string, e.g. `openssl rand -hex 32`>
+#        WS_ALLOWED_ORIGINS=https://app.your-domain.example
+#   2. docker compose up -d --build
+#
+# Health probes:
+#   GET /live or /health  -> liveness (process only, no DB/Redis)
+#   GET /ready            -> readiness (PostgreSQL + Redis [+ LiveKit if configured])
+#
+# The web client is a static SPA built separately (`pnpm --dir web-client build`)
+# and served by your reverse proxy / CDN — see README.md.
+
+name: cotton
 
 services:
-  # Cotton Backend Server
-  cotton-server:
-    image: cotton/cotton:latest
-    container_name: cotton-server
-    restart: unless-stopped
-    ports:
-      - "8008:8008"
-      - "8448:8448"
-    volumes:
-      - cotton-data:/data
-      - ./cotton-config.toml:/etc/cotton/config.toml:ro
-    environment:
-      - COTTON_SERVER_NAME=cotton.localhost
-      - COTTON_DATABASE_PATH=/data/cotton.db
-      - COTTON_LOG_LEVEL=info
-    networks:
-      - cotton-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8008/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # PostgreSQL Database
   postgres:
     image: postgres:16-alpine
-    container_name: cotton-postgres
     restart: unless-stopped
     environment:
-      - POSTGRES_DB=cotton
-      - POSTGRES_USER=cotton
-      - POSTGRES_PASSWORD=cotton_secure_password_change_me
+      POSTGRES_DB: ${POSTGRES_DB:-cotton}
+      POSTGRES_USER: ${POSTGRES_USER:-cotton}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in your .env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
-    networks:
-      - cotton-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cotton"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cotton}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # Redis Cache
   redis:
     image: redis:7-alpine
-    container_name: cotton-redis
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
-    networks:
-      - cotton-network
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # Cotton Web Client
-  cotton-web:
-    image: cotton/cotton-web:latest
-    container_name: cotton-web
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "3000:80"
+      - "${PORT:-8008}:8008"
     environment:
-      - COTTON_API_URL=http://cotton-server:8008
-    networks:
-      - cotton-network
-    depends_on:
-      - cotton-server
-
-  # Caddy Reverse Proxy (optional)
-  caddy:
-    image: caddy:2-alpine
-    container_name: cotton-caddy
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
+      DATABASE_URL: postgres://${POSTGRES_USER:-cotton}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in your .env}@postgres:5432/${POSTGRES_DB:-cotton}
+      REDIS_URL: redis://redis:6379/
+      PORT: "8008"
+      APP_ENV: ${APP_ENV:-production}
+      JWT_SECRET: ${JWT_SECRET:?set a long random JWT_SECRET in your .env}
+      JWT_ISSUER: ${JWT_ISSUER:-cotton-backend}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-cotton-clients}
+      JWT_TTL_HOURS: ${JWT_TTL_HOURS:-168}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-10485760}
+      UPLOAD_DIR: /data/uploads
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      RUST_LOG: ${RUST_LOG:-info}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    networks:
-      - cotton-network
+      - backend-uploads:/data/uploads
     depends_on:
-      - cotton-server
-      - cotton-web
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
-  cotton-data:
-    driver: local
   postgres-data:
-    driver: local
   redis-data:
-    driver: local
-  caddy-data:
-    driver: local
-  caddy-config:
-    driver: local
-
-networks:
-  cotton-network:
-    driver: bridge
+  backend-uploads:

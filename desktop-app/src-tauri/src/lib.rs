@@ -11,9 +11,12 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
+// Defaults intentionally point at a local backend. Real staging/production
+// endpoints must be supplied at build/runtime via VITE_*/COTTON_* env vars
+// (see desktop-app/.env.example) so no deployment-specific host is baked in.
 const DEFAULT_DEV_API_BASE_URL: &str = "http://127.0.0.1:8008/api/v1";
-const DEFAULT_STAGE_API_BASE_URL: &str = "http://45.131.214.96:8008/api/v1";
-const DEFAULT_PROD_API_BASE_URL: &str = "http://45.131.214.96:8008/api/v1";
+const DEFAULT_STAGE_API_BASE_URL: &str = "http://127.0.0.1:8008/api/v1";
+const DEFAULT_PROD_API_BASE_URL: &str = "http://127.0.0.1:8008/api/v1";
 const REALTIME_EVENT_NAME: &str = "realtime:event";
 const REALTIME_STATUS_NAME: &str = "realtime:status";
 const MAX_PENDING_UPLOAD_BYTES: usize = 16 * 1024 * 1024;

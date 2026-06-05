@@ -235,6 +235,14 @@ export function useChatScreenState({
       thread_root_message_id: activeReplyTarget?.thread_root_message_id || activeReplyTarget?.id || null,
     };
 
+    // Object URLs created for optimistic previews must be revoked once the
+    // optimistic message is gone (both on success and failure) or they leak.
+    const revokeOptimisticBlobUrls = () => {
+      optimisticMessage.attachments?.forEach((attachment) => {
+        if (attachment.url.startsWith("blob:")) URL.revokeObjectURL(attachment.url);
+      });
+    };
+
     setMessages((current) => ({ ...current, [roomId]: upsertMessage(current[roomId] ?? [], optimisticMessage) }));
     setRooms((current) =>
       sortRooms(
@@ -288,6 +296,7 @@ export function useChatScreenState({
         ...current,
         [roomId]: upsertMessage((current[roomId] ?? []).filter((entry) => entry.id !== optimisticId), message),
       }));
+      revokeOptimisticBlobUrls();
       const now = new Date().toISOString();
       setLocalLastReadAt(roomId, now);
       setRooms((current) => sortRooms(current.map((room) => room.id === roomId ? { ...room, unread_count: 0, last_read_at: now, updated_at: message.created_at, last_message: { id: message.id, content: message.content || message.attachments?.[0]?.file_name || optimisticContent, created_at: message.created_at, sender_id: message.sender_id, sender_display_name: message.sender.display_name } } : room)));
@@ -299,9 +308,7 @@ export function useChatScreenState({
         ...current,
         [roomId]: (current[roomId] ?? []).filter((entry) => entry.id !== optimisticId),
       }));
-      optimisticMessage.attachments?.forEach((attachment) => {
-        if (attachment.url.startsWith("blob:")) URL.revokeObjectURL(attachment.url);
-      });
+      revokeOptimisticBlobUrls();
       setSendError(toFriendlyError(error, "Failed to send message"));
     }
   }

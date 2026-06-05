@@ -364,8 +364,7 @@ async fn receipts_and_websocket_events_follow_expected_contract() {
                     "is_typing": true
                 }
             })
-            .to_string()
-            .into(),
+            .to_string(),
         ))
         .await
         .expect("send typing command");
