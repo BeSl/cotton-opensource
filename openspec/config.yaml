@@ -1,0 +1,55 @@
+schema: spec-driven
+
+# Project context shown to AI when creating OpenSpec artifacts (proposals, specs, tasks).
+context: |
+  Cotton — a self-hostable, real-time chat platform (DMs, group chats, Discord-style
+  servers/channels, threads, reactions, read receipts, presence, attachments, voice/video).
+
+  Monorepo layout:
+    - server/             Rust backend (binary: cotton-backend)
+    - web-client/         React 19 + Vite + TypeScript SPA
+    - desktop-app/        Tauri 2 (Rust shell in src-tauri/) + React 19
+    - packages/chat-core/ Shared TypeScript package (@cotton/chat-core)
+
+  Tech stack:
+    - Backend: Rust 2021, Axum 0.8, Tokio, SQLx 0.8 (PostgreSQL), Redis, Argon2,
+      jsonwebtoken, livekit-api, tracing + OpenTelemetry, reqwest (rustls).
+    - Frontend: React 19, TypeScript, Vite, Zustand, React Router, framer-motion,
+      livekit-client; desktop adds Tauri 2 + Tailwind CSS 4. Tests: Vitest.
+    - Infra: PostgreSQL 16, Redis 7, Docker Compose, Caddy, optional LiveKit (SFU).
+
+  Backend conventions (treat as invariants when proposing changes):
+    - All SQL goes through sqlx with bound parameters — never string-interpolate input.
+    - Every room/message operation verifies membership (ensure_room_member / permission
+      checks) before acting.
+    - Real-time events use the transactional outbox (server/src/outbox.rs): enqueue the
+      event in the SAME transaction as the mutation; a dispatcher relays it to a Redis
+      stream and the WebSocket fanout. Do not publish events outside the committing tx.
+    - State-changing POST/PATCH endpoints accept an optional X-Idempotency-Key.
+    - Auth: Argon2 password hashing; JWTs validated for issuer/audience/nbf; refresh
+      tokens stored hashed; sessions are DB-backed and revocable; security-relevant
+      actions are written to audit_logs.
+    - Rate limiting is per-route via Redis with an in-memory fallback (rate_limit.rs).
+    - Errors map through AppError (error.rs); never leak DB/internal detail to clients.
+    - Config is environment-driven (config.rs); add new knobs there with safe defaults
+      and document them in server/.env.example and the README.
+    - Schema changes go in server/migrations/ (applied automatically on startup).
+
+  Domain model:
+    - users, user_sessions, rooms (room_kind: dm | group | server | server_text |
+      server_voice), room_members, messages (threads via reply_to/thread_root,
+      soft-deletes), message_receipts, message_reactions, idempotency_keys, audit_logs.
+
+  Client conventions:
+    - Backend endpoints are resolved from env (VITE_*/COTTON_*); never hardcode a
+      deployment host. Defaults point at localhost.
+
+# Per-artifact rules applied when generating OpenSpec artifacts.
+rules:
+  proposal:
+    - Always include a "Non-goals" section.
+    - Call out impact on auth, rate limiting, input validation, and the realtime
+      outbox/WebSocket fanout when the change touches the backend.
+  tasks:
+    - Include tests (cargo test for the backend, vitest for the web client) in the plan.
+    - Note any new environment variable, migration, or README/.env.example update needed.

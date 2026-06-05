@@ -16,6 +16,20 @@
 
 ---
 
+## 📸 Screenshots
+
+| Landing | Sign in |
+|:---:|:---:|
+| ![Cotton landing page](docs/screenshots/01-landing.png) | ![Cotton sign-in screen](docs/screenshots/02-login.png) |
+| **Group channel** | **Direct message** |
+| ![Group channel with messages and reactions](docs/screenshots/03-app-overview.png) | ![Direct message with read receipts](docs/screenshots/04-direct-message.png) |
+| **Profile & appearance settings** | |
+| ![Profile and theme settings](docs/screenshots/05-settings.png) | |
+
+> Captured from the running stack (Rust backend + PostgreSQL + Redis + web client) with seeded demo data.
+
+---
+
 ## English
 
 ### Overview
@@ -80,6 +94,8 @@ cotton-opensource/
 ├── web-client/            # React + Vite SPA
 ├── desktop-app/           # Tauri 2 + React desktop app (src-tauri/ = Rust shell)
 ├── packages/chat-core/    # Shared TypeScript package (@cotton/chat-core)
+├── openspec/              # Spec-driven-dev workflow & project context (OpenSpec)
+├── docs/screenshots/      # Screenshots used in this README
 ├── docker-compose.yml     # Production-style stack (Postgres + Redis + backend)
 ├── docker-compose.dev.yml # One-command local dev stack
 ├── Caddyfile              # Reverse-proxy + TLS + security headers example
@@ -222,7 +238,7 @@ This project has undergone a security review; password hashing (Argon2), JWT val
 
 - **Set a strong `JWT_SECRET`** and a strong `POSTGRES_PASSWORD`; never run production with the defaults.
 - **Run behind a TLS-terminating, header-sanitising reverse proxy** (see the proxy note above).
-- The **desktop app** currently ships with `csp: null` and a broad HTTP capability scope (`src-tauri/tauri.conf.json`, `capabilities/default.json`) to allow pointing at an arbitrary backend; tighten these to your domain for a hardened build.
+- The **desktop app** ships with a Content-Security-Policy (`script-src 'self'`) and an HTTP capability scoped to `http(s)`/`ws(s)` (`src-tauri/tauri.conf.json`, `capabilities/default.json`). Because the backend host is user-configurable, those schemes still allow any host — for a single-tenant hardened build, pin the capability `url`s and CSP `connect-src`/`img-src` to your own domain. (Verify in a real `tauri dev`/`tauri build` run: CSP behaviour cannot be exercised by the headless web build.)
 - Tokens are persisted client-side (web `localStorage`, desktop snapshot file). This is convenient but readable by local code — consider OS secure storage for high-threat environments.
 - **Rotate any credential that ever lived in git history.** Earlier revisions of the deploy scripts contained a server password; rotate it and any related secrets.
 
@@ -234,6 +250,8 @@ To report a vulnerability, please open a private security advisory rather than a
 2. Keep changes focused; match the surrounding style.
 3. Ensure `cargo test` (backend) and `pnpm build`/`pnpm test` (clients) pass — CI enforces the build & test gates.
 4. Open a pull request describing the change.
+
+**Spec-driven development (OpenSpec).** Non-trivial features are designed spec-first with [OpenSpec](https://github.com/Fission-AI/OpenSpec). The workflow lives in `openspec/` (project context & rules in `openspec/config.yaml`) and is wired into Claude Code via `.claude/commands/opsx/*` and `.claude/skills/`. Start a proposal with the `/opsx:propose` command (or `npx @fission-ai/openspec propose`), get it reviewed, then implement against the agreed spec.
 
 ### License
 
@@ -305,6 +323,8 @@ cotton-opensource/
 ├── web-client/            # SPA на React + Vite
 ├── desktop-app/           # Десктоп на Tauri 2 + React (src-tauri/ = оболочка на Rust)
 ├── packages/chat-core/    # Общий пакет на TypeScript (@cotton/chat-core)
+├── openspec/              # Процесс разработки от спецификации (OpenSpec)
+├── docs/screenshots/      # Скриншоты для этого README
 ├── docker-compose.yml     # Прод-стек (Postgres + Redis + бэкенд)
 ├── docker-compose.dev.yml # Локальный dev-стек одной командой
 ├── Caddyfile              # Пример reverse-proxy + TLS + заголовки безопасности
@@ -447,7 +467,7 @@ pnpm tauri:build
 
 - **Задайте надёжные `JWT_SECRET` и `POSTGRES_PASSWORD`**; никогда не запускайте прод со значениями по умолчанию.
 - **Работайте за reverse-proxy с TLS и санитизацией заголовков** (см. примечание о прокси выше).
-- **Десктоп** сейчас поставляется с `csp: null` и широкой областью HTTP-разрешений (`src-tauri/tauri.conf.json`, `capabilities/default.json`), чтобы можно было указывать произвольный бэкенд; для защищённой сборки сузьте их до вашего домена.
+- **Десктоп** поставляется с Content-Security-Policy (`script-src 'self'`) и HTTP-разрешением, суженным до схем `http(s)`/`ws(s)` (`src-tauri/tauri.conf.json`, `capabilities/default.json`). Поскольку хост бэкенда задаётся пользователем, эти схемы всё ещё допускают любой хост — для одно-арендной защищённой сборки закрепите `url` в capability и `connect-src`/`img-src` в CSP на свой домен. (Проверьте в реальном `tauri dev`/`tauri build`: поведение CSP нельзя проверить headless-сборкой веба.)
 - Токены сохраняются на стороне клиента (веб — `localStorage`, десктоп — файл снапшота). Это удобно, но доступно локальному коду — для сред с высокими требованиями рассмотрите системное защищённое хранилище.
 - **Меняйте любой секрет, когда-либо попадавший в историю git.** Ранние версии скриптов деплоя содержали пароль сервера; смените его и связанные секреты.
 
@@ -459,6 +479,8 @@ pnpm tauri:build
 2. Держите изменения сфокусированными; следуйте стилю окружающего кода.
 3. Убедитесь, что проходят `cargo test` (бэкенд) и `pnpm build`/`pnpm test` (клиенты) — CI проверяет сборку и тесты.
 4. Откройте pull request с описанием изменения.
+
+**Разработка от спецификации (OpenSpec).** Нетривиальные фичи проектируются «сначала спецификация» с помощью [OpenSpec](https://github.com/Fission-AI/OpenSpec). Рабочий процесс живёт в `openspec/` (контекст проекта и правила — в `openspec/config.yaml`) и интегрирован с Claude Code через `.claude/commands/opsx/*` и `.claude/skills/`. Начните предложение командой `/opsx:propose` (или `npx @fission-ai/openspec propose`), пройдите ревью, затем реализуйте по согласованной спецификации.
 
 ### Лицензия
 
