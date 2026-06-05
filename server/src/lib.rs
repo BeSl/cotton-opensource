@@ -233,8 +233,7 @@ async fn ready_check(
                 Err(anyhow::anyhow!("unexpected status {}", response.status()))
             }
         })
-        .await
-        .map_err(|(status, body)| (status, body))?;
+        .await?;
     }
 
     Ok(axum::Json(ReadyResponse { status: "ready" }))

@@ -17,12 +17,15 @@ const PROFILE_DEFAULTS: Record<RuntimeProfile, { apiBaseUrl: string; liveKitUrl:
     apiBaseUrl: "http://127.0.0.1:8008/api/v1",
     liveKitUrl: null,
   },
+  // Real staging/production endpoints are supplied via VITE_*/COTTON_* env vars
+  // (see desktop-app/.env.example); defaults stay on localhost so no
+  // deployment-specific host is baked into the open-source build.
   staging: {
-    apiBaseUrl: "http://45.131.214.96:8008/api/v1",
+    apiBaseUrl: "http://127.0.0.1:8008/api/v1",
     liveKitUrl: null,
   },
   production: {
-    apiBaseUrl: "http://45.131.214.96:8008/api/v1",
+    apiBaseUrl: "http://127.0.0.1:8008/api/v1",
     liveKitUrl: null,
   },
 };
